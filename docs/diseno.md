@@ -25,6 +25,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 12. [Plan por fases y puertas](#12-plan-por-fases-y-puertas)
 13. [Crítica del diseño](#13-crítica-del-diseño)
 14. [Decisiones abiertas](#14-decisiones-abiertas)
+15. [Autonomía operativa](#15-autonomía-operativa)
 
 ---
 
@@ -40,6 +41,10 @@ evidencia fuera de muestra, después de costes e impuestos, y tras corregir por 
 **Universo.** EE. UU.; España como mercado principal (banda configurable, 25–40 % por defecto); Europa;
 Reino Unido; Japón; emergentes. Cada mercado se activa solo cuando sus datos superan los controles de calidad
 y point-in-time (sección 5).
+
+**Autonomía (objetivo final).** El sistema debe llegar a operar de forma autónoma: decidir y ejecutar sin
+aprobación humana operación a operación. La autonomía se gana por niveles con puertas, y siempre dentro de
+límites que el propio sistema no puede modificar (§15).
 
 **Fuera de alcance (por ahora).** Intradía y alta frecuencia, posiciones cortas, derivados salvo cobertura
 mediante ETFs UCITS, y criptoactivos.
@@ -59,7 +64,7 @@ mediante ETFs UCITS, y criptoactivos.
 | P7 | Señal ≠ decisión | Ninguna señal decide sola. El modelo de alfa combina, el Risk Engine limita o veta y el optimizador asigna. |
 | P8 | Riesgo con veto | El Risk Engine puede rechazar cualquier operación, y su veto queda registrado con el motivo. |
 | P9 | Liquidez mínima | Reserva de liquidez configurable que el optimizador no puede violar. |
-| P10 | Sin autoajuste | Ningún parámetro cambia en producción sin validación estadística y aprobación humana (champion/challenger). |
+| P10 | Sin autoajuste no validado | Ningún parámetro cambia en producción sin validación estadística preregistrada (champion/challenger). En los niveles autónomos la validación es automática; los límites de riesgo y el código solo los cambia un humano (§15). |
 | P11 | Simplicidad demostrada | Un modelo complejo solo sustituye a uno simple si lo mejora fuera de muestra con significación. |
 | P12 | Abstención | "Sin opinión" es una salida válida y frecuente. |
 
@@ -583,7 +588,7 @@ sequenceDiagram
   participant R as Risk Engine
   participant P as Portfolio Construction
   participant V as Sell Engine
-  participant H as Gestor (humano)
+  participant H as Control de autonomía<br/>(humano en N0-N1, automático en N2-N3)
   participant X as Ejecución (paper/real)
   participant J as Diario
 
@@ -636,7 +641,7 @@ Convención visual: **hecho** = texto normal con icono de fuente; **estimación*
    - Operaciones ganadoras y perdedoras: atribución a señales, timing, tamaño y costes.
    - Decisiones humanas: ¿las anulaciones del gestor añadieron o restaron valor?
 3. **Atribución de rentabilidad**: Brinson (asignación sector/país frente a selección) + factorial (exposiciones frente a alfa residual) + costes e impuestos.
-4. **Cambios de modelo (champion/challenger)**: cualquier cambio de parámetros o modelo es un *challenger* que corre en paralelo (shadow) sobre los mismos datos. Solo se promociona si: supera los tests de §7 con el recuento de ensayos actualizado, el Risk Engine lo aprueba y el gestor lo aprueba. Con versionado completo y posibilidad de vuelta atrás.
+4. **Cambios de modelo (champion/challenger)**: cualquier cambio de parámetros o modelo es un *challenger* que corre en paralelo (shadow) sobre los mismos datos. Solo se promociona si supera los tests de §7 con el recuento de ensayos actualizado y el Risk Engine lo aprueba. En los niveles N0-N2 también lo aprueba el humano; en N3 la promoción es automática, pero solo para cambios dentro del espacio de modelos preaprobado y con despliegue gradual (§15.4). Con versionado completo y posibilidad de vuelta atrás.
 5. **Lo que el sistema NO hace**: reentrenarse y desplegarse solo, ajustar umbrales por resultados recientes ni "aprender" de una sola operación.
 
 ---
@@ -685,8 +690,8 @@ Regla: no se empieza una fase sin cerrar la anterior (puerta superada y document
 | **1** | Motores fundamentales | Model Builder (B), Valuation Engine (D) con DCF/reverse DCF/múltiplos justificados/Monte Carlo, Earnings Reviewer cuantitativo (C); tratamiento sectorial (bancos, utilities, SOCIMIs) | Valoración: la precisión fuera de muestra de cada método se mide y se documenta; las clases D tienen poder ordinal (las "muy infravaloradas" rinden más que las "sobrevaloradas" ajustando por factores, o se documenta que no) |
 | **2** | Quant, régimen y modelo de alfa | Quant Engine (E), Market Scanner/régimen (A), modelo de alfa calibrado, scoring 0-100 con abstención | Puertas §7.5 para estrategia apta para paper trading, en walk-forward |
 | **3** | Riesgo, cartera y ventas | Modelo de riesgo factorial, Risk Engine (G) con veto, optimizador (H) con costes e impuestos, Sell Signal Engine (I) con tesis, calendario de catalizadores (F) | Backtest completo de la cartera (no solo de las señales) que supera las puertas de §7.5; VaR backtesting aceptable; límites nunca violados en simulación |
-| **4** | Interfaz, diario y paper trading | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
-| **5** | Capital real progresivo | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
+| **4** | Interfaz, diario y paper trading autónomo | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica, operación autónoma completa (N3) **en paper**, guardarraíles, kill switches y monitorización | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
+| **5** | Capital real progresivo y autonomía | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch; arranque en autonomía N1 y paso a N2 y N3 según las puertas de §15.3 | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
 | **6** | Expansión | Europa, RU, Japón, emergentes (cada mercado tras su propia auditoría de datos); NLP de transcripciones; opciones; datos E2 | Cada componente nuevo pasa en *shadow* por las puertas de las Fases 2-4 antes de influir en las decisiones |
 
 ---
@@ -707,10 +712,11 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 10. **Contaminación de LLMs** en el análisis de texto de backtests (ver §3.C). Fácil de pasar por alto y muy peligrosa.
 11. **Regímenes**: pocos ciclos y detección tardía. El ajuste por régimen puede añadir más ruido que señal.
 12. **Fiscalidad y costes españoles.** El ITF, las retenciones no recuperables (p. ej., Suiza o Francia sin trámite), la regla de los dos meses y la tributación de plusvalías al vender reducen la ventaja de estrategias con rotación alta. Una estrategia con un 100 % de rotación anual puede perder buena parte de su alfa bruta.
-13. **Sesgo del gestor humano.** La aprobación manual protege, pero introduce sesgos (aversión a vender con pérdidas, exceso de confianza). *Mitigación*: registrar y medir el valor añadido de las anulaciones humanas.
+13. **Sesgo humano frente a riesgo autónomo.** La aprobación manual introduce sesgos (aversión a vender con pérdidas, exceso de confianza); la autonomía elimina el control de sentido común ante errores de datos o de código. *Mitigación*: niveles de autonomía con puertas (§15), guardarraíles independientes del modelo y medición del valor añadido o restado por las intervenciones humanas.
 14. **Dependencia de proveedores.** Norgate, Sharadar o EODHD pueden cambiar sus condiciones o desaparecer. *Mitigación*: adaptadores intercambiables y raw inmutable local (si la licencia lo permite).
 15. **Backtester propio = fuente de bugs.** *Mitigación*: reconciliación con vectorbt, casos de prueba sintéticos con resultado conocido, tests de propiedades y la prueba de la señal aleatoria.
 16. **Coste de oportunidad del tiempo.** Construir esto lleva muchos meses. La alternativa pasiva (ETFs UCITS globales + parte en España) debe mantenerse como referencia real, no teórica.
+17. **Objetivo "solo beneficio".** Maximizar el beneficio esperado sin restricción de riesgo lleva a la máxima concentración y apalancamiento, y con errores de estimación, a la ruina. El objetivo operativo correcto para "máximo beneficio a largo plazo" es maximizar el crecimiento esperado del patrimonio neto de costes e impuestos (crecimiento logarítmico, con Kelly fraccional como cota) sujeto a límites de drawdown y de ES (§15.1).
 
 ---
 
@@ -723,3 +729,73 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 5. Benchmark oficial (propuesta: 30 % IBEX 35 con dividendos + 70 % MSCI World neto, en EUR, ajustado al punto medio de la banda).
 6. Si la banda de España es una restricción personal firme o una hipótesis a validar.
 7. Política de cobertura de divisa.
+8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
+
+---
+
+## 15. Autonomía operativa
+
+### 15.1 Función objetivo
+
+"Lograr beneficios" se formaliza como: **maximizar el crecimiento esperado a largo plazo del patrimonio, neto de
+costes e impuestos**, sujeto a:
+- un drawdown máximo tolerado (parámetro del inversor),
+- un Expected Shortfall máximo,
+- la liquidez mínima y el resto de límites duros (§6.3).
+
+Esto no es una concesión a la prudencia frente al beneficio: con rentabilidades inciertas, maximizar el
+beneficio esperado de cada periodo sin límite de riesgo minimiza el patrimonio esperado a largo plazo (riesgo
+de ruina, *volatility drag*). La cota teórica es el criterio de Kelly. Como el edge estimado es muy ruidoso, se
+usa una fracción pequeña de Kelly como techo, nunca como objetivo.
+
+### 15.2 Qué es autonomía en este sistema
+
+- El **runtime autónomo** es el sistema Python determinista y validado (Dagster + motores + Risk Engine +
+  ejecución), corriendo en una máquina persistente. **No es un agente LLM tomando decisiones en vivo**: los
+  LLMs solo extraen información (texto → datos estructurados), y su salida pasa por las mismas validaciones
+  que cualquier dato.
+- Las sesiones de desarrollo (incluidas las de Claude Code) modifican el código mediante commits revisados;
+  nunca actúan sobre la cuenta de inversión.
+
+### 15.3 Niveles de autonomía y puertas
+
+| Nivel | Qué hace el sistema solo | Papel humano | Puerta para subir de nivel |
+|-------|--------------------------|--------------|----------------------------|
+| **N0 — Propuesta** | Calcula y propone | Decide y ejecuta | — |
+| **N1 — Ejecución aprobada** | Ejecuta tras la aprobación del lote; si no hay aprobación en el plazo, no opera | Aprueba o rechaza lotes | ≥ 3 meses sin errores de datos, de ejecución ni de reconciliación; anulaciones humanas registradas |
+| **N2 — Autónomo con veto** | Ejecuta salvo veto en una ventana previa (p. ej., 24 h para el rebalanceo mensual); las reducciones de riesgo se ejecutan sin esperar | Puede vetar; recibe informes | ≥ 6 meses en N1 dentro del intervalo esperado del backtest; slippage real ≤ 1,5× el modelado; las anulaciones humanas no añaden valor medible |
+| **N3 — Autónomo completo** | Decide, ejecuta, reentrena challengers y promociona modelos dentro del espacio preaprobado | Supervisa, recibe alertas, cambia límites y código | ≥ 6-12 meses en N2 sin incidentes graves; kill switches probados en simulacros |
+
+La bajada de nivel es automática ante incidentes (§15.5). En la Fase 4 se ejercita el nivel N3 completo
+**en paper trading**; con dinero real se empieza en N1 (Fase 5).
+
+### 15.4 Lo que el sistema nunca puede hacer solo (en ningún nivel)
+
+1. Cambiar sus límites de riesgo, la liquidez mínima, la banda de España o el universo permitido. La configuración de riesgo es de solo lectura para el runtime y está firmada.
+2. Usar apalancamiento, cortos o derivados (salvo los que se autoricen explícitamente).
+3. Retirar o transferir dinero. Las credenciales del bróker se crean **sin permiso de retirada** y la cuenta es exclusiva para el sistema, con capital acotado.
+4. Modificar su propio código o desplegar versiones nuevas.
+5. Desactivar kill switches, guardarraíles o el registro.
+6. Promocionar un modelo fuera del espacio preaprobado (familias de modelo, variables y rangos de hiperparámetros definidos de antemano). Incluso dentro de ese espacio: despliegue gradual (p. ej., 25 % del capital del modelo durante 3 meses) y vuelta atrás automática si se degrada.
+
+### 15.5 Guardarraíles independientes ("dos llaves")
+
+- **Pre-trade checker independiente**: proceso separado, con código mínimo y su propia lectura de la configuración, que valida cada orden (límites, universo, tamaño máximo, precio frente al último conocido, ITF y liquidez) antes de enviarla. Si discrepa del motor principal, la orden no sale.
+- **Límites en el propio bróker**: tamaño máximo por orden, valor diario máximo y restricción de productos (en IBKR, los ajustes preventivos de la cuenta).
+- **Kill switches** (cada uno con una acción definida y probada):
+  - Drawdown de cartera o frente al benchmark por encima del umbral → *congelar* (sin riesgo nuevo) y bajar de nivel. Liquidar automáticamente solo si así lo indica una regla validada; vender en pánico en un crash puede cristalizar pérdidas.
+  - Pérdida diaria anómala (p. ej., > 4σ) → congelar y alertar.
+  - Datos desactualizados, fallos de calidad o divergencia entre fuentes → no operar (abstención).
+  - Reconciliación fallida (posiciones internas ≠ bróker) → congelar.
+  - Tasa de rechazos, errores u órdenes anómalas → congelar.
+  - Deriva de modelo (IC realizado fuera del intervalo esperado durante N meses) → volver al modelo anterior o a la cartera de referencia.
+- **Hombre muerto (*dead man's switch*)**: si el sistema no emite su señal de vida, no se envían órdenes nuevas y se alerta. Las órdenes se envían como limitadas con collar, nunca a mercado en valores ilíquidos, y con identificadores idempotentes (sin duplicados tras reinicios).
+- **Simulacros periódicos**: inyección de fallos (datos corruptos, bróker caído, precio absurdo) en paper para comprobar que cada guardarraíl actúa.
+
+### 15.6 Operación
+
+- Máquina persistente (servidor dedicado o VPS) con copias de seguridad de la base de datos y del raw, y monitorización (servicio caído, latencia, espacio en disco).
+- Alertas por Telegram o email: diarias (resumen), inmediatas (kill switch, reconciliación o datos) y mensuales (informe de rendimiento y atribución).
+- Reconciliación diaria de posiciones, caja y ejecuciones con el bróker.
+- Registro fiscal automático (operaciones, plusvalías y minusvalías, retenciones, regla de los dos meses) para la declaración. La presentación de impuestos sigue siendo responsabilidad del titular.
+- Revisión humana mínima recomendada incluso en N3: mensual (informe) y trimestral (atribución, deriva y decisión de nivel).
