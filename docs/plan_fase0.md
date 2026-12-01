@@ -234,7 +234,7 @@ Gateway llega en la Fase 2.
 **Decisiones**
 1. ~~Aprobar este plan~~ (aprobado).
 2. ~~Valor inicial de la pérdida máxima~~ (moderado, −25 %).
-3. **ETFs, fondos o ambos**, y si para los fondos aceptas una segunda plataforma además de IBKR (la oferta de fondos traspasables de IBKR para residentes en España es limitada).
+3. ~~ETFs, fondos o ambos~~ → **solo IBKR con ETFs/ETCs/ETPs** (decisión del titular, 2026-12-01). El backtester modela el coste fiscal de cada rebalanceo y prioriza rebalancear con aportaciones, dividendos y liquidez; el soporte de traspasos de fondos queda con prioridad baja.
 4. **Si las Fases 7, 8 y 9 pueden avanzar en paralelo** tras la Fase 6.
 5. Si actualizo el objetivo de `CLAUDE.md` (§15.1) y el permiso para crear `main` y abrir el pull request.
 

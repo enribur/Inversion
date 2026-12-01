@@ -771,7 +771,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
 10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
-11. Límites exteriores por clase de activo del sistema multiactivo (§18.3), asignación estratégica inicial y ETFs frente a fondos traspasables (§18.5).
+11. Límites exteriores por clase de activo del sistema multiactivo (§18.3) y asignación estratégica inicial. ~~ETFs frente a fondos~~ → **decidido: solo IBKR con ETFs** (§18.5).
 12. Si las Fases 7, 8 y 9 avanzan en paralelo tras cerrar la Fase 6 (§12).
 
 ---
@@ -839,6 +839,8 @@ rebalanceos); son el objetivo del diseño y se prueban con escenarios de estrés
 | **N1 — Ejecución aprobada** | Ejecuta tras la aprobación del lote; si no hay aprobación en el plazo, no opera | Aprueba o rechaza lotes | ≥ 3 meses sin errores de datos, de ejecución ni de reconciliación; anulaciones humanas registradas |
 | **N2 — Autónomo con veto** | Ejecuta salvo veto en una ventana previa (p. ej., 24 h para el rebalanceo mensual); las reducciones de riesgo se ejecutan sin esperar | Puede vetar; recibe informes | ≥ 6 meses en N1 dentro del intervalo esperado del backtest; slippage real ≤ 1,5× el modelado; las anulaciones humanas no añaden valor medible |
 | **N3 — Autónomo completo** | Decide, ejecuta, reentrena challengers y promociona modelos dentro del espacio preaprobado | Supervisa, recibe alertas, cambia límites y código | ≥ 6-12 meses en N2 sin incidentes graves; kill switches probados en simulacros |
+
+**Límite técnico del bróker**: IBKR exige confirmar periódicamente la autenticación en dos pasos y admite una sola sesión por usuario. Incluso en N3, el día de ejecución puede requerir una confirmación humana del inicio de sesión; si no se produce, el sistema no opera (abstención), nunca intenta saltarse la autenticación.
 
 La bajada de nivel es automática ante incidentes (§15.5). En la Fase 4 se ejercita el nivel N3 completo
 **en paper trading**; con dinero real se empieza en N1 (Fase 5).
@@ -1167,6 +1169,17 @@ inmobiliario directo (la exposición inmobiliaria viene de SOCIMIs y REITs dentr
 - Los límites de §6.3 se extienden con bandas por clase de activo, configurables por el titular.
 
 ### 18.5 Fiscalidad e instrumentos en España
+
+**Decisión del titular (2026-12-01): bróker único, Interactive Brokers (IBIE), solo con ETFs, ETCs y ETPs cotizados.**
+Se descartan por ahora los fondos traspasables en una segunda entidad. Consecuencias que el sistema debe gestionar:
+- **Coste fiscal de rebalancear**: cada venta de un ETF con plusvalías tributa. El rebalanceo debe ser fiscalmente eficiente: usar primero las aportaciones nuevas, los dividendos y la liquidez para acercarse a los pesos objetivo; bandas de tolerancia amplias; y vender con plusvalías solo cuando el beneficio esperado o la reducción de riesgo superen el coste fiscal estimado.
+- **FIFO obligatorio** para valores homogéneos: no se pueden elegir lotes. Para compensar pérdidas, se pueden vender posiciones con minusvalías respetando la regla de los dos meses (no recomprar valores homogéneos en ese plazo). Usar un ETF equivalente de otro emisor o índice en ese periodo es una práctica habitual, pero si se considera homogéneo debe confirmarse con un asesor antes de automatizarlo.
+- **Sin retención española ni informe fiscal español**: el sistema genera el registro fiscal completo (operaciones, plusvalías por FIFO, dividendos, retenciones en origen) para la declaración.
+- **Modelo 720** si los valores en el extranjero superan 50.000 € (y 721 si se mantienen criptoactivos custodiados fuera por encima del umbral).
+- **Riesgo de contraparte concentrado**: la protección por quiebra del fondo irlandés cubre el 90 % de la pérdida con un máximo de 20.000 €; la protección principal es la segregación de los valores. Riesgo aceptado por el titular. La reserva de liquidez se mantiene en ETFs monetarios, no en efectivo.
+- **Ejecución**: TWS API vía IB Gateway con `ib_async`, con confirmación humana del 2FA cuando IBKR la exija (ver la nota sobre autonomía en §15.3). Detalle en `reports/Brókers con API para España.md`.
+
+Información de referencia (por si en el futuro se reconsidera una segunda entidad):
 
 - **Fondos de inversión frente a ETFs**: en España los fondos de inversión permiten **traspasos sin tributar**, mientras que los ETFs no (vender un ETF para rebalancear genera plusvalías que tributan). Para la capa de asignación, que rebalancea entre clases, los fondos indexados traspasables pueden ser más eficientes fiscalmente. Contrapartida: no todos los brókers los ofrecen (con IBKR la oferta para residentes en España es limitada) y su operativa es más lenta (valor liquidativo diario). Decisión abierta (§14).
 - Las letras del Tesoro y los bonos tributan como rendimientos del capital mobiliario; el oro (ETC) como ganancia patrimonial.
