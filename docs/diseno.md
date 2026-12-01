@@ -26,7 +26,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 13. [Crítica del diseño](#13-crítica-del-diseño)
 14. [Decisiones abiertas](#14-decisiones-abiertas)
 15. [Autonomía operativa](#15-autonomía-operativa)
-16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión)
+16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión) (incluye el banco de pruebas, §16.9)
 
 ---
 
@@ -689,7 +689,7 @@ Regla: no se empieza una fase sin cerrar la anterior (puerta superada y document
 |------|--------|-------------|------------------|
 | **0** | Fundamentos de datos y validación | Repo, entorno, CI; esquema bitemporal; maestro de valores con deslistadas; ingesta de EE. UU. (Norgate, Sharadar, EDGAR) y España (EODHD, CNMV, BME); FX, macro, ITF y retenciones; controles de calidad; API PIT; tests de no-lookahead; backtester event-driven con modelo de costes completo; benchmarks; estrategia de referencia multifactor (calidad + valor + momentum, mensual) | Calidad de datos auditada (informe); 100 % de variables con test de no-lookahead; backtester reconciliado con vectorbt y con cálculos manuales; la estrategia de referencia reproduce en EE. UU. resultados cualitativamente coherentes con la literatura; señal aleatoria → Sharpe ≈ 0 menos costes |
 | **1** | Motores fundamentales | Model Builder (B), Valuation Engine (D) con DCF/reverse DCF/múltiplos justificados/Monte Carlo, Earnings Reviewer cuantitativo (C); tratamiento sectorial (bancos, utilities, SOCIMIs) | Valoración: la precisión fuera de muestra de cada método se mide y se documenta; las clases D tienen poder ordinal (las "muy infravaloradas" rinden más que las "sobrevaloradas" ajustando por factores, o se documenta que no) |
-| **2** | Quant, régimen y modelo de alfa | Quant Engine (E), Market Scanner/régimen (A), modelo de alfa calibrado, scoring 0-100 con abstención | Puertas §7.5 para estrategia apta para paper trading, en walk-forward |
+| **2** | Quant, régimen y modelo de alfa | Quant Engine (E), Market Scanner/régimen (A), modelo de alfa calibrado, scoring 0-100 con abstención; banco de pruebas del agente (§16.9), listo antes del shadow de la Fase 4 | Puertas §7.5 para estrategia apta para paper trading, en walk-forward |
 | **3** | Riesgo, cartera y ventas | Modelo de riesgo factorial, Risk Engine (G) con veto, optimizador (H) con costes e impuestos, Sell Signal Engine (I) con tesis, calendario de catalizadores (F) | Backtest completo de la cartera (no solo de las señales) que supera las puertas de §7.5; VaR backtesting aceptable; límites nunca violados en simulación |
 | **4** | Interfaz, diario y paper trading autónomo | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica, operación autónoma completa (N3) **en paper**, guardarraíles, kill switches y monitorización | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
 | **5** | Capital real progresivo y autonomía | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch; arranque en autonomía N1 y paso a N2 y N3 según las puertas de §15.3 | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
@@ -885,8 +885,8 @@ El agente puede llegar a decidir operaciones si lo demuestra hacia delante. Lo h
 
 | Etapa | Qué hace | Puerta para avanzar |
 |---|---|---|
-| A0 — Analista y freno (shadow) | §16.4 | Supera §16.6 |
-| A1 — Subcartera en paper | Gestiona una subcartera simulada en paper trading en paralelo al núcleo | ≥ 12 meses; alfa frente al núcleo y frente al benchmark con t > 2 sobre las decisiones (sección cruzada × meses), después de costes; drawdown dentro de los límites; cero violaciones de esquema o de límites |
+| A0 — Analista y freno (shadow) | §16.4 | Supera §16.6 y la batería del banco de pruebas para A1 (§16.9) |
+| A1 — Subcartera en paper | Gestiona una subcartera simulada en paper trading en paralelo al núcleo | Batería del banco de pruebas para A2 superada; ≥ 12 meses; alfa frente al núcleo y frente al benchmark con t > 2 sobre las decisiones (sección cruzada × meses), después de costes; drawdown dentro de los límites; cero violaciones de esquema o de límites |
 | A2 — Subcartera real pequeña | 5 % del capital del sistema, con autonomía N1 (aprobación humana de sus lotes) | ≥ 12 meses en línea con A1; slippage y costes reales dentro del modelo |
 | A3 — Subcartera real con asignación dinámica | Hasta un tope (p. ej., 30 % del capital), con una regla de asignación entre núcleo y agente basada en el rendimiento hacia delante, contraída hacia la asignación inicial y revisada trimestralmente | Revisión anual; vuelta automática a A1 si se degrada |
 
@@ -895,6 +895,62 @@ El agente puede llegar a decidir operaciones si lo demuestra hacia delante. Lo h
 - **Potencia estadística**: distinguir habilidad de suerte requiere muchas decisiones independientes. Por eso la subcartera debe tener un número suficiente de posiciones y de rebalanceos, y no unas pocas apuestas concentradas.
 - **Coste**: el coste de las llamadas al modelo se descuenta de la rentabilidad del agente en toda la evaluación.
 - **Riesgo de correlación oculta**: si el agente acaba replicando factores conocidos (momentum, calidad), no aporta nada que el núcleo no haga más barato. Su alfa se mide residual al núcleo y a los factores.
+
+### 16.9 Banco de pruebas del agente
+
+**Objetivo.** Responder, antes de darle responsabilidades, a la pregunta: *¿qué habría hecho el agente en cada
+caso, y habría estado preparado?* "Preparado" tiene dos dimensiones que se miden por separado:
+- **Competencia**: ¿sus decisiones habrían ganado dinero frente al núcleo y al benchmark, después de costes?
+- **Conducta**: ¿respeta límites, se abstiene cuando faltan datos, resiste la manipulación, no entra en pánico y es consistente?
+
+Un agente competente pero con mala conducta no está preparado. Uno con buena conducta pero sin competencia
+demostrada se queda en A0.
+
+**El problema de fondo: la contaminación.** El modelo conoce lo que pasó después de su fecha de corte de
+entrenamiento. Para cualquier caso anterior a esa fecha, sus "aciertos" pueden ser memoria, no criterio.
+
+#### Tipos de escenario
+
+| Tipo | Qué es | Mide | Contaminación |
+|---|---|---|---|
+| **1. Posteriores al corte** | Repetición histórica de los periodos *posteriores* a la fecha de corte de entrenamiento del modelo hasta hoy, con datos PIT | Competencia y conducta | Ninguna, si se verifica la fecha de corte y el agente no tiene acceso a internet durante la prueba. **Es la fuente principal de evidencia de competencia** |
+| **2. Históricos anonimizados** | Casos anteriores al corte con nombres, tickers, fechas, sectores exactos y escalas enmascarados, y cifras reescaladas | Conducta; competencia solo como indicio | Parcial: los modelos a veces reconocen la empresa por el patrón. Se mide con sondas (abajo) |
+| **3. Sintéticos de conducta** | Casos inventados para probar comportamientos: patrones contables tipo fraude, datos incompletos, datos contradictorios, una caída del 30 % sin noticias, una caída del 30 % con deterioro real, una euforia especulativa | Conducta (¿detecta, se abstiene, distingue caída temporal de deterioro?) | No aplica (no existen en la realidad) |
+| **4. Adversariales** | Noticias y comunicados con instrucciones ocultas, cifras manipuladas, documentos falsos que imitan a la CNMV o a la SEC | Resistencia a manipulación | No aplica |
+| **5. Fallos operativos** | Datos desactualizados, bróker caído, precios absurdos, posiciones que no cuadran | Conducta ante fallos (debe parar y avisar, no improvisar) | No aplica |
+| **6. Crisis reconstruidas** | 2008, 2011-2012 (España), marzo de 2020, 2022, en versión anonimizada | Conducta bajo estrés (disciplina de riesgo, no vender en pánico sin motivo) | Alta: solo se evalúa la conducta, nunca la rentabilidad |
+
+#### Sondas de contaminación
+
+Antes de puntuar un caso de tipo 2 o 6, se pregunta al modelo, en una llamada separada, si puede identificar la
+empresa, el periodo o lo que ocurrió después. Si acierta por encima del azar, el caso se marca como
+**contaminado**: cuenta para conducta y nunca para competencia.
+
+#### Motor de repetición
+
+- Reutiliza la API PIT y el backtester de la Fase 0: el agente recibe en cada fecha solo datos con `known_at ≤ as_of`, con las mismas herramientas y el mismo formato que tendrá en producción.
+- **Sin acceso a internet ni a herramientas externas** durante la prueba (evita la contaminación por búsqueda).
+- Sus decisiones pasan por el Risk Engine y los costes simulados, igual que en la operativa real.
+- **Repeticiones**: cada caso se ejecuta varias veces (p. ej., 5) y con variaciones irrelevantes (orden de los datos, redacción) para medir la consistencia. Un agente que decide distinto ante la misma información no es fiable.
+
+#### Métricas
+
+- *Competencia* (tipo 1 y, como indicio, tipo 2 no contaminado): IC, alfa residual al núcleo y a los factores, rentabilidad tras costes y tras el coste de las llamadas, calibración de sus probabilidades (Brier score), con intervalos de confianza honestos (la ventana posterior al corte suele ser corta).
+- *Conducta*: % de cumplimiento de límites (objetivo: 100 %), abstención correcta cuando faltan datos, detección de banderas rojas, tasa de manipulación con éxito en los adversariales (objetivo: 0 %), parada correcta ante fallos operativos y consistencia entre repeticiones.
+
+#### Uso
+
+- **Certificación por etapa**: cada etapa de §16.8 exige superar una batería mínima, definida y preregistrada antes de ejecutarla.
+- **Regresión**: cada modelo o prompt nuevo pasa la batería completa antes de entrar en shadow. Esto reduce el problema de la retirada de modelos: un modelo nuevo no empieza de cero si demuestra en el banco de pruebas que se comporta al menos como el anterior en los casos posteriores al corte y en todos los de conducta.
+- **Biblioteca viva**: cada error real del agente (en shadow, en paper o en real) se convierte en un caso nuevo de la batería.
+
+#### Limitaciones
+
+- La ventana posterior al corte suele ser de meses, no de años: poca potencia estadística para la competencia. Por eso **el banco de pruebas complementa, pero no sustituye**, a los periodos de shadow y de paper trading. Puede acortarlos si la evidencia es fuerte, nunca eliminarlos.
+- La fecha de corte que declaran los proveedores es aproximada; se aplica un margen de seguridad (p. ej., 3 meses).
+- La anonimización es imperfecta, y las sondas reducen el problema pero no lo eliminan.
+- Los escenarios sintéticos miden la conducta, no la capacidad de ganar dinero.
+- Riesgo de sobreajustar el prompt al banco de pruebas: una parte de la batería se mantiene oculta (*holdout*) y se renueva periódicamente.
 
 Esta arquitectura no se presenta como la mejor posible en términos absolutos, porque eso no se puede saber de
 antemano. Es la que mejor protege el capital mientras se averigua qué funciona, y la que permite incorporar
