@@ -2,8 +2,8 @@
 
 Estado: **fase de diseño** (sin código todavía).
 
-Objetivo: un sistema integral de análisis, selección, valoración, predicción, gestión de cartera
-y ejecución en renta variable global. Busca una rentabilidad ajustada al riesgo superior a la de
+Objetivo: un sistema multiactivo integral de análisis, asignación, selección, valoración, predicción,
+gestión de cartera y ejecución, empezando por un núcleo multiactivo y añadiendo después la selección de acciones. Busca una rentabilidad ajustada al riesgo superior a la de
 benchmarks adecuados **solo si se demuestra estadísticamente una ventaja**. El sistema no promete
 rentabilidades. Su primera obligación es preservar el capital y abstenerse cuando no hay evidencia.
 
@@ -11,7 +11,8 @@ rentabilidades. Su primera obligación es preservar el capital y abstenerse cuan
 
 - [`CLAUDE.md`](CLAUDE.md): reglas del proyecto.
 - [`docs/diseno.md`](docs/diseno.md): documento de referencia (arquitectura, motores, datos, modelos, validación, fases, crítica).
-- [`docs/plan_fase0.md`](docs/plan_fase0.md): plan detallado de la Fase 0 (pendiente de aprobación).
+- [`docs/plan_fase0.md`](docs/plan_fase0.md): plan de la Fase 0, fundamentos de datos multiactivo (pendiente de aprobación).
+- [`docs/plan_seleccion_acciones_borrador.md`](docs/plan_seleccion_acciones_borrador.md): borrador de datos y validación para la selección de acciones (Fase 6).
 
 ## Reglas fundamentales (no negociables)
 

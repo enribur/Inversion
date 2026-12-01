@@ -52,7 +52,12 @@ límites que el propio sistema no puede modificar (§15).
 **Asignación de activos.** Por encima de la selección de acciones hay una capa que decide el reparto entre renta
 variable, bonos, oro, liquidez remunerada, seguimiento de tendencia y criptomonedas según la tolerancia al riesgo (§18).
 
-**Criptomonedas.** Bloque aparte, con límite de riesgo propio, en una fase posterior al núcleo de acciones (§17).
+**Orden de construcción.** Primero un núcleo multiactivo sencillo (asignación entre clases de activo con ETFs o
+fondos, riesgo y guardarraíles), que es la capa con más peso en el resultado y la que menos datos necesita.
+Después, la selección de acciones sustituye gradualmente la parte de renta variable indexada, solo si demuestra
+que la mejora (§12).
+
+**Criptomonedas.** Bloque aparte, con límite de riesgo propio, en una fase posterior (§17).
 
 **Fuera de alcance (por ahora).** Intradía y alta frecuencia, posiciones cortas y derivados salvo cobertura
 mediante ETFs UCITS.
@@ -173,9 +178,10 @@ validarlos y explicarlos de forma uniforme:
 | Ejecución | H, G, bróker | Diario |
 | Diario/Aprendizaje | Todo | Revisión humana |
 
-**Orden de construcción** (de él se derivan las fases): datos → backtester y costes → señales simples (E y B)
-→ valoración (D) → resultados (C) → modelo de alfa y scoring → riesgo y cartera (G, H, I) → régimen (A)
-y catalizadores (F) → interfaz → paper trading → capital real → expansión.
+**Orden de construcción** (de él se derivan las fases, §12): datos multiactivo y backtester → asignación de
+activos (§18) → riesgo, cartera y ejecución (G, H) → interfaz y diario → paper trading → capital real del núcleo
+multiactivo → selección de acciones (B, C, D, E, A, F, I y modelo de alfa) como mejora de la parte de renta
+variable → agente gestor → criptomonedas → expansión de mercados.
 
 ---
 
@@ -228,10 +234,10 @@ régimen y (3) señalar los sectores y regiones con mejores perspectivas relativ
 **Función.** Analizar los resultados y detectar discrepancias entre cuatro fuentes: (1) lo que dice la dirección, (2) los estados financieros, (3) el consenso y (4) lo que descuenta el precio.
 
 **Componentes.**
-1. *Cuantitativo (Fase 1)*: sorpresa estandarizada (SUE) frente al consenso PIT o, sin consenso, frente a un modelo estacional de paseo aleatorio; reacción anormal del precio en [−1,+1] y deriva posterior (PEAD); evolución de márgenes, FCF, inventarios/ventas, cuentas a cobrar/ventas, cartera de pedidos (book-to-bill), precio frente a volumen cuando se desglosa; calidad de la sorpresa (¿viene de los ingresos o de impuestos, recompras o partidas no recurrentes?).
-2. *Revisiones (Fase 1-2, requiere consenso PIT)*: revisiones de BPA y de ventas a 1, 3 y 6 meses, amplitud de las revisiones (% al alza) y dispersión entre analistas.
+1. *Cuantitativo (Fase 6)*: sorpresa estandarizada (SUE) frente al consenso PIT o, sin consenso, frente a un modelo estacional de paseo aleatorio; reacción anormal del precio en [−1,+1] y deriva posterior (PEAD); evolución de márgenes, FCF, inventarios/ventas, cuentas a cobrar/ventas, cartera de pedidos (book-to-bill), precio frente a volumen cuando se desglosa; calidad de la sorpresa (¿viene de los ingresos o de impuestos, recompras o partidas no recurrentes?).
+2. *Revisiones (Fase 6, requiere consenso PIT)*: revisiones de BPA y de ventas a 1, 3 y 6 meses, amplitud de las revisiones (% al alza) y dispersión entre analistas.
 3. *Implícito en el precio*: reverse DCF (de D) → crecimiento y margen implícitos frente a guidance y consenso.
-4. *Texto (Fase 6)*: transcripciones y notas de prensa. Extracción estructurada de guidance, tono, cambios de lenguaje frente al trimestre anterior, evasivas en el turno de preguntas y menciones de demanda/precios/costes.
+4. *Texto (Fase 9)*: transcripciones y notas de prensa. Extracción estructurada de guidance, tono, cambios de lenguaje frente al trimestre anterior, evasivas en el turno de preguntas y menciones de demanda/precios/costes.
 
 **Salida clave.** Banderas de "mejora fundamental no descontada": revisiones positivas + sorpresa de calidad + crecimiento implícito en el precio inferior al de consenso o guidance + reacción del precio inferior a la esperada.
 
@@ -346,25 +352,25 @@ Variables que el planteamiento inicial no mencionaba y que deberían incorporars
 | Variable | Por qué importa | Fase |
 |----------|-----------------|------|
 | Fecha y hora real de publicación de cada dato (`known_at`) | Sin ella no hay backtest válido. | 0 |
-| Acciones corporativas (splits, contrasplits, escisiones, dividendos en especie/scrip, ampliaciones) | Precios ajustados erróneos = rentabilidades falsas. El *scrip dividend* es muy común en España (Iberdrola, ACS, Repsol históricamente). | 0 |
-| Motivo de deslistado y valor de salida | Una quiebra (rentabilidad ≈ −100 %) no es lo mismo que una OPA (con prima). Popular (2017), Abengoa y Pescanova en España. | 0 |
-| Retenciones en origen de dividendos y recuperabilidad | 15 % EE. UU. (W-8BEN), 19 % España, 25 % Alemania (más recargo), 35 % Suiza, etc. Cambian la rentabilidad neta. | 0 |
-| ITF español (0,2 %) y lista anual de sociedades sujetas | Coste directo en compras de españolas con capitalización > 1.000 M€ a 1 de diciembre del año anterior. | 0 |
+| Acciones corporativas (splits, contrasplits, escisiones, dividendos en especie/scrip, ampliaciones) | Precios ajustados erróneos = rentabilidades falsas. El *scrip dividend* es muy común en España (Iberdrola, ACS, Repsol históricamente). | 6 (0 para distribuciones de ETFs) |
+| Motivo de deslistado y valor de salida | Una quiebra (rentabilidad ≈ −100 %) no es lo mismo que una OPA (con prima). Popular (2017), Abengoa y Pescanova en España. | 6 (0 para ETFs cerrados) |
+| Retenciones en origen de dividendos y recuperabilidad | 15 % EE. UU. (W-8BEN), 19 % España, 25 % Alemania (más recargo), 35 % Suiza, etc. Cambian la rentabilidad neta. | 0 (ETFs y fondos) / 6 (acciones) |
+| ITF español (0,2 %) y lista anual de sociedades sujetas | Coste directo en compras de españolas con capitalización > 1.000 M€ a 1 de diciembre del año anterior. | 6 |
 | Coste de cambio de divisa y cobertura | Comprar EE. UU., RU o Japón desde EUR tiene coste y riesgo de divisa. | 0 |
-| Free float y participaciones de control | En España muchas cotizadas tienen núcleos duros (Inditex, ACS, Ferrovial...): afecta a la liquidez y a la capacidad. | 0 |
-| Short interest y coste de préstamo | Señal (crowding y pesimismo informado) y riesgo de *short squeeze*. En España, posiciones cortas > 0,5 % publicadas por la CNMV. | 2 |
-| Operaciones de directivos (Form 4 / CNMV) | Las compras de directivos tienen evidencia empírica. | 2 |
-| Compensación en acciones (SBC) | El FCF sin descontar la SBC sobrevalora a las tecnológicas. | 1 |
-| Arrendamientos (IFRS 16/ASC 842), pensiones, provisiones | La deuda neta "real". | 1 |
-| Datos por segmento y por geografía de ingresos | Riesgo país real y análisis suma de partes (SOTP). | 1-6 |
-| Dispersión del consenso y número de analistas | Incertidumbre y cobertura (las poco cubiertas suelen tener más ineficiencia). | 1-2 |
-| Movimiento implícito por opciones alrededor de resultados | Lo que el mercado espera de volatilidad en el evento. | 6 |
-| Calendario de rebalanceos de índices | Flujos pasivos predecibles. | 3 |
-| Cambios de auditor, retrasos en las presentaciones, salvedades | Banderas rojas de calidad contable. | 1 |
-| Fiscalidad personal (plusvalías, regla de los dos meses) | Afecta a la rotación óptima y a la decisión de venta. | 3 |
-| Restricción PRIIPs (sin ETFs domiciliados en EE. UU.) | Los instrumentos de cobertura y referencia deben ser UCITS. | 3 |
-| Estacionalidad (efecto enero, *sell in May*, ventanas de dividendo) | Control, no señal principal. | 2 |
-| Capacidad y ADV propio | Con poco capital la capacidad no limita, pero sí el spread en las small caps españolas. | 0 |
+| Free float y participaciones de control | En España muchas cotizadas tienen núcleos duros (Inditex, ACS, Ferrovial...): afecta a la liquidez y a la capacidad. | 6 |
+| Short interest y coste de préstamo | Señal (crowding y pesimismo informado) y riesgo de *short squeeze*. En España, posiciones cortas > 0,5 % publicadas por la CNMV. | 6 |
+| Operaciones de directivos (Form 4 / CNMV) | Las compras de directivos tienen evidencia empírica. | 6 |
+| Compensación en acciones (SBC) | El FCF sin descontar la SBC sobrevalora a las tecnológicas. | 6 |
+| Arrendamientos (IFRS 16/ASC 842), pensiones, provisiones | La deuda neta "real". | 6 |
+| Datos por segmento y por geografía de ingresos | Riesgo país real y análisis suma de partes (SOTP). | 6-9 |
+| Dispersión del consenso y número de analistas | Incertidumbre y cobertura (las poco cubiertas suelen tener más ineficiencia). | 6 |
+| Movimiento implícito por opciones alrededor de resultados | Lo que el mercado espera de volatilidad en el evento. | 9 |
+| Calendario de rebalanceos de índices | Flujos pasivos predecibles. | 6 |
+| Cambios de auditor, retrasos en las presentaciones, salvedades | Banderas rojas de calidad contable. | 6 |
+| Fiscalidad personal (plusvalías, FIFO, regla de los dos meses, traspasos de fondos) | Afecta a la rotación óptima, al rebalanceo entre clases y a la decisión de venta. | 0 |
+| Restricción PRIIPs (sin ETFs domiciliados en EE. UU.) | Los instrumentos de cobertura y referencia deben ser UCITS. | 0 |
+| Estacionalidad (efecto enero, *sell in May*, ventanas de dividendo) | Control, no señal principal. | 6 |
+| Capacidad y ADV propio | Con poco capital la capacidad no limita, pero sí el spread en las small caps españolas. | 6 |
 
 ---
 
@@ -402,12 +408,13 @@ Variables que el planteamiento inicial no mencionaba y que deberían incorporars
 
 | Escenario | Coste anual orientativo | Contenido | Qué permite |
 |-----------|-------------------------|-----------|-------------|
-| E0 | ~0–100 € | EDGAR + FRED/ALFRED + CNMV + EODHD básico | Prototipar. **No permite validar** (survivorship en precios, sin PIT internacional). |
-| **E1 (recomendado para empezar)** | **~1.000–2.500 €** | Norgate (EE. UU.) + Sharadar (fundamentales EE. UU.) + EODHD All World + gratuitas | Validación seria en EE. UU. desde ~1998-2000 (incluye las crisis de 2000-2002 y 2008). España con limitaciones conocidas. |
+| **EM (núcleo multiactivo, Fases 0-5)** | **~100–600 €** | EODHD (ETFs/ETCs/fondos e índices) + fuentes gratuitas (BCE, FRED/ALFRED, Eurostat, INE, Tesoro, AQR Data Library, Kenneth French, Macrohistory JST, World Gold Council) | Validar y operar el núcleo multiactivo. Detalle en el plan de la Fase 0 |
+| E0 | ~0–100 € | EDGAR + FRED/ALFRED + CNMV + EODHD básico | Prototipar selección de acciones. **No permite validar** (survivorship en precios, sin PIT internacional). |
+| **E1 (recomendado para la Fase 6)** | **~1.000–2.500 €** | Norgate (EE. UU.) + Sharadar (fundamentales EE. UU.) + EODHD All World + gratuitas | Validación seria en EE. UU. desde ~1998-2000 (incluye las crisis de 2000-2002 y 2008). España con limitaciones conocidas. |
 | E2 | ~4.000–8.000 € | E1 + consenso PIT (Zacks) + transcripciones + opciones (ORATS) | Revisiones, sorpresas y movimientos implícitos. Solo si E1 demuestra valor. |
 | E3 | > 25.000 € | Institucional | Desproporcionado para una cartera personal salvo patrimonio muy grande. |
 
-**Regla**: no pasar a E2 hasta que la Fase 2 demuestre que las señales de E1 añaden valor, y que el valor marginal esperado de los nuevos datos supera su coste (medido como mejora de IC × capital × capacidad).
+**Regla**: no pasar a E2 hasta que la Fase 6 demuestre que las señales de E1 añaden valor, y que el valor marginal esperado de los nuevos datos supera su coste (medido como mejora de IC × capital × capacidad).
 
 ### 5.3 Modelo de datos bitemporal
 
@@ -422,7 +429,7 @@ Cada tabla de hechos tiene dos ejes temporales:
 Las reexpresiones **no sobrescriben**: añaden una fila con un nuevo `known_at`. La consulta PIT estándar es:
 "para cada clave, la fila con el mayor `known_at ≤ as_of`".
 
-Entidades principales (el detalle está en el plan de la Fase 0):
+Entidades principales de la selección de acciones (detalle en `docs/plan_seleccion_acciones_borrador.md`; las tablas multiactivo están en `docs/plan_fase0.md`):
 `security_master` (valor permanente, con historial de tickers, ISIN, mercado, divisa, sector), `listing_history`, `prices_daily` (brutos sin ajustar + factores de ajuste separados), `corporate_actions`, `fundamentals_fact` (formato largo: concepto, periodo, valor, unidad), `index_membership` (intervalos de pertenencia), `delistings`, `dividends_tax` (retenciones por país), `ftt_eligibility` (lista del ITF por año), `fx_rates`, `macro_series` (con vintages), `events_calendar`.
 
 ### 5.4 El problema del PIT internacional
@@ -680,7 +687,19 @@ Convención visual: **hecho** = texto normal con icono de fuente; **estimación*
 | Logs y monitorización | structlog (JSON), alertas por email/Telegram; Prometheus/Grafana opcional | |
 | Secretos | variables de entorno / `.env` excluido de git; nunca en código | |
 
-### 11.2 Principios de ingeniería
+### 11.2 Infraestructura: Mac mini
+
+El sistema vive en un **Mac mini** (Apple Silicon, macOS) del titular, encendido de forma permanente.
+- **Contenedores**: Docker Desktop, OrbStack o Colima (imágenes arm64: PostgreSQL + TimescaleDB, MLflow, Dagster). Los servicios críticos se levantan solos al arrancar (`restart: unless-stopped` y un agente launchd para el entorno de contenedores).
+- **Disponibilidad**: reposo del sistema desactivado, arranque automático tras un corte de luz (ajuste de macOS), SAI recomendado, actualizaciones de macOS programadas fuera del horario de mercado y con reinicio controlado.
+- **Copias de seguridad**: Time Machine en disco local más copia cifrada fuera de casa (base de datos, raw, MLflow y configuración). Prueba de restauración trimestral.
+- **Acceso remoto**: VPN privada (p. ej., Tailscale) para el dashboard y el mantenimiento. Ningún puerto abierto a internet.
+- **Seguridad**: FileVault activado, usuario dedicado para el sistema sin permisos de administrador, secretos en el llavero de macOS o en un `.env` con permisos restringidos.
+- **Bróker**: IB Gateway en el propio Mac mini (corre en macOS), con reconexión automática y el reinicio diario que exige IBKR gestionado.
+- **Consecuencia**: Norgate (solo Windows) queda descartado; en la Fase 6 se usará Sharadar para EE. UU.
+- **Vigilancia externa**: un servicio de *heartbeat* externo avisa si el Mac mini deja de dar señal (el propio Mac no puede avisar de que está apagado).
+
+### 11.3 Principios de ingeniería
 
 - **Adaptadores de proveedor** con una interfaz común (`PriceProvider`, `FundamentalsProvider`, `CorporateActionsProvider`, `IndexMembershipProvider`, ...): cambiar de proveedor no toca los motores.
 - **Raw inmutable**: todo lo descargado se guarda tal cual (con hash y fecha de descarga) antes de transformarse. Así se puede reprocesar.
@@ -698,14 +717,21 @@ Regla: no se empieza una fase sin cerrar la anterior (puerta superada y document
 
 | Fase | Nombre | Entregables | Puerta de salida |
 |------|--------|-------------|------------------|
-| **0** | Fundamentos de datos y validación | Repo, entorno, CI; esquema bitemporal; maestro de valores con deslistadas; ingesta de EE. UU. (Norgate, Sharadar, EDGAR) y España (EODHD, CNMV, BME); FX, macro, ITF y retenciones; controles de calidad; API PIT; tests de no-lookahead; backtester event-driven con modelo de costes completo; benchmarks; estrategia de referencia multifactor (calidad + valor + momentum, mensual) | Calidad de datos auditada (informe); 100 % de variables con test de no-lookahead; backtester reconciliado con vectorbt y con cálculos manuales; la estrategia de referencia reproduce en EE. UU. resultados cualitativamente coherentes con la literatura; señal aleatoria → Sharpe ≈ 0 menos costes |
-| **1** | Motores fundamentales | Model Builder (B), Valuation Engine (D) con DCF/reverse DCF/múltiplos justificados/Monte Carlo, Earnings Reviewer cuantitativo (C); tratamiento sectorial (bancos, utilities, SOCIMIs) | Valoración: la precisión fuera de muestra de cada método se mide y se documenta; las clases D tienen poder ordinal (las "muy infravaloradas" rinden más que las "sobrevaloradas" ajustando por factores, o se documenta que no) |
-| **2** | Quant, régimen y modelo de alfa | Quant Engine (E), Market Scanner/régimen (A), modelo de alfa calibrado, scoring 0-100 con abstención; banco de pruebas del agente (§16.9), listo antes del shadow de la Fase 4 | Puertas §7.5 para estrategia apta para paper trading, en walk-forward |
-| **3** | Riesgo, cartera, ventas y asignación de activos | Modelo de riesgo factorial, Risk Engine (G) con veto, optimizador (H) con costes e impuestos, Sell Signal Engine (I) con tesis, calendario de catalizadores (F), capa de asignación de activos (§18) con bonos, oro, liquidez remunerada y seguimiento de tendencia | Backtest completo de la cartera (no solo de las señales) que supera las puertas de §7.5; VaR backtesting aceptable; límites nunca violados en simulación |
-| **4** | Interfaz, diario y paper trading autónomo | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica, operación autónoma completa (N3) **en paper**, guardarraíles, kill switches y monitorización | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
-| **5** | Capital real progresivo y autonomía | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch; arranque en autonomía N1 y paso a N2 y N3 según las puertas de §15.3 | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
-| **6** | Expansión | Europa, RU, Japón, emergentes (cada mercado tras su propia auditoría de datos); NLP de transcripciones; opciones; datos E2 | Cada componente nuevo pasa en *shadow* por las puertas de las Fases 2-4 antes de influir en las decisiones |
-| **7** | Bloque de criptomonedas | Datos, señales, riesgo y ejecución del bloque cripto (§17), primero mediante ETPs cotizados | Las mismas puertas de §7.5, frente al benchmark de comprar y mantener Bitcoin; paper trading antes de capital real |
+| **0** | Fundamentos de datos multiactivo y validación | Repo, entorno en el Mac mini, CI; esquema bitemporal; maestro de instrumentos (ETFs, ETCs, fondos, índices, letras); datos de clases de activo (precios y valores liquidativos UCITS, índices de rentabilidad total, curvas de tipos, inflación, oro, FX, series históricas largas); controles de calidad; API PIT; tests de no-lookahead; backtester event-driven multiactivo con costes y fiscalidad española; estrategias de referencia (60/40, paridad de riesgo, tendencia, cartera permanente) | Calidad auditada; 100 % de variables con test de no-lookahead; backtester reconciliado con vectorbt y con casos manuales; las estrategias de referencia reproducen resultados conocidos |
+| **1** | Asignación de activos | Asignación estratégica por simulación (§18.3), modelo de riesgo multiactivo, señales tácticas candidatas (escalón D1), comparativa ETFs frente a fondos traspasables | La estratégica supera a las alternativas simples fuera de muestra; las señales tácticas superan §7.5 (si no, se queda en D0) |
+| **2** | Riesgo, cartera y ejecución | Risk Engine con veto y límites exteriores del titular, construcción de cartera y rebalanceo por bandas, guardarraíles y verificador pre-trade (§15.5), conexión IBKR paper | Backtest de la cartera completa que supera §7.5; límites nunca violados; simulacros de kill switch superados |
+| **3** | Interfaz, diario y banco de pruebas | Dashboard multiactivo, diario de decisiones, evaluación periódica, alertas, banco de pruebas del agente (§16.9) | Procesos operativos estables; banco de pruebas listo |
+| **4** | Paper trading autónomo | ≥ 6 meses (objetivo 12) del núcleo multiactivo en autonomía N3 en paper; el agente empieza en shadow (A0) | Puerta "apta para capital real" de §7.5 |
+| **5** | Capital real del núcleo multiactivo | Capital real progresivo; autonomía N1 → N2 → N3 según §15.3; kill switches | Revisión trimestral; parada si el drawdown supera el umbral o la ejecución se desvía del modelo |
+| **6** | Selección de acciones (EE. UU. y España) | Datos de acciones PIT (Sharadar, EDGAR, EODHD, CNMV, BME, ITF), motores B, C, D, E, A, F, I, modelo de alfa y scoring; extractor del agente; estrategia de referencia multifactor (`docs/plan_seleccion_acciones_borrador.md`) | La cartera de acciones sustituye a la renta variable indexada solo por tramos y solo si la mejora tras costes e impuestos: shadow → paper (≥ 6 meses) → tramo real; mismas puertas de §7.5 |
+| **7** | Agente gestor | Etapas A1-A3 (§16.8) | Puertas de §16.8 y §16.9 |
+| **8** | Criptomonedas | Bloque de §17, primero con ETPs cotizados | Puertas de §7.5 frente a comprar y mantener Bitcoin; paper antes de capital real |
+| **9** | Expansión | Selección de acciones en Europa, RU, Japón y emergentes (cada mercado tras su auditoría de datos); NLP de transcripciones; opciones; datos E2 | Cada componente nuevo pasa en shadow por las mismas puertas antes de influir en las decisiones |
+
+**Nota sobre las Fases 7-9.** La etapa del agente gestor dura años (12 meses por etapa). Aplicar estrictamente "no
+empezar una fase sin cerrar la anterior" bloquearía las Fases 8 y 9 durante ese tiempo. Propuesta pendiente de
+decisión (§14): tratar las Fases 7, 8 y 9 como líneas independientes que pueden avanzar en paralelo una vez
+cerrada la Fase 6, cada una con sus propias puertas.
 
 ---
 
@@ -736,7 +762,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 ## 14. Decisiones abiertas
 
 1. Presupuesto de datos (E1 recomendado: ~1.000-2.500 €/año).
-2. Tolerancia máxima de drawdown (parámetro principal del riesgo).
+2. Valor inicial de la pérdida máxima variable y su modo de variación (§15.1.1).
 3. Capital orientativo (para la capacidad y los costes fijos) y porcentaje inicial para la Fase 5.
 4. Confirmación de bróker (IBKR) y de divisa base (EUR).
 5. Benchmark oficial (propuesta: 30 % IBEX 35 con dividendos + 70 % MSCI World neto, en EUR, ajustado al punto medio de la banda).
@@ -746,6 +772,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
 10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
 11. Límites exteriores por clase de activo del sistema multiactivo (§18.3), asignación estratégica inicial y ETFs frente a fondos traspasables (§18.5).
+12. Si las Fases 7, 8 y 9 avanzan en paralelo tras cerrar la Fase 6 (§12).
 
 ---
 
@@ -763,6 +790,34 @@ Esto no es una concesión a la prudencia frente al beneficio: con rentabilidades
 beneficio esperado de cada periodo sin límite de riesgo minimiza el patrimonio esperado a largo plazo (riesgo
 de ruina, *volatility drag*). La cota teórica es el criterio de Kelly. Como el edge estimado es muy ruidoso, se
 usa una fracción pequeña de Kelly como techo, nunca como objetivo.
+
+#### 15.1.1 Pérdida máxima variable
+
+La pérdida máxima tolerada (drawdown máximo, medido desde el máximo histórico del patrimonio del sistema y
+ajustado por aportaciones y retiradas) **es variable** por decisión del titular (2026-12-01). Para que siga
+cumpliendo su función de freno, **la decide siempre el titular, nunca el sistema**:
+
+| Modo | Cómo varía | Notas |
+|---|---|---|
+| **Manual** | El titular la cambia cuando quiere | Las **reducciones** (más prudencia) se aplican de inmediato. Los **aumentos** (más riesgo) tienen un periodo de espera (p. ej., 30 días) y una segunda confirmación, para no cambiarla en plena euforia |
+| **Por reglas definidas por el titular** | Una fórmula fijada de antemano en `config/risk_limits.yaml`, por ejemplo: (a) **proteger parte de las ganancias**: la pérdida máxima se mide sobre un suelo que sube con el máximo histórico (p. ej., no perder más del 50 % de lo ganado más el X % inicial); (b) **por horizonte**: menos tolerancia a medida que se acerca una fecha objetivo; (c) **por tamaño del patrimonio** | El sistema aplica la regla, pero no puede cambiarla |
+| **Recomendación del sistema** | El sistema puede **recomendar** un cambio (p. ej., por cambio de horizonte, de volatilidad o de patrimonio), con su justificación y su impacto simulado | Nunca la aplica; el titular decide |
+
+**Efectos de un cambio**:
+- El cambio de la pérdida máxima recalcula los límites exteriores por clase de activo (§18.3) y la asignación estratégica, y se aplica **gradualmente** respetando la velocidad máxima de cambio.
+- **Aviso obligatorio**: reducir la tolerancia *durante* una caída obliga a vender después de haber caído, que es el error clásico que cristaliza pérdidas. Antes de confirmar una reducción en drawdown, el sistema muestra al titular el impacto simulado (ventas, impuestos y escenarios de recuperación).
+- Cada cambio queda registrado en el diario con fecha, valor anterior y nuevo, modo y motivo.
+
+**Perfiles iniciales orientativos** (los límites definitivos se calculan por simulación en la Fase 1; históricamente, la renta variable global ha llegado a caer en torno a un 50-60 % en las peores crisis):
+
+| Perfil | Pérdida máxima | Renta variable orientativa (límites exteriores) |
+|---|---|---|
+| Prudente | −15 % | 15-40 % |
+| Moderado | −25 % | 30-60 % |
+| Dinámico | −35 % | 40-80 % |
+
+Estos límites no garantizan que la pérdida real no supere el umbral (las caídas pueden ser más rápidas que los
+rebalanceos); son el objetivo del diseño y se prueban con escenarios de estrés.
 
 ### 15.2 Qué es autonomía en este sistema
 
@@ -852,11 +907,11 @@ el acceso directo que el titular puede autorizar expresamente según §16.10.
 
 | Papel | Función | Permisos | Fase |
 |---|---|---|---|
-| **Extractor** | Earnings calls, hechos relevantes de la CNMV, informes y guidance → datos estructurados con referencia al texto fuente | Solo produce datos (`naturaleza = estimacion`), que pasan los controles de calidad; se verifica una muestra frente al original | 1 |
+| **Extractor** | Earnings calls, hechos relevantes de la CNMV, informes y guidance → datos estructurados con referencia al texto fuente | Solo produce datos (`naturaleza = estimacion`), que pasan los controles de calidad; se verifica una muestra frente al original | 6 |
 | **Analista cualitativo** | Revisa la tesis de cada posición; detecta litigios, cambios de directivos, tono evasivo, banderas contables, riesgos regulatorios | Emite una `Signal` más (con abstención y evidencia). Peso cero hasta superar la evaluación de §16.6 | 4 (shadow) |
 | **Freno** | Revisa las órdenes antes de cada rebalanceo | **Solo puede reducir, abstenerse o vetar** compras o aumentos. Nunca inicia compras ni aumenta riesgo. Cada veto lleva motivo y evidencia | 4 (shadow) |
 | **Supervisor de operaciones** | Vigila alertas, diagnostica fallos de datos, redacta informes y propone correcciones | Propone cambios de código para revisión; nunca despliega ni toca la cuenta ni la configuración | 4 |
-| **Asistente de investigación** | Propone hipótesis de señales nuevas | Cada hipótesis se preregistra y cuenta como un ensayo para el Deflated Sharpe y el PBO | 2 en adelante |
+| **Asistente de investigación** | Propone hipótesis de señales nuevas | Cada hipótesis se preregistra y cuenta como un ensayo para el Deflated Sharpe y el PBO | 1 en adelante |
 
 ### 16.5 Controles específicos
 
@@ -880,7 +935,7 @@ el acceso directo que el titular puede autorizar expresamente según §16.10.
 | Condición | Revisión |
 |---|---|
 | El agente supera la evaluación de §16.6 | Más peso a sus señales y autoridad de veto efectiva |
-| Aparecen métodos fiables de backtest limpio con modelos de lenguaje (p. ej., modelos con corte de entrenamiento anterior al periodo de prueba) | Reevaluar su papel desde la Fase 2, con validación histórica |
+| Aparecen métodos fiables de backtest limpio con modelos de lenguaje (p. ej., modelos con corte de entrenamiento anterior al periodo de prueba) | Reevaluar su papel en la fase en curso, con validación histórica |
 | El agente no aporta valor tras la evaluación | Se queda como extractor y redactor de informes |
 | El agente supera la evaluación como analista y como freno | Puede iniciar la vía de agente gestor (§16.8) |
 | El núcleo cuantitativo no supera las puertas | Simplificar o pasar a gestión pasiva; el agente no sustituye a un núcleo sin ventaja demostrada |
@@ -1010,7 +1065,7 @@ mejoras cuando se demuestre su valor.
 ### 17.1 Decisión
 
 Las criptomonedas se incorporan como un **bloque aparte** (*sleeve*), con su propio presupuesto de riesgo, en la
-**Fase 7**, cuando el núcleo de acciones funcione. No comparten los motores fundamentales: la mayoría no tienen
+**Fase 8**, cuando el núcleo multiactivo y la selección de acciones funcionen. No comparten los motores fundamentales: la mayoría no tienen
 beneficios, flujos de caja ni balance, así que no se aplican el Model Builder, el Valuation Engine ni el Earnings
 Reviewer.
 
@@ -1049,7 +1104,7 @@ Reviewer.
 
 - Con tan pocos ciclos, distinguir habilidad de suerte es todavía más difícil que en acciones.
 - La regulación (MiCA, fiscalidad) sigue cambiando; hay que revisarla en cada fase.
-- El bloque desvía esfuerzo del núcleo. Por eso va en la Fase 7 y no antes.
+- El bloque desvía esfuerzo del núcleo. Por eso va en la Fase 8 y no antes.
 
 ---
 
@@ -1097,7 +1152,7 @@ inmobiliario directo (la exposición inmobiliaria viene de SOCIMIs y REITs dentr
    | D2 | ±20 pp por clase | ≥ 12 meses en D1 (paper o real) mejorando a D0 tras costes e impuestos, sin aumentar el drawdown |
    | D3 | Hasta los límites exteriores del titular | ≥ 24 meses en D2 con mejora significativa y estable frente a D0 |
 
-   - **Límites exteriores**: fijados por el titular según su tolerancia a la pérdida máxima (p. ej., acciones 20-90 %, bonos 0-60 %, oro 0-15 %, seguimiento de tendencia 0-20 %, criptomonedas 0-5 %, liquidez mínima de §6.3). Ni el sistema ni el agente pueden salir de ellos ni modificarlos (§15.4).
+   - **Límites exteriores**: se derivan de la pérdida máxima vigente (§15.1.1) y los aprueba el titular (p. ej., acciones 20-90 %, bonos 0-60 %, oro 0-15 %, seguimiento de tendencia 0-20 %, criptomonedas 0-5 %, liquidez mínima de §6.3). Ni el sistema ni el agente pueden salir de ellos ni modificarlos (§15.4).
    - **Bajada automática**: si las recomendaciones empeoran el resultado frente a D0 durante un periodo prefijado (p. ej., 12 meses con significación), el margen baja un escalón.
    - **Velocidad de cambio limitada**: máximo de variación por clase y por mes (p. ej., 10 pp), para evitar giros bruscos por un único dato y controlar costes e impuestos.
    - **Riesgo**: la evidencia de que el *market timing* funcione de forma sostenida es débil, y el riesgo de sobreajuste es alto (pocos ciclos independientes). Por eso la libertad es gradual y siempre medida frente a la asignación fija (D0), que actúa como benchmark interno.
