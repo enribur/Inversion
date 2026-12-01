@@ -27,6 +27,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 14. [Decisiones abiertas](#14-decisiones-abiertas)
 15. [Autonomía operativa](#15-autonomía-operativa)
 16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión) (incluye el banco de pruebas, §16.9, y el acceso directo autorizado por el titular, §16.10)
+17. [Bloque de criptomonedas](#17-bloque-de-criptomonedas)
 
 ---
 
@@ -47,8 +48,10 @@ y point-in-time (sección 5).
 aprobación humana operación a operación. La autonomía se gana por niveles con puertas, y siempre dentro de
 límites que el propio sistema no puede modificar (§15).
 
-**Fuera de alcance (por ahora).** Intradía y alta frecuencia, posiciones cortas, derivados salvo cobertura
-mediante ETFs UCITS, y criptoactivos.
+**Criptomonedas.** Bloque aparte, con límite de riesgo propio, en una fase posterior al núcleo de acciones (§17).
+
+**Fuera de alcance (por ahora).** Intradía y alta frecuencia, posiciones cortas y derivados salvo cobertura
+mediante ETFs UCITS.
 
 ---
 
@@ -694,6 +697,7 @@ Regla: no se empieza una fase sin cerrar la anterior (puerta superada y document
 | **4** | Interfaz, diario y paper trading autónomo | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica, operación autónoma completa (N3) **en paper**, guardarraíles, kill switches y monitorización | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
 | **5** | Capital real progresivo y autonomía | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch; arranque en autonomía N1 y paso a N2 y N3 según las puertas de §15.3 | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
 | **6** | Expansión | Europa, RU, Japón, emergentes (cada mercado tras su propia auditoría de datos); NLP de transcripciones; opciones; datos E2 | Cada componente nuevo pasa en *shadow* por las puertas de las Fases 2-4 antes de influir en las decisiones |
+| **7** | Bloque de criptomonedas | Datos, señales, riesgo y ejecución del bloque cripto (§17), primero mediante ETPs cotizados | Las mismas puertas de §7.5, frente al benchmark de comprar y mantener Bitcoin; paper trading antes de capital real |
 
 ---
 
@@ -732,6 +736,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 7. Política de cobertura de divisa.
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
+10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
 
 ---
 
@@ -988,3 +993,51 @@ obligatoria en la fecha fijada en el ADR. Para reactivarlo hace falta una decisi
 Esta arquitectura no se presenta como la mejor posible en términos absolutos, porque eso no se puede saber de
 antemano. Es la que mejor protege el capital mientras se averigua qué funciona, y la que permite incorporar
 mejoras cuando se demuestre su valor.
+
+---
+
+## 17. Bloque de criptomonedas
+
+### 17.1 Decisión
+
+Las criptomonedas se incorporan como un **bloque aparte** (*sleeve*), con su propio presupuesto de riesgo, en la
+**Fase 7**, cuando el núcleo de acciones funcione. No comparten los motores fundamentales: la mayoría no tienen
+beneficios, flujos de caja ni balance, así que no se aplican el Model Builder, el Valuation Engine ni el Earnings
+Reviewer.
+
+### 17.2 Riesgos específicos
+
+| Riesgo | Detalle | Tratamiento |
+|---|---|---|
+| Volatilidad extrema | Bitcoin ha tenido una volatilidad anual del 60-80 % y caídas del 75-85 % en varios ciclos | Límite por riesgo, no solo por peso (§17.4) |
+| Riesgo de plataforma y custodia | Quiebras y hackeos (p. ej., FTX en 2022) | Empezar con ETPs cotizados; plataformas solo autorizadas por MiCA y sin permiso de retirada |
+| Datos engañosos | Miles de monedas muertas (survivorship) y volúmenes inflados con operaciones ficticias en muchas plataformas | Universo con deslistadas y monedas muertas; volumen solo de plataformas reguladas o de fuentes que filtren el volumen ficticio |
+| Historia corta | 3-4 ciclos completos; poca potencia estadística | Exigencia mayor en las puertas y expectativas modestas |
+| Fiscalidad española | Ganancias como rentas del ahorro; el intercambio entre criptomonedas también tributa; obligación informativa del modelo 721 para criptomonedas en el extranjero por encima de 50.000 € | Registro fiscal automático del bloque; los costes fiscales entran en el backtest |
+| Fraude y manipulación | Abundante fuera de las principales | Universo restringido (§17.3) |
+| Mercado 24/7 | Sin cierre ni calendario | Reloj propio en el backtester; señales con un corte horario fijo (p. ej., 00:00 UTC) |
+
+### 17.3 Universo e instrumentos
+
+1. **Etapa 1 — ETPs cotizados en bolsas europeas reguladas** (productos sobre Bitcoin y Ethereum respaldados por las propias monedas, en Xetra, SIX, etc.), comprados con el mismo bróker. Sin riesgo de custodia de una plataforma de criptomonedas. Hay que tener en cuenta su comisión anual y el diferencial de precio frente al subyacente.
+2. **Etapa 2 (opcional, solo si se justifica)**: operativa directa en plataformas autorizadas por MiCA, con credenciales sin permiso de retirada y los mismos guardarraíles de §15.5. Las monedas se custodian según una política documentada.
+3. **Universo**: solo criptomonedas grandes y líquidas (inicialmente Bitcoin y Ethereum; ampliación solo con criterios de capitalización, liquidez y antigüedad mínimos aplicados de forma PIT). Ninguna moneda pequeña ni de reciente creación.
+
+### 17.4 Señales, riesgo y cartera
+
+- **Señales candidatas** (con las mismas reglas de preregistro y validación de §7): seguimiento de tendencia en series temporales, momentum, ajuste del tamaño por volatilidad (*volatility targeting*), métricas on-chain (direcciones activas, flujos hacia plataformas) y, si hay datos fiables, el *funding rate* como indicador de sentimiento. La evidencia más sólida es la del seguimiento de tendencia con control de volatilidad; las demás se tratan como hipótesis.
+- **Límite de riesgo propio**: peso máximo configurable (p. ej., 0-5 % del patrimonio) **y** contribución máxima al riesgo de la cartera total (p. ej., ≤ 15 % del ES total). Con su volatilidad, un 5 % en Bitcoin aporta tanto riesgo como un 15-20 % en acciones.
+- **Correlación cambiante**: en las crisis, la correlación con las acciones ha subido. El Risk Engine la estima con ventanas cortas y aplica escenarios de estrés conjuntos.
+- **Benchmark propio**: comprar y mantener Bitcoin (y una mezcla Bitcoin/Ethereum por capitalización). Si la estrategia no lo bate tras costes e impuestos, se usa la exposición pasiva o ninguna.
+
+### 17.5 Datos
+
+- Precios y volúmenes de plataformas reguladas (APIs públicas de Coinbase, Kraken o Bitstamp) y precios de los ETPs en su bolsa.
+- Datos on-chain: fuentes gratuitas (p. ej., las métricas comunitarias de Coin Metrics) para empezar; fuentes de pago (Kaiko, Glassnode) solo si las señales demuestran valor.
+- Los mismos principios: bitemporalidad (`known_at`), raw inmutable, controles de calidad y tests de no-lookahead.
+
+### 17.6 Limitaciones
+
+- Con tan pocos ciclos, distinguir habilidad de suerte es todavía más difícil que en acciones.
+- La regulación (MiCA, fiscalidad) sigue cambiando; hay que revisarla en cada fase.
+- El bloque desvía esfuerzo del núcleo. Por eso va en la Fase 7 y no antes.
