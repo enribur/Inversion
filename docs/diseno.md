@@ -1,0 +1,725 @@
+# Diseño del sistema de inversión en renta variable
+
+Documento de referencia. Define la arquitectura, los motores, los datos, los modelos, la validación y las fases.
+Toda decisión de diseño posterior debe ser coherente con este documento o modificarlo explícitamente
+(con un commit que explique el motivo).
+
+Estado: diseño v0.1 (2026-12-01). Sin código.
+
+---
+
+## Índice
+
+0. [Propósito y alcance](#0-propósito-y-alcance)
+1. [Principios](#1-principios)
+2. [Arquitectura general](#2-arquitectura-general)
+3. [Motores en detalle](#3-motores-en-detalle)
+4. [Variables importantes que faltaban](#4-variables-importantes-que-faltaban)
+5. [Datos: fuentes, costes y modelo point-in-time](#5-datos-fuentes-costes-y-modelo-point-in-time)
+6. [Modelos transversales y sus limitaciones](#6-modelos-transversales-y-sus-limitaciones)
+7. [Cómo validar que existe una ventaja estadística](#7-cómo-validar-que-existe-una-ventaja-estadística)
+8. [Sistema de scoring](#8-sistema-de-scoring)
+9. [Flujo de decisión e interfaz](#9-flujo-de-decisión-e-interfaz)
+10. [Inteligencia y aprendizaje](#10-inteligencia-y-aprendizaje)
+11. [Implementación técnica](#11-implementación-técnica)
+12. [Plan por fases y puertas](#12-plan-por-fases-y-puertas)
+13. [Crítica del diseño](#13-crítica-del-diseño)
+14. [Decisiones abiertas](#14-decisiones-abiertas)
+
+---
+
+## 0. Propósito y alcance
+
+**Objetivo.** Hacer crecer un patrimonio personal a largo plazo con un nivel de riesgo definido, maximizando la
+rentabilidad ajustada al riesgo y protegiendo el capital. Horizonte de meses a años. No es day trading.
+
+**Hipótesis nula operativa.** *Una cartera pasiva barata con la misma asignación geográfica (incluida la banda
+de España) es igual o mejor que el sistema.* El sistema solo se usa con capital real si rechaza esa hipótesis con
+evidencia fuera de muestra, después de costes e impuestos, y tras corregir por el número de pruebas realizadas.
+
+**Universo.** EE. UU.; España como mercado principal (banda configurable, 25–40 % por defecto); Europa;
+Reino Unido; Japón; emergentes. Cada mercado se activa solo cuando sus datos superan los controles de calidad
+y point-in-time (sección 5).
+
+**Fuera de alcance (por ahora).** Intradía y alta frecuencia, posiciones cortas, derivados salvo cobertura
+mediante ETFs UCITS, y criptoactivos.
+
+---
+
+## 1. Principios
+
+| # | Principio | Consecuencia |
+|---|-----------|--------------|
+| P1 | Point-in-time estricto | Cada registro lleva `valid_from` (cuándo es cierto el hecho) y `known_at` (cuándo pudo conocerse). Ninguna consulta de modelo devuelve registros con `known_at > fecha_decision`. |
+| P2 | Sin survivorship bias | El maestro de valores incluye deslistadas; los universos se construyen con la composición histórica de índices o con reglas de liquidez aplicadas en cada fecha. |
+| P3 | Hecho ≠ estimación ≠ predicción | Columna obligatoria `naturaleza ∈ {hecho, estimacion, prediccion}` en toda salida. Hecho: publicado por una fuente primaria. Estimación: consenso o dato de un tercero no auditado. Predicción: salida de nuestros modelos. |
+| P4 | No inventar datos | Imputar solo si la regla está documentada y testeada, y siempre marcando el dato como imputado. Si falta información crítica, el sistema se abstiene. |
+| P5 | Costes reales | Comisión, spread, slippage, impacto de mercado, ITF español del 0,2 %, retenciones de dividendos y coste de cambio de divisa en todo backtest. |
+| P6 | Registro de experimentos | Todo experimento se registra en MLflow y cuenta para el Deflated Sharpe y el PBO. No existen ensayos "que no cuentan". |
+| P7 | Señal ≠ decisión | Ninguna señal decide sola. El modelo de alfa combina, el Risk Engine limita o veta y el optimizador asigna. |
+| P8 | Riesgo con veto | El Risk Engine puede rechazar cualquier operación, y su veto queda registrado con el motivo. |
+| P9 | Liquidez mínima | Reserva de liquidez configurable que el optimizador no puede violar. |
+| P10 | Sin autoajuste | Ningún parámetro cambia en producción sin validación estadística y aprobación humana (champion/challenger). |
+| P11 | Simplicidad demostrada | Un modelo complejo solo sustituye a uno simple si lo mejora fuera de muestra con significación. |
+| P12 | Abstención | "Sin opinión" es una salida válida y frecuente. |
+
+---
+
+## 2. Arquitectura general
+
+### 2.1 Capas
+
+```mermaid
+flowchart TB
+  subgraph L0[Capa 0 · Ingesta]
+    P1[Proveedores<br/>Norgate · Sharadar · EDGAR · EODHD · CNMV · BME · FRED/ALFRED · BCE · IBKR]
+    ADP[Adaptadores por proveedor<br/>interfaz común]
+  end
+  subgraph L1[Capa 1 · Almacén point-in-time]
+    RAW[(Raw inmutable<br/>Parquet + hash)]
+    PIT[(Bitemporal<br/>PostgreSQL/TimescaleDB)]
+    DQ[Calidad de datos<br/>Pandera + reglas]
+    FS[(Feature store PIT<br/>Parquet/DuckDB)]
+  end
+  subgraph L2[Capa 2 · Motores de señal]
+    A[A · Market Scanner / Régimen]
+    B[B · Model Builder]
+    C[C · Earnings Reviewer]
+    D[D · Valuation Engine]
+    E[E · Quant Engine]
+    F[F · Catalyst & Event Engine]
+  end
+  subgraph L3[Capa 3 · Decisión]
+    AM[Modelo de alfa<br/>combinación calibrada]
+    SC[Scoring 0-100<br/>presentación]
+    G[G · Risk Engine<br/>límites y veto]
+    H[H · Portfolio Construction<br/>optimizador con costes]
+    I[I · Sell Signal Engine]
+  end
+  subgraph L4[Capa 4 · Ejecución y aprendizaje]
+    EX[Ejecución<br/>paper → real]
+    J[(Diario de decisiones)]
+    AT[Atribución y revisión]
+    UI[Dashboard Streamlit]
+  end
+  P1 --> ADP --> RAW --> DQ --> PIT --> FS
+  FS --> A & B & C & E & F
+  B --> D
+  C --> D
+  A --> AM
+  B & C & D & E & F --> AM
+  AM --> SC
+  AM --> H
+  G --> H
+  I --> H
+  H --> G
+  H --> EX --> J --> AT
+  AT -.revisión humana.-> AM
+  SC & G & H & I & J --> UI
+```
+
+### 2.2 Contrato común de señal
+
+Todos los motores de la capa 2 emiten objetos `Signal` con el mismo esquema. Esto permite combinarlos,
+validarlos y explicarlos de forma uniforme:
+
+| Campo | Tipo | Descripción |
+|-------|------|-------------|
+| `security_id` | int | Identificador interno permanente (no ticker). |
+| `as_of` | timestamp | Fecha de decisión. Todos los inputs cumplen `known_at ≤ as_of`. |
+| `engine`, `signal_name`, `version` | str | Trazabilidad del modelo (versión registrada en MLflow). |
+| `value` | float | Valor bruto de la señal. |
+| `zscore_sector` | float | Normalizada en sección cruzada dentro de sector y región. |
+| `expected_excess_return` | float \| null | Solo si la señal está calibrada a rentabilidad. |
+| `uncertainty` | float | Desviación típica o amplitud del intervalo. |
+| `horizon_days` | int | Horizonte para el que se calibró. |
+| `coverage` | float 0-1 | Fracción de inputs disponibles. |
+| `naturaleza` | enum | Siempre `prediccion` para señales. |
+| `abstain` | bool + motivo | Verdadero si la cobertura o la confianza no llegan al umbral. |
+| `evidence` | json | Referencias a los registros de datos usados (para la explicabilidad). |
+
+### 2.3 Dependencias entre módulos
+
+| Módulo | Depende de | Lo consumen |
+|--------|-----------|-------------|
+| Capa de datos | Proveedores | Todos |
+| A Market Scanner/Régimen | Precios, macro, amplitud, flujos | Modelo de alfa (pesos por régimen), Risk Engine (exposición objetivo) |
+| B Model Builder | Fundamentales PIT, precios, consenso | D, I, scoring |
+| C Earnings Reviewer | Fundamentales PIT, consenso PIT, calendario, transcripciones | D, F, I, modelo de alfa |
+| D Valuation Engine | B, C, tipos de interés, primas de riesgo | Modelo de alfa, I, Risk Engine (riesgo de valoración) |
+| E Quant Engine | Precios, volúmenes, fundamentales, revisiones | Modelo de alfa |
+| F Catalyst Engine | Calendario corporativo, eventos, C | Modelo de alfa (horizonte), Risk Engine (riesgo de evento) |
+| Modelo de alfa | A–F | Scoring, H |
+| G Risk Engine | Precios, modelo de riesgo factorial, cartera, D, F | H (restricciones), ejecución (veto) |
+| H Portfolio Construction | Modelo de alfa, G, modelo de costes, cartera actual | Ejecución |
+| I Sell Signal Engine | B, C, D, E, cartera, tesis registradas | H |
+| Ejecución | H, G, bróker | Diario |
+| Diario/Aprendizaje | Todo | Revisión humana |
+
+**Orden de construcción** (de él se derivan las fases): datos → backtester y costes → señales simples (E y B)
+→ valoración (D) → resultados (C) → modelo de alfa y scoring → riesgo y cartera (G, H, I) → régimen (A)
+y catalizadores (F) → interfaz → paper trading → capital real → expansión.
+
+---
+
+## 3. Motores en detalle
+
+Para cada motor se indican la función, las entradas, las salidas, los modelos y las limitaciones.
+
+### A. Market Scanner / Régimen de mercado
+
+**Función.** Describir el estado del mercado global y estimar el régimen para (1) ajustar la exposición total
+a renta variable dentro de una banda, (2) informar al modelo de alfa de qué factores tienden a funcionar en cada
+régimen y (3) señalar los sectores y regiones con mejores perspectivas relativas.
+
+**Variables** (agrupadas en bloques, cada una con su z-score histórico expandible):
+- *Tendencia y momentum*: precio frente a media de 200 sesiones, momentum 12-1 de índices, sectores y regiones.
+- *Volatilidad*: realizada, implícita (VIX, VSTOXX, V2X), estructura temporal de la volatilidad.
+- *Amplitud*: % de valores por encima de su media de 200, línea avance-descenso, nuevos máximos y mínimos.
+- *Macro y política monetaria*: curva de tipos (10a-2a, 10a-3m), tipos reales, inflación (expectativas y realizada), sorpresas macro, PMIs; BCE y Fed.
+- *Crédito y liquidez*: diferenciales high yield e investment grade (EE. UU. y euro), condiciones financieras (NFCI), balance de los bancos centrales.
+- *Divisas y materias primas*: DXY, EURUSD, petróleo, cobre/oro.
+- *Valoración agregada*: PER forward y CAPE por región y sector, prima de riesgo implícita.
+- *Sentimiento y posicionamiento*: put/call, posicionamiento CFTC en futuros de índices, flujos a fondos y ETFs, short interest agregado.
+- *Correlaciones*: correlación media entre valores (riesgo sistémico), correlación acciones-bonos.
+
+**"Dinero inteligente".** Con datos públicos solo hay proxies, y con retraso: 13F (trimestral, publicado hasta 45 días después, solo largos estadounidenses), informes CFTC COT (semanales), flujos de ETFs, compras de directivos (Form 4 en EE. UU., operaciones de directivos comunicadas a la CNMV en España) y short interest. El diseño los trata como **señales débiles más**, no como una visión directa de los flujos institucionales.
+
+**Modelos.**
+1. *Línea base interpretable*: clasificación por reglas en 4 regímenes (expansión, desaceleración, contracción y recuperación) con tendencia × crecimiento × inflación × crédito.
+2. *Modelo de Markov oculto (HMM)* o *Markov-switching* sobre rentabilidades y volatilidad de índices y diferenciales de crédito; probabilidades filtradas (nunca suavizadas, porque las suavizadas usan el futuro).
+3. *Rotación sectorial*: ranking de sectores con momentum relativo + revisiones agregadas + valoración relativa frente a su historia.
+
+**Limitaciones.** Los regímenes se identifican con retraso y hay pocos ciclos completos (de 4 a 6 recesiones en 40 años), así que la potencia estadística es muy baja. El riesgo de sobreajuste al condicionar factores por régimen es alto. Por eso: (a) los ajustes de exposición por régimen se limitan a una banda estrecha (p. ej., 60–100 % invertido); (b) los pesos condicionados se contraen (shrinkage) fuertemente hacia los incondicionados.
+
+### B. Model Builder
+
+**Función.** Construir para cada empresa un modelo financiero estandarizado y point-in-time: histórico normalizado y proyecciones bull/base/bear.
+
+**Métricas** (calculadas desde fundamentales PIT, en TTM y por ejercicio): crecimiento de ingresos (orgánico si hay datos), EBITDA, EBIT, beneficio neto, BPA diluido, FCF (y FCF menos compensación en acciones), márgenes, ROIC (NOPAT / capital invertido medio, con y sin fondo de comercio), ROE, ROA, deuda neta (con arrendamientos IFRS 16 / ASC 842 identificados por separado), deuda neta/EBITDA, cobertura de intereses, capital circulante y ciclo de caja, dilución neta de acciones, recompras, dividendos y payout, CAPEX (mantenimiento frente a crecimiento, estimado), intensidad de I+D.
+
+**Calidad del balance y del beneficio**: devengos (Sloan), Piotroski F-score, Altman Z (no aplicable a financieras), Beneish M-score, conversión de caja (FCF/beneficio neto), cambios de auditor, retrasos en la presentación (NT 10-K / NT 10-Q) y salvedades del auditor.
+
+**Proyecciones.** Modelo impulsor (driver-based) simple y robusto: crecimiento de ingresos con convergencia (fade) hacia el PIB nominal + inflación, márgenes que convergen a la mediana histórica de la empresa y del sector, reinversión ligada al crecimiento mediante ROIC incremental. Los escenarios bull/base/bear se definen como percentiles de una distribución de inputs (no como ajustes ad hoc), estimada a partir de la dispersión histórica de la empresa, del sector y del consenso cuando exista.
+
+**Sectores con tratamiento especial**: bancos y aseguradoras (sin FCF ni EBITDA significativos; se usan P/VC tangible frente a ROTE, dividend discount model y excess return model), REITs/SOCIMIs (FFO/AFFO y NAV), utilities reguladas (base de activos regulada) y materias primas (dependencia del precio del commodity).
+
+**Limitaciones.** Los modelos automáticos a escala son tan buenos como sus datos; los ajustes contables y los one-offs exigen normalización, que suele fallar. Las proyecciones a largo plazo tienen errores enormes. Se usan sobre todo para obtener *rangos* y para la valoración inversa.
+
+### C. Earnings Reviewer
+
+**Función.** Analizar los resultados y detectar discrepancias entre cuatro fuentes: (1) lo que dice la dirección, (2) los estados financieros, (3) el consenso y (4) lo que descuenta el precio.
+
+**Componentes.**
+1. *Cuantitativo (Fase 1)*: sorpresa estandarizada (SUE) frente al consenso PIT o, sin consenso, frente a un modelo estacional de paseo aleatorio; reacción anormal del precio en [−1,+1] y deriva posterior (PEAD); evolución de márgenes, FCF, inventarios/ventas, cuentas a cobrar/ventas, cartera de pedidos (book-to-bill), precio frente a volumen cuando se desglosa; calidad de la sorpresa (¿viene de los ingresos o de impuestos, recompras o partidas no recurrentes?).
+2. *Revisiones (Fase 1-2, requiere consenso PIT)*: revisiones de BPA y de ventas a 1, 3 y 6 meses, amplitud de las revisiones (% al alza) y dispersión entre analistas.
+3. *Implícito en el precio*: reverse DCF (de D) → crecimiento y margen implícitos frente a guidance y consenso.
+4. *Texto (Fase 6)*: transcripciones y notas de prensa. Extracción estructurada de guidance, tono, cambios de lenguaje frente al trimestre anterior, evasivas en el turno de preguntas y menciones de demanda/precios/costes.
+
+**Salida clave.** Banderas de "mejora fundamental no descontada": revisiones positivas + sorpresa de calidad + crecimiento implícito en el precio inferior al de consenso o guidance + reacción del precio inferior a la esperada.
+
+**Limitaciones.** (a) Sin consenso PIT de pago, la parte de expectativas pierde mucha calidad. (b) El análisis de texto con LLMs tiene un **sesgo de contaminación** en backtests: un LLM entrenado con datos posteriores "sabe" lo que pasó después. Por eso su uso histórico se restringe a extracción factual verificable (cifras de guidance) y su valor predictivo se valida solo hacia delante (forward/paper), o con modelos cuyo corte de entrenamiento sea anterior al periodo de prueba. (c) La anomalía PEAD se ha debilitado en grandes compañías estadounidenses desde su publicación.
+
+### D. Valuation Engine
+
+**Función.** Clasificar cada acción en: muy infravalorada / infravalorada / correctamente valorada / sobrevalorada / extremadamente sobrevalorada, con un nivel de confianza.
+
+**Métodos.**
+1. *DCF de tres etapas* (FCFF descontado al WACC). Coste del capital = tipo libre de riesgo PIT de la divisa + beta (contraída hacia 1, estilo Blume/Vasicek) × prima de riesgo de mercado (implícita, estilo Damodaran, PIT) + prima de riesgo país si aplica. Valor terminal por crecimiento perpetuo ≤ crecimiento nominal de largo plazo, comprobado frente a múltiplo de salida.
+2. *Reverse DCF*: qué crecimiento y margen están implícitos en el precio actual. Suele ser el output más útil.
+3. *Múltiplos ajustados*: EV/EBIT, EV/FCF, P/E, P/B (financieras), regresados en sección cruzada sobre crecimiento, ROIC, riesgo (volatilidad, apalancamiento) y sector: el "múltiplo justificado" por fundamentales, nunca un múltiplo aislado.
+4. *Comparables*: pares por sector/industria + similitud de crecimiento, margen y tamaño (k-vecinos sobre características).
+5. *Histórico propio*: múltiplo actual frente a su distribución en 5-10 años, ajustada por el cambio en los tipos.
+6. *Modelos sectoriales*: DDM/excess return para bancos, NAV para inmobiliarias y holdings.
+
+**Combinación y clasificación.** Monte Carlo sobre los inputs de cada método → distribución del valor intrínseco por método → combinación ponderada por la precisión histórica de cada método en ese sector (estimada fuera de muestra: ¿qué método predijo mejor la rentabilidad a 12-36 meses?). La clasificación se basa en P(valor > precio) y en el margen de seguridad mediano:
+
+| Clase | Criterio orientativo (a calibrar) |
+|-------|-----------------------------------|
+| Muy infravalorada | P(valor > precio) ≥ 0,85 y margen mediano ≥ 40 % |
+| Infravalorada | P ≥ 0,65 y margen ≥ 15 % |
+| Correcta | resto |
+| Sobrevalorada | P ≤ 0,35 y margen ≤ −15 % |
+| Extremadamente sobrevalorada | P ≤ 0,15 y margen ≤ −40 % |
+
+**Confianza** = f(dispersión entre métodos, amplitud de la distribución, calidad y cobertura de los datos, estabilidad histórica del negocio). Con confianza baja → abstención.
+
+**Limitaciones.** El DCF es muy sensible a la tasa de descuento y al valor terminal. "Barato" a menudo significa "trampa de valor" (*value trap*). La infravaloración por sí sola tiene un poder predictivo débil y lento: el factor value tuvo una década negativa (2010-2020). Por eso la valoración es **una** entrada del modelo de alfa, condicionada por la calidad y las revisiones, nunca un disparador de compra.
+
+### E. Quant Engine
+
+**Función.** Señales cuantitativas de sección cruzada con validación walk-forward.
+
+**Familias de factores** (definiciones estándar de la literatura como punto de partida, sin re-optimizar parámetros):
+
+| Familia | Ejemplos | Referencia |
+|---------|----------|------------|
+| Momentum | 12-1 meses, momentum residual (sobre factores), momentum de 52 semanas | Jegadeesh-Titman; Blitz et al. |
+| Reversión a la media | reversión a 1 mes; reversión del valor sobre su sector | Jegadeesh 1990 |
+| Calidad | rentabilidad bruta/activos, ROIC, estabilidad de márgenes, bajos devengos, bajo apalancamiento | Novy-Marx; Asness et al. (QMJ) |
+| Valor | EV/EBIT, FCF yield, B/P (financieras), compuesto | Fama-French; Gray-Carlisle |
+| Crecimiento | crecimiento de ventas y BPA, aceleración | — |
+| Baja volatilidad | volatilidad 1 año, beta (BAB) | Frazzini-Pedersen |
+| Revisiones | revisiones de BPA, amplitud | Chan-Jegadeesh-Lakonishok |
+| Sorpresa/PEAD | SUE, reacción anormal | Bernard-Thomas |
+| Fuerza relativa | frente al sector y la región | — |
+| Rupturas de volatilidad | compresión → expansión con volumen | (débil en la literatura; solo como candidato) |
+| Liquidez | iliquidez de Amihud, rotación (turnover) | Amihud 2002 |
+| Accionista | rendimiento neto para el accionista (dividendo + recompra − emisión) | — |
+
+**Modelos de combinación** (por orden de complejidad; cada uno debe batir al anterior fuera de muestra):
+1. Media de z-scores con pesos iguales (línea base obligatoria).
+2. Pesos según el IC histórico (rank IC medio / desviación típica), en ventana expandible y con shrinkage hacia pesos iguales.
+3. Regresión ridge/elastic net de rentabilidad futura en exceso sobre factores (sección cruzada, Fama-MacBeth).
+4. LightGBM sobre factores + interacciones (sector, tamaño, régimen), con objetivo de ranking y monotonía impuesta donde la teoría la justifique.
+
+**Por régimen.** Se estima el IC condicionado al régimen (A); se usa solo si la diferencia es estable en sub-periodos y supera los tests de la sección 7, con pesos contraídos hacia los incondicionados.
+
+**Limitaciones.** Los factores publicados pierden de media una parte sustancial de su rentabilidad tras su publicación (McLean-Pontiff 2016: ~26 % fuera de muestra y ~58 % después de publicarse). Hay crowding y fuertes rachas negativas (momentum crashes: 2009, 2020). En el ML, el riesgo de sobreajuste crece con las variables, y la relación señal/ruido en rentabilidades es bajísima: un IC de 0,03-0,05 ya es bueno.
+
+### F. Catalyst & Event Engine
+
+**Función.** Calendario de eventos conocidos y modelos de impacto basados en *tasas base históricas*.
+
+**Eventos**: resultados (fecha confirmada o estimada), cambios de guidance, juntas y dividendos, recompras anunciadas, cambios de índice (IBEX 35: revisiones semestrales del Comité Asesor Técnico; S&P/MSCI/STOXX), OPAs y fusiones, desinversiones y escisiones, reestructuraciones, cambios regulatorios y aprobaciones (p. ej., FDA), cambios en la dirección, ampliaciones de capital y vencimientos de deuda.
+
+**Modelo.** Para cada tipo de evento: probabilidad (conocida si hay fecha; tasa base si es incierto), impacto esperado y su distribución (de un estudio de eventos histórico: rentabilidad anormal media y dispersión por tipo, sector y tamaño) y horizonte. Ejemplos con base empírica: deriva tras inclusión o exclusión de índice, recompras, compras de directivos, escisiones (spin-offs).
+
+**Limitaciones.** Las probabilidades de eventos inciertos (OPAs, aprobaciones) son en gran medida subjetivas; los datos de eventos históricos limpios y PIT son escasos y caros. Su peso en el modelo de alfa debe empezar siendo bajo. El uso principal es de **riesgo** (evitar entrar justo antes de resultados con posición grande, dimensionar ante eventos binarios) y de **horizonte**.
+
+### G. Risk Management Engine
+
+Detallado en §6.3 y en §9. Resumen:
+- **Medidas**: volatilidad (histórica EWMA e implícita), beta, maximum drawdown, VaR y Expected Shortfall al 97,5 % (histórico filtrado + paramétrico con el modelo de riesgo), liquidez (días para liquidar con ≤ 20 % del volumen medio diario, ADV), concentración (por valor, sector, país, divisa y factor), correlación, balance (Altman Z, vencimientos, cobertura), valoración (clase D), eventos (F), geopolítico (exposición por país de ingresos cuando haya datos).
+- **Autoridad**: restricciones duras en el optimizador + veto previo a la orden + reglas de reducción.
+- **Dimensionamiento**: volatilidad objetivo por posición escalada por la convicción (alfa/incertidumbre), con topes de liquidez y de pérdida potencial (ES de la posición ≤ X % de la cartera). Kelly fraccional solo como cota superior teórica, nunca como regla (la estimación del edge es demasiado ruidosa).
+
+### H. Portfolio Construction
+
+- **Entrada**: alfa esperada por valor (con incertidumbre), modelo de riesgo factorial, costes, cartera actual, restricciones.
+- **Optimizador** (cvxpy): maximizar `α'w − λ·w'Σw − coste(Δw) − κ·‖Δw‖₁`, con restricciones: Σw ≤ 1 − liquidez mínima; banda de España [25 %, 40 %]; límites por valor, sector, país, divisa y exposición factorial; liquidez; sin cortos. Alfa contraída (Black-Litterman o shrinkage hacia cero proporcional a la incertidumbre) para evitar soluciones extremas.
+- **Alternativa robusta de referencia**: pesos por rango de alfa dentro de presupuestos de riesgo iguales (risk parity entre los seleccionados). Si el optimizador no la bate fuera de muestra, se usa la alternativa.
+- **Rebalanceo**: mensual con bandas de no-operación (solo se opera si |Δw| supera un umbral o hay señal de venta/veto), lo que reduce la rotación, los costes y el ITF.
+- **Fiscalidad española**: los costes fiscales de realizar plusvalías y la regla de los dos meses (recompra de valores homogéneos tras vender con pérdidas) entran como restricción y como coste en la decisión de venta.
+- **Benchmarks**: (1) mezcla pasiva con la misma banda de España (p. ej., 30 % IBEX 35 con dividendos + 70 % MSCI World, en EUR); (2) MSCI World y S&P 500 en EUR; (3) MSCI ACWI; (4) cartera multifactor sencilla replicable con ETFs UCITS. Batir solo a (2) no basta.
+
+### I. Sell Signal Engine
+
+**Tesis registrada.** Cada posición abierta guarda su tesis: motivos, KPIs falsables (p. ej., "margen EBIT > 15 %", "revisiones netas positivas"), precio objetivo con distribución, horizonte y condiciones de invalidación.
+
+**Señales de venta o reducción** (cada una con peso y evidencia):
+1. Tesis invalidada (KPI incumplido en datos reportados, es decir, un hecho).
+2. Deterioro fundamental: revisiones negativas persistentes, caída del ROIC o de los márgenes, deterioro del balance o de la calidad del beneficio (devengos, Beneish).
+3. Sobrevaloración extrema (clase D con alta confianza) frente al precio objetivo alcanzado.
+4. Pérdida de momentum o ruptura de tendencia (solo como acelerador o confirmación, no como causa única).
+5. Riesgo estructural nuevo (regulatorio, disrupción, gobierno corporativo).
+6. Coste de oportunidad: otra oportunidad mejora el alfa ajustada por riesgo y costes más allá de un umbral (gestionado por el optimizador, H).
+7. Veto o límite del Risk Engine.
+
+**Caída temporal frente a deterioro permanente.** Una caída de precio *sin* deterioro de fundamentales, revisiones ni tesis → candidata a mantener o aumentar (si el riesgo lo permite). Una caída *con* deterioro de KPIs, revisiones o balance → reducción o venta. Se implementa como una matriz precio × fundamentales y se valida históricamente: ¿qué hicieron después las acciones en cada celda?
+
+**Limitaciones.** Los stop-loss mecánicos tienen evidencia mixta en acciones individuales a medio plazo (cortan a menudo justo antes de la recuperación). Por eso no se usan como regla general, solo dentro de la gestión de drawdown de cartera, y validados.
+
+---
+
+## 4. Variables importantes que faltaban
+
+Variables que el planteamiento inicial no mencionaba y que deberían incorporarse:
+
+| Variable | Por qué importa | Fase |
+|----------|-----------------|------|
+| Fecha y hora real de publicación de cada dato (`known_at`) | Sin ella no hay backtest válido. | 0 |
+| Acciones corporativas (splits, contrasplits, escisiones, dividendos en especie/scrip, ampliaciones) | Precios ajustados erróneos = rentabilidades falsas. El *scrip dividend* es muy común en España (Iberdrola, ACS, Repsol históricamente). | 0 |
+| Motivo de deslistado y valor de salida | Una quiebra (rentabilidad ≈ −100 %) no es lo mismo que una OPA (con prima). Popular (2017), Abengoa y Pescanova en España. | 0 |
+| Retenciones en origen de dividendos y recuperabilidad | 15 % EE. UU. (W-8BEN), 19 % España, 25 % Alemania (más recargo), 35 % Suiza, etc. Cambian la rentabilidad neta. | 0 |
+| ITF español (0,2 %) y lista anual de sociedades sujetas | Coste directo en compras de españolas con capitalización > 1.000 M€ a 1 de diciembre del año anterior. | 0 |
+| Coste de cambio de divisa y cobertura | Comprar EE. UU., RU o Japón desde EUR tiene coste y riesgo de divisa. | 0 |
+| Free float y participaciones de control | En España muchas cotizadas tienen núcleos duros (Inditex, ACS, Ferrovial...): afecta a la liquidez y a la capacidad. | 0 |
+| Short interest y coste de préstamo | Señal (crowding y pesimismo informado) y riesgo de *short squeeze*. En España, posiciones cortas > 0,5 % publicadas por la CNMV. | 2 |
+| Operaciones de directivos (Form 4 / CNMV) | Las compras de directivos tienen evidencia empírica. | 2 |
+| Compensación en acciones (SBC) | El FCF sin descontar la SBC sobrevalora a las tecnológicas. | 1 |
+| Arrendamientos (IFRS 16/ASC 842), pensiones, provisiones | La deuda neta "real". | 1 |
+| Datos por segmento y por geografía de ingresos | Riesgo país real y análisis suma de partes (SOTP). | 1-6 |
+| Dispersión del consenso y número de analistas | Incertidumbre y cobertura (las poco cubiertas suelen tener más ineficiencia). | 1-2 |
+| Movimiento implícito por opciones alrededor de resultados | Lo que el mercado espera de volatilidad en el evento. | 6 |
+| Calendario de rebalanceos de índices | Flujos pasivos predecibles. | 3 |
+| Cambios de auditor, retrasos en las presentaciones, salvedades | Banderas rojas de calidad contable. | 1 |
+| Fiscalidad personal (plusvalías, regla de los dos meses) | Afecta a la rotación óptima y a la decisión de venta. | 3 |
+| Restricción PRIIPs (sin ETFs domiciliados en EE. UU.) | Los instrumentos de cobertura y referencia deben ser UCITS. | 3 |
+| Estacionalidad (efecto enero, *sell in May*, ventanas de dividendo) | Control, no señal principal. | 2 |
+| Capacidad y ADV propio | Con poco capital la capacidad no limita, pero sí el spread en las small caps españolas. | 0 |
+
+---
+
+## 5. Datos: fuentes, costes y modelo point-in-time
+
+### 5.1 Fuentes por tipo de dato
+
+> **Los precios son orientativos** (según mi conocimiento, que puede estar desactualizado) y **deben verificarse**
+> antes de comprar. Revisa también la licencia: uso personal, si permite almacenar el histórico localmente y si
+> permite redistribuir.
+
+| Dato | Fuente principal | Alternativas | PIT / deslistadas | Coste orientativo |
+|------|------------------|--------------|-------------------|-------------------|
+| Precios EE. UU. con deslistadas y composición histórica de índices | **Norgate Data** (US Stocks, con deslistadas y constituyentes históricos de S&P 500, Russell, etc.) | Sharadar SEP, CRSP (institucional) | Sí / Sí | ~300–700 USD/año |
+| Fundamentales EE. UU. PIT | **Sharadar Core US Fundamentals** (Nasdaq Data Link; registros "as reported" con fecha de presentación, desde ~1998) | SEC EDGAR XBRL (gratis, desde 2009-2011) | Sí (fecha de presentación) / Sí | Cientos a ~2.000 USD/año (verificar la licencia personal) |
+| Presentaciones oficiales EE. UU. | **SEC EDGAR** (companyfacts/XBRL frames, submissions, Form 4, 13F, 8-K) | — | Sí (hora de aceptación) | Gratis (límite de ~10 peticiones/s y User-Agent obligatorio) |
+| Precios España/Europa/RU/Japón | **EODHD** (All World) | Norgate no cubre España; Refinitiv/Bloomberg (caro) | Precios sí; deslistadas: cobertura parcial (verificar) | ~250–1.200 USD/año según plan |
+| Fundamentales internacionales | EODHD Fundamentals | FMP; S&P Capital IQ/FactSet (institucional) | **PIT dudoso**: suelen sobrescribir con datos reexpresados y no guardan la fecha de publicación. Ver §5.4 | Incluido o ~+500 USD/año |
+| Presentaciones oficiales España | **CNMV** (informes financieros anuales y semestrales, información privilegiada (IP) y otra información relevante (OIR), participaciones significativas, posiciones cortas, operaciones de directivos) | ESEF (iXBRL desde los ejercicios 2020/2021) | Sí (fecha de registro) | Gratis (scraping respetuoso; verificar las condiciones de uso) |
+| Mercado España (composición del IBEX, eventos, precios oficiales) | **BME** (comunicados del Comité Asesor Técnico, boletín) | — | Composición histórica: reconstrucción manual a partir de comunicados | Feeds oficiales: caros. Comunicados: gratis |
+| Lista de sociedades sujetas al ITF | **AEAT** (publicación anual) | — | Sí (por año) | Gratis |
+| Macro con vintages | **FRED/ALFRED** (St. Louis Fed), **BCE Data Portal**, INE, Eurostat | — | ALFRED guarda vintages; BCE/Eurostat parcialmente | Gratis |
+| Tipos y curvas | FRED, BCE (curvas AAA del área euro), Banco de España | — | Sí | Gratis |
+| Consenso de analistas PIT | Zacks (vía Nasdaq Data Link) | I/B/E/S (LSEG), FactSet: institucional | Sí | Miles USD/año (Zacks); decenas de miles (I/B/E/S) |
+| Transcripciones de earnings calls | FMP (planes altos), Quartr, Seeking Alpha | — | Fecha de evento | ~300–2.000 USD/año (licencias restrictivas) |
+| Opciones (histórico de volatilidad implícita) | ORATS | CBOE DataShop | Sí | ~1.000–5.000 USD/año |
+| Flujos/posicionamiento | SEC 13F, CFTC COT, flujos de ETFs (emisores) | Datos de flujos de pago (EPFR: institucional) | 13F: 45 días de retraso | Gratis / institucional |
+| Noticias | GDELT (gratis, ruidoso), RSS de emisores, CNMV IP/OIR | Benzinga, RavenPack (caro) | Hora de publicación | Gratis / miles USD/año |
+| Precios de ejecución y paper trading | **Interactive Brokers** (API TWS/IB Gateway) | — | Tiempo real | Suscripciones de mercado ~10–30 USD/mes |
+| Datos institucionales completos | Bloomberg / FactSet / LSEG / CRSP-Compustat (WRDS) | — | Sí | 20.000–30.000+ USD/año: fuera de alcance |
+
+**Fuentes descartadas para el núcleo**: Yahoo Finance/yfinance (sin deslistadas, ajustes opacos, sin PIT, condiciones de uso que no permiten este uso) y scraping de webs de cotizaciones. Pueden usarse solo para comprobaciones cruzadas puntuales.
+
+### 5.2 Escenarios de presupuesto
+
+| Escenario | Coste anual orientativo | Contenido | Qué permite |
+|-----------|-------------------------|-----------|-------------|
+| E0 | ~0–100 € | EDGAR + FRED/ALFRED + CNMV + EODHD básico | Prototipar. **No permite validar** (survivorship en precios, sin PIT internacional). |
+| **E1 (recomendado para empezar)** | **~1.000–2.500 €** | Norgate (EE. UU.) + Sharadar (fundamentales EE. UU.) + EODHD All World + gratuitas | Validación seria en EE. UU. desde ~1998-2000 (incluye las crisis de 2000-2002 y 2008). España con limitaciones conocidas. |
+| E2 | ~4.000–8.000 € | E1 + consenso PIT (Zacks) + transcripciones + opciones (ORATS) | Revisiones, sorpresas y movimientos implícitos. Solo si E1 demuestra valor. |
+| E3 | > 25.000 € | Institucional | Desproporcionado para una cartera personal salvo patrimonio muy grande. |
+
+**Regla**: no pasar a E2 hasta que la Fase 2 demuestre que las señales de E1 añaden valor, y que el valor marginal esperado de los nuevos datos supera su coste (medido como mejora de IC × capital × capacidad).
+
+### 5.3 Modelo de datos bitemporal
+
+Cada tabla de hechos tiene dos ejes temporales:
+- `valid_from` / `valid_to`: periodo en que el hecho es cierto en el mundo (p. ej., ejercicio fiscal, fecha de cotización).
+- `known_at`: momento (con zona horaria, en UTC) en que el dato se hizo público o nos llegó, lo que ocurra *más tarde*. Para precios de cierre: hora de cierre del mercado. Para estados financieros: hora de aceptación en EDGAR o de registro en la CNMV. Si solo existe la fecha, se aplica un retraso conservador configurable (p. ej., +1 día hábil).
+- `ingested_at`: cuándo lo descargamos nosotros (auditoría; no sustituye a `known_at`).
+- `source`, `source_record_id`, `raw_hash`: trazabilidad hasta el fichero bruto.
+- `naturaleza`: hecho / estimación / predicción.
+- `revision`: número de versión del mismo hecho (reexpresiones).
+
+Las reexpresiones **no sobrescriben**: añaden una fila con un nuevo `known_at`. La consulta PIT estándar es:
+"para cada clave, la fila con el mayor `known_at ≤ as_of`".
+
+Entidades principales (el detalle está en el plan de la Fase 0):
+`security_master` (valor permanente, con historial de tickers, ISIN, mercado, divisa, sector), `listing_history`, `prices_daily` (brutos sin ajustar + factores de ajuste separados), `corporate_actions`, `fundamentals_fact` (formato largo: concepto, periodo, valor, unidad), `index_membership` (intervalos de pertenencia), `delistings`, `dividends_tax` (retenciones por país), `ftt_eligibility` (lista del ITF por año), `fx_rates`, `macro_series` (con vintages), `events_calendar`.
+
+### 5.4 El problema del PIT internacional
+
+Para España y Europa no existe una fuente asequible equivalente a Sharadar con fechas de publicación. Estrategia:
+1. **Fundamentales España desde fuentes primarias**: informes financieros semestrales y anuales de la CNMV (desde ESEF, iXBRL estructurado; antes, PDFs y formularios de la información pública periódica (IPP) de la CNMV, de calidad variable) con la fecha de registro como `known_at`.
+2. Si se usan fundamentales de EODHD para España/Europa, **retraso conservador** sobre el fin de periodo (p. ej., 90 días para semestrales y 120 para anuales) y marca de "PIT aproximado". Las señales que dependan de ellos se validan con un umbral de exigencia mayor.
+3. **Precios y deslistadas España**: verificar la cobertura de deslistadas en EODHD. Si es insuficiente, reconstruir la lista de deslistadas del Mercado Continuo (OPAs, quiebras, exclusiones) desde los registros de la CNMV/BME y documentar los huecos. **Sin esto, cualquier backtest en España tiene survivorship bias y debe declararse así.**
+4. **Composición histórica del IBEX 35 y del Mercado Continuo**: reconstruir a partir de los comunicados semestrales del Comité Asesor Técnico. Universo alternativo sin índice: todos los valores con capitalización y ADV por encima de umbrales en cada fecha.
+
+### 5.5 Calidad de datos
+
+Capas de control (todas automáticas, con informe y alertas):
+1. **Esquema** (Pandera): tipos, rangos, nulos permitidos, unicidad de claves.
+2. **Integridad temporal**: `known_at ≥ valid_from` (salvo estimaciones), sin fechas futuras, monotonía de revisiones.
+3. **Coherencia de precios**: high ≥ max(open, close), low ≤ min(open, close), volumen ≥ 0, saltos > X σ sin acción corporativa → alerta, días sin cotización frente al calendario del mercado.
+4. **Acciones corporativas**: el precio ajustado reconstruido desde el bruto + factores coincide con el del proveedor (tolerancia).
+5. **Contables**: activo = pasivo + patrimonio (tolerancia), suma de trimestres = anual, signos esperados.
+6. **Reconciliación entre fuentes**: Norgate frente a EODHD en solapamientos; Sharadar frente a EDGAR en una muestra.
+7. **Cobertura**: % del universo con cada variable por fecha; caídas bruscas → alerta.
+8. **Deriva**: distribución de cada variable frente a su histórico (PSI) → alerta.
+
+Los datos que fallan van a cuarentena con el motivo; nunca se descartan en silencio.
+
+---
+
+## 6. Modelos transversales y sus limitaciones
+
+### 6.1 Modelo de alfa (combinación de señales)
+
+- **Objetivo de predicción**: rentabilidad en exceso sobre el benchmark regional, neutralizada por sector, a 1, 3 y 12 meses (horizontes separados).
+- **Línea base**: media ponderada de z-scores de las señales A–F con pesos iguales por familia.
+- **Calibrado**: ridge en sección cruzada con walk-forward (re-estimación anual, ventana expandible), pesos contraídos hacia la línea base; opción LightGBM si bate a ridge fuera de muestra con significación.
+- **Calibración probabilística**: la previsión se mapea a rentabilidad esperada mediante regresión isotónica sobre los resultados fuera de muestra, de modo que una previsión del +5 % signifique históricamente ~+5 %.
+- **Incertidumbre**: regresión por cuantiles o bootstrap del modelo → intervalo por valor.
+- **Limitación**: el ruido domina. Un IC fuera de muestra de 0,05 es bueno; esperar más es una señal de alarma de sobreajuste o look-ahead.
+
+### 6.2 Modelo de riesgo
+
+- **Factorial estilo Barra simplificado**: factores de mercado, país/región, sector y estilo (tamaño, valor, momentum, calidad, volatilidad, beta) estimados por regresión de sección cruzada diaria/semanal ponderada; covarianza de factores con EWMA (semivida de ~90 días) y corrección por régimen de volatilidad; riesgo específico con shrinkage.
+- **Alternativa de control**: covarianza muestral con shrinkage de Ledoit-Wolf.
+- **VaR/ES**: simulación histórica filtrada (FHS) sobre los factores + paramétrico. Se valida con backtest de excepciones (Kupiec, Christoffersen).
+- **Limitación**: las correlaciones suben en las crisis; los modelos subestiman las colas. Por eso hay *stress tests* con escenarios históricos (2008, 2011 en España, marzo de 2020, 2022) y límites independientes del modelo.
+
+### 6.3 Dimensionamiento y límites (parametrizables; valores iniciales propuestos)
+
+| Límite | Valor inicial | Tipo |
+|--------|---------------|------|
+| Liquidez mínima | 5 % (configurable) | Duro |
+| Banda de España | 25–40 % | Duro |
+| Peso máximo por valor | 6 % (España, por su concentración: 8 % para los valores más grandes y líquidos) | Duro |
+| Peso máximo por sector | 25 % global; 35 % dentro de la parte España | Duro |
+| Exposición a divisa no EUR sin cubrir | ≤ 60 % | Duro |
+| Liquidez por posición | ≤ 10 % del ADV para entrar o salir en ≤ 3 sesiones | Duro |
+| Volatilidad ex-ante de la cartera | ≤ 1,0× la del benchmark (ajustable al perfil) | Blando (penalización) |
+| Tracking error frente al benchmark | 3–8 % anual | Blando |
+| ES 97,5 % diario de la cartera | ≤ límite según la tolerancia de drawdown | Duro |
+| Exposición a un factor de estilo | \|β\| ≤ 0,5 desviaciones típicas | Blando |
+| Número de posiciones | 25–50 | Blando |
+| Reducción por drawdown | Si DD de cartera > umbral 1 → bajar la exposición en un escalón; > umbral 2 → otro escalón; reentrada por reglas | Duro (validado en backtest) |
+
+### 6.4 Coste de transacción
+
+`coste = comisión + spread/2 + impacto + ITF + FX`, con:
+- Comisión: tarifa real del bróker (escalonada).
+- Spread: estimado por valor (cotizado o, si falta, estimador de Corwin-Schultz o de Abdi-Ranaldo a partir de máximos y mínimos).
+- Impacto: ley de la raíz cuadrada, `k · σ_diaria · sqrt(Q / ADV)`, con k ≈ 0,5–1 (calibrar con las ejecuciones reales del paper trading y, después, de la cartera real).
+- ITF: 0,2 % del efectivo en compras de acciones españolas de la lista AEAT del año (no se aplica a ventas).
+- FX: coste de conversión del bróker más spread.
+- Retenciones de dividendos: tasa por país de origen, separando la parte recuperable vía deducción por doble imposición.
+
+### 6.5 Regímenes y ML: limitaciones comunes
+
+- Pocos datos independientes (un régimen dura años): el riesgo de sobreajuste es enorme.
+- Probabilidades filtradas frente a suavizadas: usar solo filtradas.
+- No estacionariedad: lo que funcionó en 2000-2015 puede no funcionar después.
+- Interpretabilidad: SHAP para LightGBM, pero los SHAP explican el modelo, no la causalidad.
+- **Correlación ≠ causalidad**: los factores se aceptan solo si tienen una explicación económica (riesgo, comportamiento o fricción) *antes* de probarlos.
+
+---
+
+## 7. Cómo validar que existe una ventaja estadística
+
+### 7.1 Protocolo
+
+1. **Hipótesis antes que datos.** Cada señal o estrategia se registra antes de probarla: racional económico, definición exacta, universo, horizonte y resultado esperado (signo y orden de magnitud). Se guarda en MLflow con etiqueta `preregistro`.
+2. **Particiones temporales**:
+   - *Desarrollo*: desde el inicio de los datos hasta T−6 años.
+   - *Validación walk-forward*: de T−6 a T−3 años, re-estimando cada 12 meses con ventana expandible.
+   - *Reserva bloqueada (holdout)*: los últimos 3 años. Se evalúa **una sola vez** por versión mayor del sistema. Si se usa para ajustar, deja de ser reserva y debe declararse.
+3. **Validación cruzada purgada con embargo** (López de Prado) para los modelos ML dentro del periodo de desarrollo: se eliminan las observaciones cuyas etiquetas se solapan con el conjunto de prueba, más un embargo igual al horizonte de la etiqueta.
+4. **Registro de todos los ensayos.** El número efectivo de ensayos alimenta el **Deflated Sharpe Ratio** (Bailey y López de Prado, 2014) y la **Probabilidad de Sobreajuste del Backtest (PBO)** mediante CSCV (Bailey et al., 2017).
+5. **Comparación múltiple**: *Reality Check* de White / test SPA de Hansen frente al benchmark cuando se comparan muchas variantes; umbral t > 3 para factores nuevos (Harvey, Liu y Zhu, 2016).
+6. **Atribución factorial**: regresión de las rentabilidades en exceso sobre Fama-French 5 + momentum (regionales; datos gratuitos de la Kenneth French Data Library) y sobre factores de calidad y baja volatilidad. **La ventaja es el alfa residual**, no la rentabilidad bruta. Si todo se explica con exposiciones baratas de replicar con ETFs, no hay ventaja propia.
+7. **Robustez**: estabilidad por sub-periodos (por década, alcistas, bajistas, crisis), por región, por tamaño y por sector; sensibilidad de ±20 % en cada parámetro (las meseta estables son buenas, los picos aislados son sobreajuste); costes ×2; retraso de ejecución de +1 día; universo alternativo.
+8. **Monte Carlo**: (a) bootstrap por bloques de las rentabilidades de la estrategia → distribución de CAGR, Sharpe y MaxDD; (b) carteras aleatorias con las mismas restricciones y rotación → ¿la estrategia supera el percentil 95?; (c) permutación de la señal (señal barajada en sección cruzada → Sharpe ≈ 0 tras costes).
+9. **Paper trading** (Fase 4): mínimo de 6 meses, idealmente 12. Se compara la distribución de resultados con la esperada por el backtest. Una desviación significativa a la baja → vuelta a investigación.
+10. **Capital real progresivo** (Fase 5) con criterios de parada (kill switch).
+
+### 7.2 Periodos de prueba obligatorios
+
+| Periodo | Tipo |
+|---------|------|
+| 2000-2002 | Estallido de la burbuja tecnológica (bajista largo; value gana, growth pierde) |
+| 2003-2007 | Alcista |
+| 2008-2009 | Crisis financiera global; *momentum crash* en 2009 |
+| 2010-2012 | Crisis de deuda soberana europea (crítica para España: IBEX −40 % en 2010-2012) |
+| 2013-2019 | Alcista con dominio de growth y década negativa para value |
+| 2020 (febrero-marzo) | Crash del COVID y rebote en V |
+| 2022 | Subida de tipos y caída simultánea de acciones y bonos |
+| 2023-2025 | Concentración extrema en megacaps estadounidenses |
+
+Nota: con Sharadar/Norgate (E1) se cubre EE. UU. desde ~1998-2000. España antes de ~2005-2010 dependerá de la calidad de los datos de EODHD; los huecos se documentan.
+
+### 7.3 Métricas obligatorias
+
+CAGR, volatilidad, Sharpe, Sortino, Calmar, Maximum Drawdown (con duración y tiempo de recuperación), Win Rate (por operación y por mes frente al benchmark), Profit Factor, rotación anual, exposición media al mercado (beta y % invertido), tracking error, information ratio, alfa factorial y su t-stat, rentabilidad por factor (atribución), costes totales como % de la rentabilidad bruta, impuestos estimados, VaR/ES realizados frente a previstos, Deflated Sharpe, PBO e IC medio y su t-stat por señal.
+
+### 7.4 Expectativas realistas sobre la potencia estadística
+
+El t-estadístico del alfa es aproximadamente `IR × √años`. Para t = 2:
+- IR = 0,3 → ~44 años de datos.
+- IR = 0,5 → ~16 años.
+- IR = 1,0 → ~4 años.
+
+Consecuencia: **es casi imposible demostrar con significación una ventaja modesta (IR 0,3-0,5) con datos de un solo mercado**. Por eso la evidencia se acumula por sección cruzada (IC en miles de valores × meses), por mercados distintos (replicación fuera de EE. UU. como validación independiente) y por coherencia económica. Un backtest con un Sharpe > 2 en acciones a horizonte mensual debe tratarse como **error hasta que se demuestre lo contrario**.
+
+### 7.5 Puertas cuantitativas (propuesta; se fijan antes de ver resultados)
+
+| Puerta | Criterio |
+|--------|----------|
+| Señal individual aceptable | IC medio fuera de muestra > 0 con t > 2 (t > 3 si la señal es nueva); signo estable en ≥ 70 % de los años; sobrevive a costes en una cartera long-only de quintil superior |
+| Estrategia apta para paper trading | Deflated Sharpe > 0,95; PBO < 0,25; alfa factorial con t > 2 en walk-forward; MaxDD ≤ tolerancia definida; supera al benchmark mezclado tras costes e impuestos en walk-forward |
+| Apta para capital real | Paper trading ≥ 6 meses dentro del intervalo de confianza del 90 % del backtest; sin violaciones de límites; reconciliación de ejecución (slippage real ≤ 1,5× el modelado) |
+| Holdout | No peor que el walk-forward más allá de lo esperable por azar (bootstrap) |
+
+---
+
+## 8. Sistema de scoring
+
+**Diseño.** El score 0-100 es una **traducción comprensible** de tres magnitudes que se calculan por separado:
+1. Rentabilidad en exceso esperada calibrada (modelo de alfa), por horizonte.
+2. Riesgo (volatilidad específica + ES + riesgo de balance y de evento).
+3. Confianza (cobertura de datos, acuerdo entre motores, amplitud del intervalo).
+
+`score = percentil_sectorial(α / σ_α_ajustada)`, mostrado de 0 a 100, **solo si la confianza supera el umbral**. Si no, se muestra "Sin opinión" y el motivo.
+
+**Subscores mostrados** (explicativos; los pesos no se eligen a mano): calidad, crecimiento, rentabilidad, solidez financiera, valoración, momentum, revisiones, catalizadores, riesgo, sentimiento y posicionamiento institucional. Cada subscore es el percentil de su familia de señales, y su **contribución** al score total sale de los pesos calibrados del modelo de alfa (o de los valores SHAP si se usa LightGBM).
+
+**Pesos adaptables por sector y régimen.** Se estiman en walk-forward con jerarquía bayesiana / shrinkage: global → región → sector. Así, un sector con pocos datos no obtiene pesos extremos. Los pesos por régimen siguen la misma lógica (§3.A).
+
+**Salida por empresa**:
+- Posición en el ranking y score (o abstención).
+- Rentabilidad esperada a 12 meses: mediana e intervalo del 80 % (*predicción*).
+- Riesgo estimado: volatilidad, ES, peor escenario (bear).
+- Precio objetivo: mediana de la distribución de valor (D) con bull/base/bear (*predicción*).
+- Margen de seguridad.
+- Horizonte de inversión sugerido.
+- Nivel de confianza (alta/media/baja + valor numérico).
+- Los 3-5 motivos principales para invertir (señales con mayor contribución positiva + datos que las sustentan).
+- Los 3-5 motivos principales para no invertir (contribuciones negativas, riesgos y vetos).
+- Enlaces a la evidencia: cada motivo apunta a los registros de datos concretos (`evidence`).
+
+---
+
+## 9. Flujo de decisión e interfaz
+
+### 9.1 Ciclo de decisión (mensual, con revisión diaria de riesgos y eventos)
+
+```mermaid
+sequenceDiagram
+  participant D as Datos PIT
+  participant S as Motores A–F
+  participant M as Modelo de alfa
+  participant R as Risk Engine
+  participant P as Portfolio Construction
+  participant V as Sell Engine
+  participant H as Gestor (humano)
+  participant X as Ejecución (paper/real)
+  participant J as Diario
+
+  D->>D: Ingesta + controles de calidad (diario)
+  D->>S: Features as_of = fecha de decisión
+  S->>M: Señales con incertidumbre y abstención
+  M->>P: α esperada + intervalo por valor
+  V->>P: Señales de venta y tesis invalidadas
+  R->>P: Restricciones duras y presupuesto de riesgo
+  P->>R: Cartera propuesta
+  R-->>P: Aprobada / vetos con motivo
+  P->>H: Propuesta de órdenes + explicación + costes
+  H->>X: Aprobación (total o parcial) o rechazo con motivo
+  X->>J: Órdenes, ejecuciones, slippage
+  P->>J: Decisión completa (inputs, versión de los modelos, vetos)
+```
+
+Revisión **diaria**: control de límites de riesgo, eventos próximos (resultados en ≤ 5 días para las posiciones), alertas de calidad de datos y señales de venta urgentes (tesis invalidada por un hecho publicado). Las acciones diarias quedan limitadas a reducir riesgo; los aumentos se hacen en el ciclo mensual.
+
+### 9.2 Dashboard (Streamlit en Fases 0-4; posible migración a FastAPI + frontend si hace falta)
+
+| Página | Contenido | Interacción |
+|--------|-----------|-------------|
+| 1. Estado del mercado | Índices, amplitud, volatilidad, crédito, curva y divisas, con z-scores | Filtro por región |
+| 2. Régimen | Probabilidades filtradas por régimen, historia, factores que suelen funcionar en este régimen (con su incertidumbre) | — |
+| 3. Sectores | Ranking sectorial (momentum, revisiones, valoración relativa), mapa de calor por región | Clic → valores del sector |
+| 4. Ranking de oportunidades | Tabla con score, α esperada, intervalo, riesgo, confianza, clase de valoración y abstenciones | Clic → ficha |
+| 5. Resultados destacados | Sorpresas de calidad, revisiones, mejoras no descontadas | Clic → ficha + detalle de resultados |
+| 6. Infravaloradas | Clase D con confianza, filtrada por calidad (para no mostrar trampas de valor) | — |
+| 7. Señales de compra | Propuestas del optimizador, con explicación y costes | Aprobar/rechazar (registrado) |
+| 8. Señales de venta | Por tipo (tesis, fundamentales, valoración, riesgo, coste de oportunidad) | Aprobar/rechazar |
+| 9. Cartera | Posiciones, pesos, P&L (bruto/neto), tesis y KPIs de cada posición | Clic → tesis |
+| 10. Riesgos | Exposiciones (sector, país, divisa, factor), VaR/ES, stress tests, liquidez y uso de límites | — |
+| 11. Rendimiento | Frente a los benchmarks, atribución (factor, sector, selección), métricas §7.3 | Periodo |
+| 12. Alertas y catalizadores | Calendario, alertas de datos, de riesgo y de modelo (deriva del IC) | — |
+| Ficha de valor | Todo lo de §8 + modelo B, valoración D (distribución, reverse DCF, sensibilidades), resultados C, señales E, eventos F, riesgo G; cada cifra etiquetada como hecho / estimación / predicción y enlazada a su fuente | Drill-down hasta el registro bruto |
+
+Convención visual: **hecho** = texto normal con icono de fuente; **estimación** = cursiva con el proveedor; **predicción** = color diferenciado con intervalo. Toda cifra muestra `as_of`.
+
+---
+
+## 10. Inteligencia y aprendizaje
+
+1. **Diario de decisiones** (PostgreSQL, inmutable): para cada propuesta, aprobación, rechazo, veto y ejecución se guardan el snapshot de inputs (`as_of` + versiones de datos y modelos), las señales y contribuciones, la tesis, la explicación, la decisión humana y su motivo, y los costes previstos frente a los reales.
+2. **Evaluación automática periódica** (mensual y trimestral):
+   - Errores de valoración: precio objetivo frente a precio realizado a 12-36 meses, por método y sector.
+   - Errores de predicción: calibración (¿las α previstas del +5 % dieron ~+5 %?), IC por señal y su deriva.
+   - Falsas señales: tasa de aciertos por tipo de señal y régimen.
+   - Catalizadores: probabilidad asignada frente a materialización (Brier score).
+   - Operaciones ganadoras y perdedoras: atribución a señales, timing, tamaño y costes.
+   - Decisiones humanas: ¿las anulaciones del gestor añadieron o restaron valor?
+3. **Atribución de rentabilidad**: Brinson (asignación sector/país frente a selección) + factorial (exposiciones frente a alfa residual) + costes e impuestos.
+4. **Cambios de modelo (champion/challenger)**: cualquier cambio de parámetros o modelo es un *challenger* que corre en paralelo (shadow) sobre los mismos datos. Solo se promociona si: supera los tests de §7 con el recuento de ensayos actualizado, el Risk Engine lo aprueba y el gestor lo aprueba. Con versionado completo y posibilidad de vuelta atrás.
+5. **Lo que el sistema NO hace**: reentrenarse y desplegarse solo, ajustar umbrales por resultados recientes ni "aprender" de una sola operación.
+
+---
+
+## 11. Implementación técnica
+
+### 11.1 Stack
+
+| Capa | Tecnología | Nota |
+|------|------------|------|
+| Lenguaje y entorno | Python 3.12, **uv** (lockfile), Docker / docker compose | Reproducibilidad |
+| Almacén operativo y PIT | **PostgreSQL 16 + TimescaleDB** | Hypertables para precios; tablas bitemporales |
+| Almacén de investigación | **Parquet + DuckDB** | Paneles grandes, consultas analíticas rápidas, snapshots versionados |
+| DataFrames | **Polars** (principal), pandas (compatibilidad con librerías) | |
+| Validación de datos | **Pandera** | Esquemas por tabla |
+| Orquestación | **Dagster** | Assets con particiones por fecha; linaje |
+| ML | scikit-learn, **LightGBM** | PyTorch solo si un caso lo justifica (no previsto) |
+| Optimización | **cvxpy** (solvers OSQP/Clarabel/ECOS) | |
+| Backtesting | **vectorbt** (exploración rápida) + **backtester event-driven propio** (validación oficial) | Los resultados de ambos deben reconciliarse |
+| Registro de experimentos | **MLflow** (tracking + model registry) | Todos los ensayos, para el DSR |
+| Interfaz | **Streamlit** | |
+| Bróker | Interactive Brokers (`ib_async`) | Solo paper trading hasta la Fase 5 |
+| Calidad de código | ruff, mypy (estricto en el núcleo), pytest, hypothesis, pre-commit, CI (GitHub Actions) | |
+| Logs y monitorización | structlog (JSON), alertas por email/Telegram; Prometheus/Grafana opcional | |
+| Secretos | variables de entorno / `.env` excluido de git; nunca en código | |
+
+### 11.2 Principios de ingeniería
+
+- **Adaptadores de proveedor** con una interfaz común (`PriceProvider`, `FundamentalsProvider`, `CorporateActionsProvider`, `IndexMembershipProvider`, ...): cambiar de proveedor no toca los motores.
+- **Raw inmutable**: todo lo descargado se guarda tal cual (con hash y fecha de descarga) antes de transformarse. Así se puede reprocesar.
+- **Acceso PIT único**: los motores no consultan tablas directamente, sino una API `pit.get(entity, as_of, ...)` que aplica `known_at ≤ as_of`. El backtester solo inyecta esa API.
+- **Tests de no-lookahead** por variable (detalle en el plan de la Fase 0).
+- **Determinismo**: semillas fijas, versiones de datos (snapshot id) y de código (git sha) registradas en cada ejecución.
+- **Gestión de errores**: los fallos de proveedor no rompen la cadena, sino que marcan los datos como desactualizados (stale); los motores se abstienen si los datos superan su antigüedad máxima.
+- **Configuración** declarativa (YAML + Pydantic) versionada en git: límites de riesgo, banda de España, liquidez mínima, umbrales de abstención.
+
+---
+
+## 12. Plan por fases y puertas
+
+Regla: no se empieza una fase sin cerrar la anterior (puerta superada y documentada). **Ejecución solo en paper trading hasta la Fase 5.**
+
+| Fase | Nombre | Entregables | Puerta de salida |
+|------|--------|-------------|------------------|
+| **0** | Fundamentos de datos y validación | Repo, entorno, CI; esquema bitemporal; maestro de valores con deslistadas; ingesta de EE. UU. (Norgate, Sharadar, EDGAR) y España (EODHD, CNMV, BME); FX, macro, ITF y retenciones; controles de calidad; API PIT; tests de no-lookahead; backtester event-driven con modelo de costes completo; benchmarks; estrategia de referencia multifactor (calidad + valor + momentum, mensual) | Calidad de datos auditada (informe); 100 % de variables con test de no-lookahead; backtester reconciliado con vectorbt y con cálculos manuales; la estrategia de referencia reproduce en EE. UU. resultados cualitativamente coherentes con la literatura; señal aleatoria → Sharpe ≈ 0 menos costes |
+| **1** | Motores fundamentales | Model Builder (B), Valuation Engine (D) con DCF/reverse DCF/múltiplos justificados/Monte Carlo, Earnings Reviewer cuantitativo (C); tratamiento sectorial (bancos, utilities, SOCIMIs) | Valoración: la precisión fuera de muestra de cada método se mide y se documenta; las clases D tienen poder ordinal (las "muy infravaloradas" rinden más que las "sobrevaloradas" ajustando por factores, o se documenta que no) |
+| **2** | Quant, régimen y modelo de alfa | Quant Engine (E), Market Scanner/régimen (A), modelo de alfa calibrado, scoring 0-100 con abstención | Puertas §7.5 para estrategia apta para paper trading, en walk-forward |
+| **3** | Riesgo, cartera y ventas | Modelo de riesgo factorial, Risk Engine (G) con veto, optimizador (H) con costes e impuestos, Sell Signal Engine (I) con tesis, calendario de catalizadores (F) | Backtest completo de la cartera (no solo de las señales) que supera las puertas de §7.5; VaR backtesting aceptable; límites nunca violados en simulación |
+| **4** | Interfaz, diario y paper trading | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
+| **5** | Capital real progresivo | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
+| **6** | Expansión | Europa, RU, Japón, emergentes (cada mercado tras su propia auditoría de datos); NLP de transcripciones; opciones; datos E2 | Cada componente nuevo pasa en *shadow* por las puertas de las Fases 2-4 antes de influir en las decisiones |
+
+---
+
+## 13. Crítica del diseño
+
+Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse en cada fase.
+
+1. **Alcance desproporcionado.** Nueve motores, seis mercados y ML para una persona. Es la causa más probable de fracaso: mucha complejidad, poca validación. *Mitigación*: fases con puertas y desactivar todo módulo que no aporte valor incremental medible. Es probable que el sistema final use solo una parte de lo diseñado, y eso sería un éxito, no un fracaso.
+2. **Grados de libertad = sobreajuste.** Cada motor, peso, régimen y umbral es un parámetro. Combinarlos multiplica el riesgo de encontrar patrones espurios. *Mitigación*: preregistro, recuento de ensayos, DSR/PBO, holdout bloqueado y preferencia por definiciones estándar de la literatura.
+3. **La ventaja es incierta y probablemente pequeña.** Los factores publicados han perdido parte de su rentabilidad; lo que queda está concentrado en small caps (menos líquidas) y sufre rachas largas negativas. Es honesto esperar que el resultado más probable sea "rentabilidad similar al índice con menos drawdown" o "no se demuestra ventaja". El sistema debe estar diseñado para aceptar ese resultado.
+4. **La banda de España (25–40 %) es una apuesta de concentración.** España pesa menos del 1 % del MSCI ACWI. La banda concentra sectores (bancos, utilities, construcción, textil), aumenta el tracking error frente a índices globales y depende de datos de peor calidad. Si es una preferencia personal (divisa, conocimiento, fiscalidad), es legítima, pero **el benchmark debe ser la mezcla con la misma banda**, o los resultados no serán comparables. También habría que evaluar por separado si la banda añade o resta valor.
+5. **Datos españoles con survivorship y PIT aproximado.** Es el mayor riesgo técnico para el mercado principal. Si no se consigue reconstruir las deslistadas y la composición histórica, los backtests en España serán optimistas. *Mitigación*: documentar los huecos, usar EE. UU. como laboratorio principal de validación y tratar España como replicación con más exigencia.
+6. **Universo pequeño en España.** Unos 120-130 valores en el Mercado Continuo, muchos ilíquidos. Las estrategias de sección cruzada (quintiles) tienen poco poder estadístico ahí: quintiles de ~10-20 valores, con un ruido enorme.
+7. **"Dinero inteligente" con datos públicos es débil.** Los 13F llegan tarde y están incompletos. No hay que esperar mucho de este bloque.
+8. **El DCF automático a escala es frágil.** Basura entra, basura sale; los ajustes contables requieren juicio. Por eso el reverse DCF y los rangos son más útiles que un "precio objetivo".
+9. **El score 0-100 puede dar falsa precisión.** Mezclar rentabilidad, riesgo y confianza en un número oculta información. *Mitigación*: el score es solo de presentación; las decisiones usan α, σ y la confianza por separado, y siempre se muestra el intervalo.
+10. **Contaminación de LLMs** en el análisis de texto de backtests (ver §3.C). Fácil de pasar por alto y muy peligrosa.
+11. **Regímenes**: pocos ciclos y detección tardía. El ajuste por régimen puede añadir más ruido que señal.
+12. **Fiscalidad y costes españoles.** El ITF, las retenciones no recuperables (p. ej., Suiza o Francia sin trámite), la regla de los dos meses y la tributación de plusvalías al vender reducen la ventaja de estrategias con rotación alta. Una estrategia con un 100 % de rotación anual puede perder buena parte de su alfa bruta.
+13. **Sesgo del gestor humano.** La aprobación manual protege, pero introduce sesgos (aversión a vender con pérdidas, exceso de confianza). *Mitigación*: registrar y medir el valor añadido de las anulaciones humanas.
+14. **Dependencia de proveedores.** Norgate, Sharadar o EODHD pueden cambiar sus condiciones o desaparecer. *Mitigación*: adaptadores intercambiables y raw inmutable local (si la licencia lo permite).
+15. **Backtester propio = fuente de bugs.** *Mitigación*: reconciliación con vectorbt, casos de prueba sintéticos con resultado conocido, tests de propiedades y la prueba de la señal aleatoria.
+16. **Coste de oportunidad del tiempo.** Construir esto lleva muchos meses. La alternativa pasiva (ETFs UCITS globales + parte en España) debe mantenerse como referencia real, no teórica.
+
+---
+
+## 14. Decisiones abiertas
+
+1. Presupuesto de datos (E1 recomendado: ~1.000-2.500 €/año).
+2. Tolerancia máxima de drawdown (parámetro principal del riesgo).
+3. Capital orientativo (para la capacidad y los costes fijos) y porcentaje inicial para la Fase 5.
+4. Confirmación de bróker (IBKR) y de divisa base (EUR).
+5. Benchmark oficial (propuesta: 30 % IBEX 35 con dividendos + 70 % MSCI World neto, en EUR, ajustado al punto medio de la banda).
+6. Si la banda de España es una restricción personal firme o una hipótesis a validar.
+7. Política de cobertura de divisa.
