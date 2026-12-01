@@ -811,7 +811,9 @@ La bajada de nivel es automática ante incidentes (§15.5). En la Fase 4 se ejer
 
 Arquitectura **híbrida**: un núcleo cuantitativo determinista y validado decide y ejecuta; un agente de IA
 (basado en un modelo de lenguaje) analiza, vigila y puede **frenar**, con **permisos asimétricos**: puede hacer
-el sistema más prudente, nunca más arriesgado. El agente no tiene acceso al bróker en ningún nivel de autonomía.
+el sistema más prudente, nunca más arriesgado. El agente **nunca tiene acceso directo al bróker**. Puede llegar a
+gestionar capital mediante una subcartera propia (§16.8), pero sus decisiones se ejecutan siempre a través del
+mismo pipeline (Risk Engine, verificador pre-trade y módulo de ejecución) que las del núcleo.
 
 ### 16.2 Alternativas evaluadas
 
@@ -865,7 +867,34 @@ el sistema más prudente, nunca más arriesgado. El agente no tiene acceso al br
 | El agente supera la evaluación de §16.6 | Más peso a sus señales y autoridad de veto efectiva |
 | Aparecen métodos fiables de backtest limpio con modelos de lenguaje (p. ej., modelos con corte de entrenamiento anterior al periodo de prueba) | Reevaluar su papel desde la Fase 2, con validación histórica |
 | El agente no aporta valor tras la evaluación | Se queda como extractor y redactor de informes |
+| El agente supera la evaluación como analista y como freno | Puede iniciar la vía de agente gestor (§16.8) |
 | El núcleo cuantitativo no supera las puertas | Simplificar o pasar a gestión pasiva; el agente no sustituye a un núcleo sin ventaja demostrada |
+
+### 16.8 Vía hacia un agente gestor
+
+El agente puede llegar a decidir operaciones si lo demuestra hacia delante. Lo hace como **gestor de una subcartera
+(*sleeve*) que compite con el núcleo**, nunca como sustituto directo.
+
+**Principios**
+1. **Mismo pipeline, mismos frenos**: el agente produce una cartera objetivo para su subcartera; el Risk Engine, el verificador pre-trade, los límites del bróker y los kill switches se aplican igual que al núcleo. Todo lo de §15.4 sigue prohibido.
+2. **Capital acotado y separado**: su subcartera tiene un presupuesto de capital y de riesgo propio, y su contribución al riesgo total está limitada.
+3. **Decisiones estructuradas y auditables**: cada decisión es un objeto validado (valor, peso objetivo, horizonte, tesis, KPIs falsables, evidencia citada), no texto libre. Lo que no cumple el esquema no se ejecuta.
+4. **Universo restringido**: solo puede elegir dentro del universo que ya ha filtrado el núcleo (liquidez, datos y calidad), nunca valores fuera de él.
+
+**Etapas y puertas**
+
+| Etapa | Qué hace | Puerta para avanzar |
+|---|---|---|
+| A0 — Analista y freno (shadow) | §16.4 | Supera §16.6 |
+| A1 — Subcartera en paper | Gestiona una subcartera simulada en paper trading en paralelo al núcleo | ≥ 12 meses; alfa frente al núcleo y frente al benchmark con t > 2 sobre las decisiones (sección cruzada × meses), después de costes; drawdown dentro de los límites; cero violaciones de esquema o de límites |
+| A2 — Subcartera real pequeña | 5 % del capital del sistema, con autonomía N1 (aprobación humana de sus lotes) | ≥ 12 meses en línea con A1; slippage y costes reales dentro del modelo |
+| A3 — Subcartera real con asignación dinámica | Hasta un tope (p. ej., 30 % del capital), con una regla de asignación entre núcleo y agente basada en el rendimiento hacia delante, contraída hacia la asignación inicial y revisada trimestralmente | Revisión anual; vuelta automática a A1 si se degrada |
+
+**Problemas abiertos que pueden impedir esta vía**
+- **Retirada de modelos**: los proveedores retiran versiones en uno o dos años, a veces menos que la propia ventana de evaluación. Un cambio de modelo reinicia la evaluación (como mucho, se acorta si el nuevo modelo replica las decisiones del anterior en un periodo de solapamiento). Puede que nunca haya un modelo que dure lo suficiente para validarse: en ese caso el agente se queda en A0.
+- **Potencia estadística**: distinguir habilidad de suerte requiere muchas decisiones independientes. Por eso la subcartera debe tener un número suficiente de posiciones y de rebalanceos, y no unas pocas apuestas concentradas.
+- **Coste**: el coste de las llamadas al modelo se descuenta de la rentabilidad del agente en toda la evaluación.
+- **Riesgo de correlación oculta**: si el agente acaba replicando factores conocidos (momentum, calidad), no aporta nada que el núcleo no haga más barato. Su alfa se mide residual al núcleo y a los factores.
 
 Esta arquitectura no se presenta como la mejor posible en términos absolutos, porque eso no se puede saber de
 antemano. Es la que mejor protege el capital mientras se averigua qué funciona, y la que permite incorporar
