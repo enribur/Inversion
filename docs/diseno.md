@@ -745,7 +745,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
 10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
-11. Bandas por clase de activo del sistema multiactivo (§18.1) y ETFs frente a fondos traspasables (§18.5).
+11. Límites exteriores por clase de activo del sistema multiactivo (§18.3), asignación estratégica inicial y ETFs frente a fondos traspasables (§18.5).
 
 ---
 
@@ -1088,7 +1088,19 @@ inmobiliario directo (la exposición inmobiliaria viene de SOCIMIs y REITs dentr
 ### 18.3 Modelos
 
 1. **Asignación estratégica (largo plazo)**: se busca la mezcla que maximiza el crecimiento esperado del patrimonio sujeto al drawdown máximo tolerado y a un ES máximo. Se evalúa por simulación (bootstrap por bloques de rentabilidades históricas conjuntas de las clases, incluidos periodos inflacionarios como los años setenta y 2021-2022) en vez de con una optimización media-varianza pura, que es muy sensible a los errores de estimación. Alternativas de control: paridad de riesgo (*risk parity*) y la mezcla fija simple (p. ej., 70/20/10). La estratégica solo se adopta si supera a las alternativas simples en las simulaciones fuera de muestra.
-2. **Ajuste táctico (bandas estrechas)**: desviaciones limitadas (p. ej., ±10 pp por clase) basadas en el momentum de series temporales de cada clase (Moskowitz, Ooi y Pedersen), el régimen (§3.A) y la volatilidad realizada. Mismas reglas de validación de §7. Si no supera las puertas, la asignación queda fija en la estratégica con rebalanceo por bandas.
+2. **Asignación dinámica según las recomendaciones del sistema**: el reparto entre clases varía según las previsiones del sistema (momentum de series temporales de cada clase (Moskowitz, Ooi y Pedersen), régimen (§3.A), volatilidad realizada, valoración relativa entre clases y, si aporta valor demostrado, la señal del agente). Es la preferencia del titular (2026-12-01). Su libertad se **gana con evidencia**:
+
+   | Escalón | Margen alrededor de la asignación estratégica | Condición para subir |
+   |---|---|---|
+   | D0 | 0 (asignación estratégica fija con rebalanceo por bandas) | Punto de partida |
+   | D1 | ±10 pp por clase | Las señales tácticas superan las puertas de §7.5 en walk-forward |
+   | D2 | ±20 pp por clase | ≥ 12 meses en D1 (paper o real) mejorando a D0 tras costes e impuestos, sin aumentar el drawdown |
+   | D3 | Hasta los límites exteriores del titular | ≥ 24 meses en D2 con mejora significativa y estable frente a D0 |
+
+   - **Límites exteriores**: fijados por el titular según su tolerancia a la pérdida máxima (p. ej., acciones 20-90 %, bonos 0-60 %, oro 0-15 %, seguimiento de tendencia 0-20 %, criptomonedas 0-5 %, liquidez mínima de §6.3). Ni el sistema ni el agente pueden salir de ellos ni modificarlos (§15.4).
+   - **Bajada automática**: si las recomendaciones empeoran el resultado frente a D0 durante un periodo prefijado (p. ej., 12 meses con significación), el margen baja un escalón.
+   - **Velocidad de cambio limitada**: máximo de variación por clase y por mes (p. ej., 10 pp), para evitar giros bruscos por un único dato y controlar costes e impuestos.
+   - **Riesgo**: la evidencia de que el *market timing* funcione de forma sostenida es débil, y el riesgo de sobreajuste es alto (pocos ciclos independientes). Por eso la libertad es gradual y siempre medida frente a la asignación fija (D0), que actúa como benchmark interno.
 3. **Rebalanceo**: por bandas de tolerancia (p. ej., si una clase se desvía más de 5 pp o un 20 % relativo de su objetivo) y no por calendario, para reducir costes e impuestos.
 
 ### 18.4 Integración con el riesgo
