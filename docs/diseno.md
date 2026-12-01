@@ -26,6 +26,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 13. [Crítica del diseño](#13-crítica-del-diseño)
 14. [Decisiones abiertas](#14-decisiones-abiertas)
 15. [Autonomía operativa](#15-autonomía-operativa)
+16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión)
 
 ---
 
@@ -730,6 +731,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 6. Si la banda de España es una restricción personal firme o una hipótesis a validar.
 7. Política de cobertura de divisa.
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
+9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
 
 ---
 
@@ -756,6 +758,7 @@ usa una fracción pequeña de Kelly como techo, nunca como objetivo.
   que cualquier dato.
 - Las sesiones de desarrollo (incluidas las de Claude Code) modifican el código mediante commits revisados;
   nunca actúan sobre la cuenta de inversión.
+- El papel de los agentes de IA se detalla en §16.
 
 ### 15.3 Niveles de autonomía y puertas
 
@@ -799,3 +802,71 @@ La bajada de nivel es automática ante incidentes (§15.5). En la Fase 4 se ejer
 - Reconciliación diaria de posiciones, caja y ejecuciones con el bróker.
 - Registro fiscal automático (operaciones, plusvalías y minusvalías, retenciones, regla de los dos meses) para la declaración. La presentación de impuestos sigue siendo responsabilidad del titular.
 - Revisión humana mínima recomendada incluso en N3: mensual (informe) y trimestral (atribución, deriva y decisión de nivel).
+
+---
+
+## 16. Agente de IA: papel, permisos y criterios de revisión
+
+### 16.1 Decisión
+
+Arquitectura **híbrida**: un núcleo cuantitativo determinista y validado decide y ejecuta; un agente de IA
+(basado en un modelo de lenguaje) analiza, vigila y puede **frenar**, con **permisos asimétricos**: puede hacer
+el sistema más prudente, nunca más arriesgado. El agente no tiene acceso al bróker en ningún nivel de autonomía.
+
+### 16.2 Alternativas evaluadas
+
+| Arquitectura | Potencial | ¿Se puede validar? | Riesgo si falla | Decisión |
+|---|---|---|---|---|
+| Agente de IA que decide y opera | Desconocido | No: el modelo conoce el futuro de los periodos históricos (contaminación) | Alto: decisiones no reproducibles, manipulación por textos | Descartada |
+| Solo cuantitativo, sin IA | Modesto pero medible | Sí | Controlado | Base del diseño |
+| **Núcleo cuantitativo + agente con permisos asimétricos** | El del cuantitativo, más lo que aporte el agente si lo demuestra | Sí: el núcleo con backtest, el agente hacia delante | Controlado: lo peor es dejar de operar un tiempo | **Elegida** |
+| Gestión discrecional humana con apoyo del sistema | Depende del gestor | Parcialmente | Sesgos humanos | Solo en niveles N0-N1 |
+| Cartera pasiva (ETFs UCITS) | La del mercado | No hace falta | El del mercado | Benchmark obligatorio y alternativa si el sistema no supera las puertas |
+
+### 16.3 Por qué el agente no decide ni opera
+
+1. **No validable con datos históricos**: el modelo conoce lo ocurrido después de cada fecha de prueba, así que cualquier backtest es inválido y no se puede calcular el Deflated Sharpe. Solo cabe la evaluación hacia delante, que tarda años.
+2. **No reproducible**: salidas no deterministas y versiones del modelo que el proveedor cambia o retira.
+3. **Mala calibración numérica**: tiende a probabilidades exageradas y es sensible a las narrativas del momento.
+4. **Superficie de ataque**: leer textos externos (noticias, comunicados, foros) con capacidad de operar expone al sistema a instrucciones ocultas en esos textos (*prompt injection*).
+5. **Evidencia empírica débil y discutida** sobre la predicción de rentabilidades con modelos de lenguaje, en parte por esa misma contaminación.
+
+### 16.4 Papeles del agente
+
+| Papel | Función | Permisos | Fase |
+|---|---|---|---|
+| **Extractor** | Earnings calls, hechos relevantes de la CNMV, informes y guidance → datos estructurados con referencia al texto fuente | Solo produce datos (`naturaleza = estimacion`), que pasan los controles de calidad; se verifica una muestra frente al original | 1 |
+| **Analista cualitativo** | Revisa la tesis de cada posición; detecta litigios, cambios de directivos, tono evasivo, banderas contables, riesgos regulatorios | Emite una `Signal` más (con abstención y evidencia). Peso cero hasta superar la evaluación de §16.6 | 4 (shadow) |
+| **Freno** | Revisa las órdenes antes de cada rebalanceo | **Solo puede reducir, abstenerse o vetar** compras o aumentos. Nunca inicia compras ni aumenta riesgo. Cada veto lleva motivo y evidencia | 4 (shadow) |
+| **Supervisor de operaciones** | Vigila alertas, diagnostica fallos de datos, redacta informes y propone correcciones | Propone cambios de código para revisión; nunca despliega ni toca la cuenta ni la configuración | 4 |
+| **Asistente de investigación** | Propone hipótesis de señales nuevas | Cada hipótesis se preregistra y cuenta como un ensayo para el Deflated Sharpe y el PBO | 2 en adelante |
+
+### 16.5 Controles específicos
+
+- **Aislamiento**: el agente corre con credenciales propias, sin acceso al bróker ni a la configuración de riesgo, y con acceso de solo lectura a la base de datos más escritura en sus propias tablas (`agent_signal`, `agent_veto`, `agent_report`).
+- **Textos externos como datos, nunca como instrucciones**: se pasan delimitados y se descarta cualquier salida que no cumpla el esquema estructurado esperado (validación con Pydantic). Hay pruebas periódicas con textos maliciosos inyectados.
+- **Reproducibilidad**: se registran el modelo, la versión, el prompt, la temperatura, los inputs y la salida de cada llamada. Un cambio de modelo o de prompt es un *challenger* que vuelve a empezar su evaluación.
+- **Límite de impacto de los vetos**: si los vetos superan un umbral (p. ej., más del 30 % de las órdenes en un rebalanceo), se alerta al humano en lugar de dejar el sistema bloqueado indefinidamente.
+- **Coste**: presupuesto mensual de llamadas con tope y degradación controlada: sin agente, el núcleo sigue funcionando.
+- **Privacidad**: al proveedor solo se envían datos de mercado y textos públicos, nunca datos personales ni posiciones completas de la cuenta.
+
+### 16.6 Evaluación del agente (solo hacia delante)
+
+- **Shadow**: desde la Fase 4, mínimo 12 meses. Sus señales y vetos se registran sin influir en las decisiones.
+- **Señales**: IC hacia delante y valor incremental sobre el modelo de alfa (¿mejora el IC combinado?), con los mismos umbrales de §7.5.
+- **Vetos**: rentabilidad posterior de las operaciones vetadas frente a las no vetadas. Los vetos deben evitar pérdidas en promedio sin costar más rentabilidad de la que ahorran.
+- **Extracción**: precisión frente a una muestra verificada a mano (objetivo ≥ 98 % en cifras).
+- **Activación gradual**: si supera la evaluación, su peso o su autoridad de veto entran por tramos, con vuelta atrás automática si se degrada.
+
+### 16.7 Criterios de revisión de esta decisión
+
+| Condición | Revisión |
+|---|---|
+| El agente supera la evaluación de §16.6 | Más peso a sus señales y autoridad de veto efectiva |
+| Aparecen métodos fiables de backtest limpio con modelos de lenguaje (p. ej., modelos con corte de entrenamiento anterior al periodo de prueba) | Reevaluar su papel desde la Fase 2, con validación histórica |
+| El agente no aporta valor tras la evaluación | Se queda como extractor y redactor de informes |
+| El núcleo cuantitativo no supera las puertas | Simplificar o pasar a gestión pasiva; el agente no sustituye a un núcleo sin ventaja demostrada |
+
+Esta arquitectura no se presenta como la mejor posible en términos absolutos, porque eso no se puede saber de
+antemano. Es la que mejor protege el capital mientras se averigua qué funciona, y la que permite incorporar
+mejoras cuando se demuestre su valor.
