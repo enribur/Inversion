@@ -6,6 +6,7 @@ Sistema personal para hacer crecer mi patrimonio a largo plazo según un nivel d
 ## Universo
 EE. UU., España (mercado principal, banda configurable por defecto 25–40 %), Europa, Reino Unido, Japón y emergentes. Ampliar mercados sólo cuando haya datos fiables.
 Criptomonedas: bloque aparte con límite de riesgo propio, en una fase posterior al núcleo de acciones (docs/diseno.md §17).
+Asignación de activos: capa por encima de la selección de acciones con renta variable, bonos, oro, liquidez remunerada, seguimiento de tendencia y criptomonedas (docs/diseno.md §18).
 
 ## Documento de referencia
 docs/diseno.md define arquitectura, motores, validación y fases. Consúltalo antes de diseñar cualquier módulo.

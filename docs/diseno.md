@@ -28,6 +28,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 15. [Autonomía operativa](#15-autonomía-operativa)
 16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión) (incluye el banco de pruebas, §16.9, y el acceso directo autorizado por el titular, §16.10)
 17. [Bloque de criptomonedas](#17-bloque-de-criptomonedas)
+18. [Capa de asignación de activos](#18-capa-de-asignación-de-activos)
 
 ---
 
@@ -47,6 +48,9 @@ y point-in-time (sección 5).
 **Autonomía (objetivo final).** El sistema debe llegar a operar de forma autónoma: decidir y ejecutar sin
 aprobación humana operación a operación. La autonomía se gana por niveles con puertas, y siempre dentro de
 límites que el propio sistema no puede modificar (§15).
+
+**Asignación de activos.** Por encima de la selección de acciones hay una capa que decide el reparto entre renta
+variable, bonos, oro, liquidez remunerada, seguimiento de tendencia y criptomonedas según la tolerancia al riesgo (§18).
 
 **Criptomonedas.** Bloque aparte, con límite de riesgo propio, en una fase posterior al núcleo de acciones (§17).
 
@@ -99,6 +103,7 @@ flowchart TB
     F[F · Catalyst & Event Engine]
   end
   subgraph L3[Capa 3 · Decisión]
+    AA[Asignación de activos<br/>acciones · bonos · oro · liquidez · tendencia · cripto]
     AM[Modelo de alfa<br/>combinación calibrada]
     SC[Scoring 0-100<br/>presentación]
     G[G · Risk Engine<br/>límites y veto]
@@ -116,6 +121,9 @@ flowchart TB
   B --> D
   C --> D
   A --> AM
+  A --> AA
+  AA --> H
+  G --> AA
   B & C & D & E & F --> AM
   AM --> SC
   AM --> H
@@ -463,7 +471,7 @@ Los datos que fallan van a cuarentena con el motivo; nunca se descartan en silen
 
 | Límite | Valor inicial | Tipo |
 |--------|---------------|------|
-| Liquidez mínima | 5 % (configurable) | Duro |
+| Liquidez mínima | 5 % (configurable), invertida en letras del Tesoro o monetarios en euros, no en efectivo parado | Duro |
 | Banda de España | 25–40 % | Duro |
 | Peso máximo por valor | 6 % (España, por su concentración: 8 % para los valores más grandes y líquidos) | Duro |
 | Peso máximo por sector | 25 % global; 35 % dentro de la parte España | Duro |
@@ -693,7 +701,7 @@ Regla: no se empieza una fase sin cerrar la anterior (puerta superada y document
 | **0** | Fundamentos de datos y validación | Repo, entorno, CI; esquema bitemporal; maestro de valores con deslistadas; ingesta de EE. UU. (Norgate, Sharadar, EDGAR) y España (EODHD, CNMV, BME); FX, macro, ITF y retenciones; controles de calidad; API PIT; tests de no-lookahead; backtester event-driven con modelo de costes completo; benchmarks; estrategia de referencia multifactor (calidad + valor + momentum, mensual) | Calidad de datos auditada (informe); 100 % de variables con test de no-lookahead; backtester reconciliado con vectorbt y con cálculos manuales; la estrategia de referencia reproduce en EE. UU. resultados cualitativamente coherentes con la literatura; señal aleatoria → Sharpe ≈ 0 menos costes |
 | **1** | Motores fundamentales | Model Builder (B), Valuation Engine (D) con DCF/reverse DCF/múltiplos justificados/Monte Carlo, Earnings Reviewer cuantitativo (C); tratamiento sectorial (bancos, utilities, SOCIMIs) | Valoración: la precisión fuera de muestra de cada método se mide y se documenta; las clases D tienen poder ordinal (las "muy infravaloradas" rinden más que las "sobrevaloradas" ajustando por factores, o se documenta que no) |
 | **2** | Quant, régimen y modelo de alfa | Quant Engine (E), Market Scanner/régimen (A), modelo de alfa calibrado, scoring 0-100 con abstención; banco de pruebas del agente (§16.9), listo antes del shadow de la Fase 4 | Puertas §7.5 para estrategia apta para paper trading, en walk-forward |
-| **3** | Riesgo, cartera y ventas | Modelo de riesgo factorial, Risk Engine (G) con veto, optimizador (H) con costes e impuestos, Sell Signal Engine (I) con tesis, calendario de catalizadores (F) | Backtest completo de la cartera (no solo de las señales) que supera las puertas de §7.5; VaR backtesting aceptable; límites nunca violados en simulación |
+| **3** | Riesgo, cartera, ventas y asignación de activos | Modelo de riesgo factorial, Risk Engine (G) con veto, optimizador (H) con costes e impuestos, Sell Signal Engine (I) con tesis, calendario de catalizadores (F), capa de asignación de activos (§18) con bonos, oro, liquidez remunerada y seguimiento de tendencia | Backtest completo de la cartera (no solo de las señales) que supera las puertas de §7.5; VaR backtesting aceptable; límites nunca violados en simulación |
 | **4** | Interfaz, diario y paper trading autónomo | Dashboard completo, diario de decisiones, conexión con IBKR paper, evaluación periódica, operación autónoma completa (N3) **en paper**, guardarraíles, kill switches y monitorización | ≥ 6 meses (objetivo 12) de paper trading dentro de lo esperado; reconciliación de ejecución; procesos operativos estables |
 | **5** | Capital real progresivo y autonomía | Capital real limitado (p. ej., 10-20 % del patrimonio destinado), escalado por tramos; kill switch; arranque en autonomía N1 y paso a N2 y N3 según las puertas de §15.3 | Revisión trimestral; parada si el drawdown frente al benchmark supera el umbral prefijado o si la ejecución se desvía del modelo |
 | **6** | Expansión | Europa, RU, Japón, emergentes (cada mercado tras su propia auditoría de datos); NLP de transcripciones; opciones; datos E2 | Cada componente nuevo pasa en *shadow* por las puertas de las Fases 2-4 antes de influir en las decisiones |
@@ -737,6 +745,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
 10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
+11. Sistema multiactivo completo o centrado en acciones con complementos (§18.1), y ETFs frente a fondos traspasables (§18.5).
 
 ---
 
@@ -1041,3 +1050,65 @@ Reviewer.
 - Con tan pocos ciclos, distinguir habilidad de suerte es todavía más difícil que en acciones.
 - La regulación (MiCA, fiscalidad) sigue cambiando; hay que revisarla en cada fase.
 - El bloque desvía esfuerzo del núcleo. Por eso va en la Fase 7 y no antes.
+
+---
+
+## 18. Capa de asignación de activos
+
+### 18.1 Decisión
+
+Por encima de la selección de acciones, una capa de **asignación de activos** decide qué parte del patrimonio
+del sistema va a cada clase de activo. Para el objetivo de §15.1 (máximo crecimiento con una pérdida máxima
+definida), esta decisión pesa más en el resultado y en el riesgo que la selección de valores.
+
+Dos configuraciones posibles (decisión abierta, §14):
+- **A. Centrado en acciones con complementos** (por defecto): la renta variable es el núcleo (p. ej., 60-90 %) y el resto de clases actúan como amortiguador y diversificación.
+- **B. Multiactivo completo**: todas las clases compiten por el presupuesto de riesgo con bandas más amplias.
+
+La arquitectura es la misma; solo cambian las bandas de configuración.
+
+### 18.2 Clases de activo e instrumentos
+
+| Clase | Papel | Instrumentos (UCITS, en EUR salvo indicación) |
+|---|---|---|
+| Renta variable | Motor de crecimiento | Cartera de acciones del núcleo (motores A-I); ETFs como sustituto temporal o cobertura |
+| Liquidez remunerada | Reserva mínima (§6.3) y refugio | Letras del Tesoro españolas, ETFs monetarios en euros (€STR) |
+| Bonos de gobierno zona euro | Amortiguador en recesiones deflacionarias | ETFs de bonos a plazo corto y medio (1-3 y 3-7 años); largo plazo solo si se valida |
+| Bonos ligados a la inflación | Protección frente a inflación | ETFs de bonos ligados a la inflación de la zona euro |
+| Oro | Diversificación en crisis e inflación | ETCs respaldados por oro físico |
+| Seguimiento de tendencia (managed futures) | Rentabilidad en crisis largas (históricamente 2008, 2022) | Fondos o ETFs UCITS de futuros gestionados (hipótesis a validar) |
+| Criptomonedas | Opción de alto riesgo | Bloque de §17 |
+
+Excluidos: CFDs, productos apalancados o inversos, divisas especulativas, préstamos P2P, capital riesgo, arte e
+inmobiliario directo (la exposición inmobiliaria viene de SOCIMIs y REITs dentro de la renta variable).
+
+### 18.3 Modelos
+
+1. **Asignación estratégica (largo plazo)**: se busca la mezcla que maximiza el crecimiento esperado del patrimonio sujeto al drawdown máximo tolerado y a un ES máximo. Se evalúa por simulación (bootstrap por bloques de rentabilidades históricas conjuntas de las clases, incluidos periodos inflacionarios como los años setenta y 2021-2022) en vez de con una optimización media-varianza pura, que es muy sensible a los errores de estimación. Alternativas de control: paridad de riesgo (*risk parity*) y la mezcla fija simple (p. ej., 70/20/10). La estratégica solo se adopta si supera a las alternativas simples en las simulaciones fuera de muestra.
+2. **Ajuste táctico (bandas estrechas)**: desviaciones limitadas (p. ej., ±10 pp por clase) basadas en el momentum de series temporales de cada clase (Moskowitz, Ooi y Pedersen), el régimen (§3.A) y la volatilidad realizada. Mismas reglas de validación de §7. Si no supera las puertas, la asignación queda fija en la estratégica con rebalanceo por bandas.
+3. **Rebalanceo**: por bandas de tolerancia (p. ej., si una clase se desvía más de 5 pp o un 20 % relativo de su objetivo) y no por calendario, para reducir costes e impuestos.
+
+### 18.4 Integración con el riesgo
+
+- El Risk Engine calcula el riesgo **de la cartera total** (todas las clases), con un modelo de riesgo que incluye factores de tipos de interés, inflación, crédito y materias primas además de los de renta variable.
+- La correlación entre bonos y acciones **no es estable**: fue negativa en 2000-2020 y positiva con inflación alta (años setenta, 2022). Los escenarios de estrés incluyen el caso de caída simultánea.
+- Los límites de §6.3 se extienden con bandas por clase de activo, configurables por el titular.
+
+### 18.5 Fiscalidad e instrumentos en España
+
+- **Fondos de inversión frente a ETFs**: en España los fondos de inversión permiten **traspasos sin tributar**, mientras que los ETFs no (vender un ETF para rebalancear genera plusvalías que tributan). Para la capa de asignación, que rebalancea entre clases, los fondos indexados traspasables pueden ser más eficientes fiscalmente. Contrapartida: no todos los brókers los ofrecen (con IBKR la oferta para residentes en España es limitada) y su operativa es más lenta (valor liquidativo diario). Decisión abierta (§14).
+- Las letras del Tesoro y los bonos tributan como rendimientos del capital mobiliario; el oro (ETC) como ganancia patrimonial.
+- Todo coste fiscal de rebalancear entra en la decisión y en el backtest.
+
+### 18.6 Datos
+
+Precios de ETFs/ETCs/fondos UCITS (EODHD y bolsa de cotización), curvas de tipos del BCE y del Tesoro, inflación
+(Eurostat, INE), precio del oro, e índices históricos largos de bonos y oro para las simulaciones (series
+académicas y de bancos centrales, con su fecha de publicación). Mismos principios: bitemporalidad, raw
+inmutable, controles de calidad y tests de no-lookahead.
+
+### 18.7 Limitaciones
+
+- La historia de los bonos está dominada por 40 años de bajada de tipos (1981-2021), que difícilmente se repetirá: las simulaciones deben usar periodos diversos y no solo los recientes.
+- Pocas observaciones independientes para el ajuste táctico (los ciclos de clases de activo duran años): alto riesgo de sobreajuste. El ajuste táctico tiene bandas estrechas y debe ganarse su peso.
+- El seguimiento de tendencia ha tenido largos periodos planos (p. ej., 2012-2019): es un seguro con coste, no una fuente garantizada de rentabilidad.
