@@ -1182,7 +1182,9 @@ Se descartan por ahora los fondos traspasables en una segunda entidad. Consecuen
 Información de referencia (por si en el futuro se reconsidera una segunda entidad):
 
 - **Fondos de inversión frente a ETFs**: en España los fondos de inversión permiten **traspasos sin tributar**, mientras que los ETFs no (vender un ETF para rebalancear genera plusvalías que tributan). Para la capa de asignación, que rebalancea entre clases, los fondos indexados traspasables pueden ser más eficientes fiscalmente. Contrapartida: no todos los brókers los ofrecen (con IBKR la oferta para residentes en España es limitada) y su operativa es más lenta (valor liquidativo diario). Decisión abierta (§14).
-- Las letras del Tesoro y los bonos tributan como rendimientos del capital mobiliario; el oro (ETC) como ganancia patrimonial.
+- Las letras del Tesoro y los bonos tributan como rendimientos del capital mobiliario. Las ventas de ETFs (fondos) generan ganancias o pérdidas patrimoniales.
+- **ETCs y ETNs (oro, criptomonedas)**: son títulos de deuda, no fondos. Hay criterios de la Dirección General de Tributos que tratan sus rendimientos como **rendimientos del capital mobiliario** y no como ganancias patrimoniales. Ambos van a la base del ahorro con los mismos tipos, pero la compensación entre ellos está limitada (hasta el 25 % del saldo positivo del otro componente). **Pendiente de confirmar con un asesor**; el módulo fiscal clasifica cada instrumento por tipo (ETF, ETC, ETN) y lo trata por separado, y nunca asume compensaciones no confirmadas.
+- **Requisito para oro y cripto**: solo ETCs/ETNs con respaldo físico completo (el emisor custodia el metal o las monedas), verificado en el folleto de cada producto.
 - Todo coste fiscal de rebalancear entra en la decisión y en el backtest.
 
 ### 18.6 Datos
