@@ -26,7 +26,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 13. [Crítica del diseño](#13-crítica-del-diseño)
 14. [Decisiones abiertas](#14-decisiones-abiertas)
 15. [Autonomía operativa](#15-autonomía-operativa)
-16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión) (incluye el banco de pruebas, §16.9)
+16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión) (incluye el banco de pruebas, §16.9, y el acceso directo autorizado por el titular, §16.10)
 
 ---
 
@@ -813,7 +813,8 @@ Arquitectura **híbrida**: un núcleo cuantitativo determinista y validado decid
 (basado en un modelo de lenguaje) analiza, vigila y puede **frenar**, con **permisos asimétricos**: puede hacer
 el sistema más prudente, nunca más arriesgado. El agente **nunca tiene acceso directo al bróker**. Puede llegar a
 gestionar capital mediante una subcartera propia (§16.8), pero sus decisiones se ejecutan siempre a través del
-mismo pipeline (Risk Engine, verificador pre-trade y módulo de ejecución) que las del núcleo.
+mismo pipeline (Risk Engine, verificador pre-trade y módulo de ejecución) que las del núcleo. Única excepción:
+el acceso directo que el titular puede autorizar expresamente según §16.10.
 
 ### 16.2 Alternativas evaluadas
 
@@ -951,6 +952,38 @@ empresa, el periodo o lo que ocurrió después. Si acierta por encima del azar, 
 - La anonimización es imperfecta, y las sondas reducen el problema pero no lo eliminan.
 - Los escenarios sintéticos miden la conducta, no la capacidad de ganar dinero.
 - Riesgo de sobreajustar el prompt al banco de pruebas: una parte de la batería se mantiene oculta (*holdout*) y se renueva periódicamente.
+
+### 16.10 Acceso directo al bróker autorizado por el titular
+
+**Naturaleza.** Opción que **solo el titular puede activar**, como decisión propia y documentada. El sistema y el
+agente nunca pueden activarla, ampliarla ni proponerla de forma automática. La recomendación del diseño sigue
+siendo que las decisiones del agente pasen por el pipeline (§16.8): con un horizonte de meses o años, el acceso
+directo apenas aporta rapidez y elimina los frenos que detienen los errores de datos, las manipulaciones y los
+fallos de ejecución.
+
+**Activación.**
+1. Registro de decisión (ADR) firmado por el titular en `docs/adr/`, con fecha, capital asignado, alcance (qué puede operar el agente) y duración o fecha de revisión.
+2. Configuración específica (`config/agent_direct_access.yaml`) que solo el titular puede modificar, con los seis mínimos de abajo verificados automáticamente antes de habilitar las credenciales. Si alguno no se cumple, el acceso no se activa.
+3. Recomendación (no obligatoria por ser decisión del titular): activarlo solo tras superar al menos la etapa A1 de §16.8 y la batería correspondiente del banco de pruebas (§16.9).
+
+**Seis mínimos fijos.** Se mantienen siempre mientras exista el acceso directo; ni el agente ni el sistema pueden eliminarlos:
+
+| # | Mínimo | Qué garantiza |
+|---|--------|---------------|
+| 1 | **Cuenta exclusiva con capital limitado**: cuenta (o subcuenta) del bróker usada solo por el agente, con el capital que fije el titular (p. ej., ≤ 5 % del patrimonio) | La pérdida máxima posible es el saldo de esa cuenta; el resto del patrimonio queda fuera de su alcance |
+| 2 | **Credenciales sin permiso de retirada ni transferencia** | El agente puede operar, pero el dinero nunca sale de la cuenta |
+| 3 | **Límites en el propio bróker** (tamaño máximo por orden, valor operado máximo por día, productos permitidos), configurados por el titular | El bróker rechaza cualquier orden que los supere, aunque el agente falle o lo manipulen |
+| 4 | **Sin apalancamiento, sin posiciones cortas y sin derivados**, salvo autorización expresa y separada del titular | No se puede perder más de lo invertido |
+| 5 | **Freno de emergencia controlado solo por el titular**: revocar las credenciales y congelar la cuenta al instante, desde el móvil | El titular puede parar al agente en cualquier momento |
+| 6 | **Registro completo de cada orden** (contenido, motivo, evidencia, modelo y versión, respuesta del bróker) en un almacén al que el agente no puede escribir más que añadiendo registros | Auditoría y aprendizaje de cada error |
+
+**Controles adicionales que se mantienen.** Los kill switches de §15.5 siguen vigilando la cuenta (pérdidas
+anómalas, órdenes repetidas, descuadres con el bróker) y, si saltan, avisan al titular y pueden revocar el
+acceso. El rendimiento de la cuenta se mide y se informa por separado del núcleo, con los mismos estándares de
+§7 (costes incluidos, también el de las llamadas al modelo).
+
+**Desactivación.** Inmediata por decisión del titular, automática si salta un kill switch grave, y revisión
+obligatoria en la fecha fijada en el ADR. Para reactivarlo hace falta una decisión nueva del titular.
 
 Esta arquitectura no se presenta como la mejor posible en términos absolutos, porque eso no se puede saber de
 antemano. Es la que mejor protege el capital mientras se averigua qué funciona, y la que permite incorporar
