@@ -745,7 +745,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
 10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
-11. Sistema multiactivo completo o centrado en acciones con complementos (§18.1), y ETFs frente a fondos traspasables (§18.5).
+11. Bandas por clase de activo del sistema multiactivo (§18.1) y ETFs frente a fondos traspasables (§18.5).
 
 ---
 
@@ -1061,9 +1061,12 @@ Por encima de la selección de acciones, una capa de **asignación de activos** 
 del sistema va a cada clase de activo. Para el objetivo de §15.1 (máximo crecimiento con una pérdida máxima
 definida), esta decisión pesa más en el resultado y en el riesgo que la selección de valores.
 
-Dos configuraciones posibles (decisión abierta, §14):
-- **A. Centrado en acciones con complementos** (por defecto): la renta variable es el núcleo (p. ej., 60-90 %) y el resto de clases actúan como amortiguador y diversificación.
-- **B. Multiactivo completo**: todas las clases compiten por el presupuesto de riesgo con bandas más amplias.
+Configuración elegida por el titular (2026-12-01): **multiactivo completo**. Todas las clases compiten por el
+presupuesto de riesgo, con bandas amplias por clase definidas por el titular. La renta variable no tiene un peso
+mínimo garantizado más allá de su banda.
+
+Alternativa descartada: centrado en acciones con complementos (renta variable fija del 60-90 % y el resto como
+amortiguador). Puede reactivarse cambiando solo las bandas de configuración.
 
 La arquitectura es la misma; solo cambian las bandas de configuración.
 
