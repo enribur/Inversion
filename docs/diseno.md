@@ -762,7 +762,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 ## 14. Decisiones abiertas
 
 1. Presupuesto de datos (E1 recomendado: ~1.000-2.500 €/año).
-2. Valor inicial de la pérdida máxima variable y su modo de variación (§15.1.1).
+2. ~~Valor inicial de la pérdida máxima~~ → **decidido: perfil moderado, −25 %** (2026-12-01). Pendiente: si se usa algún modo por reglas además del manual (§15.1.1).
 3. Capital orientativo (para la capacidad y los costes fijos) y porcentaje inicial para la Fase 5.
 4. Confirmación de bróker (IBKR) y de divisa base (EUR).
 5. Benchmark oficial (propuesta: 30 % IBEX 35 con dividendos + 70 % MSCI World neto, en EUR, ajustado al punto medio de la banda).
@@ -807,6 +807,8 @@ cumpliendo su función de freno, **la decide siempre el titular, nunca el sistem
 - El cambio de la pérdida máxima recalcula los límites exteriores por clase de activo (§18.3) y la asignación estratégica, y se aplica **gradualmente** respetando la velocidad máxima de cambio.
 - **Aviso obligatorio**: reducir la tolerancia *durante* una caída obliga a vender después de haber caído, que es el error clásico que cristaliza pérdidas. Antes de confirmar una reducción en drawdown, el sistema muestra al titular el impacto simulado (ventas, impuestos y escenarios de recuperación).
 - Cada cambio queda registrado en el diario con fecha, valor anterior y nuevo, modo y motivo.
+
+**Perfil elegido por el titular (2026-12-01): moderado (−25 %)**, en modo manual.
 
 **Perfiles iniciales orientativos** (los límites definitivos se calculan por simulación en la Fase 1; históricamente, la renta variable global ha llegado a caer en torno a un 50-60 % en las peores crisis):
 

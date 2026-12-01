@@ -1,6 +1,6 @@
 # Plan de la Fase 0 — Fundamentos de datos multiactivo y validación
 
-Estado: **propuesta pendiente de aprobación**. No se escribe código hasta que se apruebe.
+Estado: **aprobado por el titular (2026-12-01)**. En ejecución.
 Referencia: `docs/diseno.md` (§5 datos, §6.4 costes, §7 validación, §11 implementación, §12 fases, §18 asignación de activos).
 
 Contexto: tras reordenar las fases, el sistema empieza por un **núcleo multiactivo** (renta variable indexada,
@@ -232,8 +232,8 @@ Gateway llega en la Fase 2.
 ## 11. Qué necesito de ti
 
 **Decisiones**
-1. **Aprobar este plan.**
-2. **Valor inicial de la pérdida máxima** y regla para variarla (propuesta en `docs/diseno.md` §15.1).
+1. ~~Aprobar este plan~~ (aprobado).
+2. ~~Valor inicial de la pérdida máxima~~ (moderado, −25 %).
 3. **ETFs, fondos o ambos**, y si para los fondos aceptas una segunda plataforma además de IBKR (la oferta de fondos traspasables de IBKR para residentes en España es limitada).
 4. **Si las Fases 7, 8 y 9 pueden avanzar en paralelo** tras la Fase 6.
 5. Si actualizo el objetivo de `CLAUDE.md` (§15.1) y el permiso para crear `main` y abrir el pull request.

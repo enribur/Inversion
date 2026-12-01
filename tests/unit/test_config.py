@@ -1,0 +1,52 @@
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from inversion.core.config import RiskLimits, load_risk_limits
+from inversion.core.enums import AssetClass
+
+
+def test_default_risk_limits_load_moderate_profile() -> None:
+    limits = load_risk_limits()
+    assert limits.drawdown.profile == "moderado"
+    assert limits.drawdown.max_drawdown == pytest.approx(0.25)
+    assert limits.outer_limits[AssetClass.CRIPTO].max == 0.0  # desactivado hasta la Fase 8
+    assert limits.outer_limits[AssetClass.LIQUIDEZ].min >= limits.min_liquidity
+
+
+def test_risk_limits_are_immutable() -> None:
+    limits = load_risk_limits()
+    with pytest.raises(ValidationError):
+        limits.min_liquidity = 0.0  # type: ignore[misc]
+
+
+def _base() -> dict[str, object]:
+    from inversion.core.config import config_dir
+
+    data = yaml.safe_load((config_dir() / "risk_limits.yaml").read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def test_infeasible_minimums_rejected() -> None:
+    data = _base()
+    data["outer_limits"]["renta_variable"] = {"min": 0.9, "max": 0.95}  # type: ignore[index]
+    data["outer_limits"]["liquidez"] = {"min": 0.2, "max": 0.7}  # type: ignore[index]
+    with pytest.raises(ValidationError):
+        RiskLimits.model_validate(data)
+
+
+def test_liquidity_band_below_minimum_rejected() -> None:
+    data = _base()
+    data["outer_limits"]["liquidez"] = {"min": 0.0, "max": 0.7}  # type: ignore[index]
+    with pytest.raises(ValidationError):
+        RiskLimits.model_validate(data)
+
+
+def test_config_dir_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from inversion.core.config import config_dir
+
+    monkeypatch.setenv("INVERSION_CONFIG_DIR", str(tmp_path))
+    assert config_dir() == tmp_path

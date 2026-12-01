@@ -1,0 +1,3 @@
+# Configuración general. Las rutas se resuelven con INVERSION_DATA_DIR / INVERSION_CONFIG_DIR.
+timezone_storage: UTC
+base_currency: EUR

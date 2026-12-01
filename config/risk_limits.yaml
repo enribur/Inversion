@@ -1,0 +1,28 @@
+# Límites exteriores del titular (docs/diseno.md §15.1.1, §15.4 y §18.3).
+# SOLO LECTURA para el runtime: únicamente el titular modifica este fichero (commit revisado).
+# Valores PROVISIONALES del perfil moderado: los definitivos se calculan por simulación en la Fase 1.
+
+drawdown:
+  profile: moderado
+  max_drawdown: 0.25          # -25 % desde el máximo histórico del patrimonio del sistema
+  mode: manual                # manual | reglas
+  increase_cooling_days: 30   # espera obligatoria antes de que un aumento de tolerancia entre en vigor
+  decided_on: "2026-12-01"
+
+min_liquidity: 0.05           # siempre invertida en letras o monetarios en EUR
+
+# Bandas como fracción del patrimonio del sistema.
+outer_limits:
+  renta_variable:  {min: 0.30, max: 0.60}
+  bonos_gobierno:  {min: 0.00, max: 0.60}
+  bonos_inflacion: {min: 0.00, max: 0.30}
+  oro:             {min: 0.00, max: 0.15}
+  liquidez:        {min: 0.05, max: 0.70}
+  tendencia:       {min: 0.00, max: 0.20}
+  cripto:          {min: 0.00, max: 0.00}   # desactivado hasta la Fase 8
+
+# Banda de España como fracción de la renta variable (CLAUDE.md: 25-40 %).
+spain_band_within_equity: {min: 0.25, max: 0.40}
+
+max_monthly_change_per_class: 0.10
+provisional: true

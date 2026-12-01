@@ -1,0 +1,294 @@
+"""Esquema bitemporal (docs/plan_fase0.md §3).
+
+Convenciones de toda tabla de hechos:
+- `valid_from` / `valid_to`: periodo en que el hecho es cierto en el mundo.
+- `known_at`: instante (UTC) en que el dato pudo conocerse públicamente. Clave de toda consulta PIT.
+- `ingested_at`: cuándo lo descargamos (auditoría; nunca sustituye a `known_at`).
+- `naturaleza`: hecho / estimacion / prediccion.
+- Nunca se actualiza un hecho: las correcciones son filas nuevas con un `known_at` posterior.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+
+from inversion.core.enums import Naturaleza, QualityFlag
+
+metadata = sa.MetaData(
+    naming_convention={
+        "ix": "ix_%(column_0_label)s",
+        "uq": "uq_%(table_name)s_%(column_0_name)s",
+        "ck": "ck_%(table_name)s_%(constraint_name)s",
+        "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+        "pk": "pk_%(table_name)s",
+    }
+)
+
+TS = sa.DateTime(timezone=True)
+NATURALEZA_VALUES = tuple(n.value for n in Naturaleza)
+QUALITY_VALUES = tuple(q.value for q in QualityFlag)
+
+
+def bitemporal_columns(*, date_valid: bool = False) -> list[sa.Column[object]]:
+    """Columnas comunes de las tablas de hechos bitemporales."""
+    valid_type: sa.types.TypeEngine[Any] = sa.Date() if date_valid else TS
+    return [
+        sa.Column("valid_from", valid_type, nullable=False),
+        sa.Column("valid_to", valid_type, nullable=True),
+        sa.Column("known_at", TS, nullable=False),
+        sa.Column("ingested_at", TS, nullable=False, server_default=sa.func.now()),
+        sa.Column("source", sa.String(64), nullable=False),
+        sa.Column("source_record_id", sa.String(256), nullable=True),
+        sa.Column("raw_file_id", sa.BigInteger, sa.ForeignKey("raw_file.id"), nullable=True),
+        sa.Column("naturaleza", sa.String(16), nullable=False),
+        sa.Column(
+            "quality_flag", sa.String(16), nullable=False, server_default=QualityFlag.OK.value
+        ),
+        sa.Column("quality_note", sa.Text, nullable=True),
+    ]
+
+
+def _checks(table: str) -> list[sa.CheckConstraint]:
+    nat = ", ".join(f"'{v}'" for v in NATURALEZA_VALUES)
+    qf = ", ".join(f"'{v}'" for v in QUALITY_VALUES)
+    return [
+        sa.CheckConstraint(f"naturaleza IN ({nat})", name="naturaleza"),
+        sa.CheckConstraint(f"quality_flag IN ({qf})", name="quality_flag"),
+        sa.CheckConstraint("valid_to IS NULL OR valid_to >= valid_from", name="valid_range"),
+    ]
+
+
+raw_file = sa.Table(
+    "raw_file",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column("provider", sa.String(64), nullable=False),
+    sa.Column("endpoint", sa.String(512), nullable=False),
+    sa.Column("params", sa.JSON, nullable=False),
+    sa.Column("downloaded_at", TS, nullable=False),
+    sa.Column("sha256", sa.String(64), nullable=False, unique=True),
+    sa.Column("path", sa.String(1024), nullable=False),
+    sa.Column("license", sa.String(256), nullable=True),
+)
+
+instrument = sa.Table(
+    "instrument",
+    metadata,
+    sa.Column("instrument_id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column("instrument_type", sa.String(16), nullable=False),
+    sa.Column("asset_class", sa.String(32), nullable=False),
+    sa.Column("first_known_at", TS, nullable=False),
+)
+
+instrument_attribute_history = sa.Table(
+    "instrument_attribute_history",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=False
+    ),
+    sa.Column("isin", sa.String(12), nullable=True),
+    sa.Column("ticker", sa.String(32), nullable=True),
+    sa.Column("exchange_mic", sa.String(8), nullable=True),
+    sa.Column("name", sa.String(256), nullable=True),
+    sa.Column("domicile", sa.String(2), nullable=True),
+    sa.Column("ucits", sa.Boolean, nullable=True),
+    sa.Column("kid_available", sa.Boolean, nullable=True),
+    sa.Column("ter", sa.Numeric(8, 6), nullable=True),
+    sa.Column("distribution_policy", sa.String(16), nullable=True),
+    sa.Column("currency", sa.String(3), nullable=True),
+    sa.Column("currency_hedged", sa.Boolean, nullable=True),
+    sa.Column("tracked_index", sa.String(128), nullable=True),
+    sa.Column("issuer", sa.String(128), nullable=True),
+    sa.Column("launch_date", sa.Date, nullable=True),
+    sa.Column("close_date", sa.Date, nullable=True),
+    *bitemporal_columns(date_valid=True),
+    *_checks("instrument_attribute_history"),
+)
+
+instrument_identifier_map = sa.Table(
+    "instrument_identifier_map",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=False
+    ),
+    sa.Column("provider", sa.String(64), nullable=False),
+    sa.Column("provider_symbol", sa.String(128), nullable=False),
+    *bitemporal_columns(date_valid=True),
+    *_checks("instrument_identifier_map"),
+)
+
+
+def _timeseries_table(name: str, value_cols: list[sa.Column[object]], key_col: str) -> sa.Table:
+    return sa.Table(
+        name,
+        metadata,
+        sa.Column(
+            key_col, sa.BigInteger if key_col.endswith("_id") else sa.String(64), nullable=False
+        ),
+        *value_cols,
+        *bitemporal_columns(date_valid=True),
+        *_checks(name),
+        sa.Index(f"ix_{name}_pit", key_col, "valid_from", "known_at"),
+    )
+
+
+price_daily = _timeseries_table(
+    "price_daily",
+    [
+        sa.Column("open", sa.Float, nullable=True),
+        sa.Column("high", sa.Float, nullable=True),
+        sa.Column("low", sa.Float, nullable=True),
+        sa.Column("close", sa.Float, nullable=False),
+        sa.Column("volume", sa.Float, nullable=True),
+        sa.Column("currency", sa.String(3), nullable=False),
+    ],
+    "instrument_id",
+)
+
+nav_daily = _timeseries_table(
+    "nav_daily",
+    [
+        sa.Column("nav", sa.Float, nullable=False),
+        sa.Column("currency", sa.String(3), nullable=False),
+    ],
+    "instrument_id",
+)
+
+index_level_daily = _timeseries_table(
+    "index_level_daily",
+    [
+        sa.Column("level", sa.Float, nullable=False),
+        sa.Column("return_type", sa.String(16), nullable=False),  # precio | bruto | neto
+        sa.Column("currency", sa.String(3), nullable=False),
+    ],
+    "index_code",
+)
+
+distribution = sa.Table(
+    "distribution",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=False
+    ),
+    sa.Column("announce_date", sa.Date, nullable=True),
+    sa.Column("ex_date", sa.Date, nullable=False),
+    sa.Column("pay_date", sa.Date, nullable=True),
+    sa.Column("amount", sa.Float, nullable=False),
+    sa.Column("currency", sa.String(3), nullable=False),
+    sa.Column("withholding_rate", sa.Float, nullable=True),
+    *bitemporal_columns(date_valid=True),
+    *_checks("distribution"),
+)
+
+corporate_action = sa.Table(
+    "corporate_action",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=False
+    ),
+    sa.Column("action_type", sa.String(16), nullable=False),
+    sa.Column("ex_date", sa.Date, nullable=False),
+    sa.Column("ratio", sa.Float, nullable=True),  # acciones nuevas por antigua (split 2:1 → 2.0)
+    sa.Column("detail", sa.JSON, nullable=True),
+    *bitemporal_columns(date_valid=True),
+    *_checks("corporate_action"),
+)
+
+yield_curve = sa.Table(
+    "yield_curve",
+    metadata,
+    sa.Column("curve_code", sa.String(64), nullable=False),
+    sa.Column("tenor_months", sa.Integer, nullable=False),
+    sa.Column("yield_pct", sa.Float, nullable=False),
+    *bitemporal_columns(date_valid=True),
+    *_checks("yield_curve"),
+    sa.Index("ix_yield_curve_pit", "curve_code", "tenor_months", "valid_from", "known_at"),
+)
+
+macro_observation = _timeseries_table(
+    "macro_observation",
+    [sa.Column("value", sa.Float, nullable=False), sa.Column("unit", sa.String(32), nullable=True)],
+    "series_code",
+)
+
+long_history_series = _timeseries_table(
+    "long_history_series",
+    [
+        sa.Column("value", sa.Float, nullable=False),
+        sa.Column("frequency", sa.String(8), nullable=False),
+    ],
+    "series_code",
+)
+
+fx_rate_daily = _timeseries_table(
+    "fx_rate_daily",
+    [sa.Column("rate", sa.Float, nullable=False)],
+    "pair",
+)
+
+risk_free_rate = _timeseries_table(
+    "risk_free_rate",
+    [sa.Column("rate_pct", sa.Float, nullable=False)],
+    "rate_code",
+)
+
+splice_rule = sa.Table(
+    "splice_rule",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=False
+    ),
+    sa.Column("index_code", sa.String(64), nullable=False),
+    sa.Column("annual_drag", sa.Float, nullable=False),  # TER + diferencia de seguimiento estimada
+    sa.Column("rationale", sa.Text, nullable=False),
+    *bitemporal_columns(date_valid=True),
+    *_checks("splice_rule"),
+)
+
+tax_rule = sa.Table(
+    "tax_rule",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column("rule_code", sa.String(64), nullable=False),
+    sa.Column("params", sa.JSON, nullable=False),
+    *bitemporal_columns(date_valid=True),
+    *_checks("tax_rule"),
+)
+
+quality_event = sa.Table(
+    "quality_event",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column("detected_at", TS, nullable=False),
+    sa.Column("table_name", sa.String(64), nullable=False),
+    sa.Column("check_name", sa.String(128), nullable=False),
+    sa.Column("severity", sa.String(16), nullable=False),
+    sa.Column("detail", sa.JSON, nullable=False),
+    sa.Column("raw_file_id", sa.BigInteger, sa.ForeignKey("raw_file.id"), nullable=True),
+)
+
+# Tablas que deben convertirse en hypertables de TimescaleDB si la extensión está disponible.
+HYPERTABLES: tuple[
+    str, ...
+] = ()  # Ver migración inicial: requiere PK compuesta con la columna temporal.
+
+
+def _add_pit_uniqueness() -> None:
+    """Un mismo hecho no puede tener dos versiones con el mismo `known_at` (versión ambigua)."""
+    from inversion.pit.specs import TABLE_SPECS
+
+    for spec in TABLE_SPECS.values():
+        table = metadata.tables[spec.name]
+        table.append_constraint(
+            sa.UniqueConstraint(*spec.entity_keys, "known_at", name=f"uq_{spec.name}_pit_version")
+        )
+
+
+_add_pit_uniqueness()
