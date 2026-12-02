@@ -1163,7 +1163,7 @@ inmobiliario directo (la exposición inmobiliaria viene de SOCIMIs y REITs dentr
    | D2 | ±20 pp por clase | ≥ 12 meses en D1 (paper o real) mejorando a D0 tras costes e impuestos, sin aumentar el drawdown |
    | D3 | Hasta los límites exteriores del titular | ≥ 24 meses en D2 con mejora significativa y estable frente a D0 |
 
-   - **Límites exteriores**: se derivan de la pérdida máxima vigente (§15.1.1) y los aprueba el titular (p. ej., acciones 20-90 %, bonos 0-60 %, oro 0-15 %, seguimiento de tendencia 0-20 %, criptomonedas 0-5 %, liquidez mínima de §6.3). Ni el sistema ni el agente pueden salir de ellos ni modificarlos (§15.4).
+   - **Límites exteriores**: se derivan de la pérdida máxima vigente (§15.1.1) y los aprueba el titular (p. ej., acciones 20-90 %, bonos 0-60 %, oro 0-15 %, seguimiento de tendencia 0-20 %, criptomonedas 0-10 %, liquidez mínima de §6.3). Ni el sistema ni el agente pueden salir de ellos ni modificarlos (§15.4).
    - **Bajada automática**: si las recomendaciones empeoran el resultado frente a D0 durante un periodo prefijado (p. ej., 12 meses con significación), el margen baja un escalón.
    - **Velocidad de cambio limitada**: máximo de variación por clase y por mes (p. ej., 10 pp), para evitar giros bruscos por un único dato y controlar costes e impuestos.
    - **Riesgo**: la evidencia de que el *market timing* funcione de forma sostenida es débil, y el riesgo de sobreajuste es alto (pocos ciclos independientes). Por eso la libertad es gradual y siempre medida frente a la asignación fija (D0), que actúa como benchmark interno.
