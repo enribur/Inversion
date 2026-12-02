@@ -71,3 +71,9 @@ def test_spain_sleeve_defaults() -> None:
     sleeve = load_risk_limits().discretionary.spain_stocks
     assert sleeve.max_share_of_spain_equity == pytest.approx(0.5)
     assert sleeve.max_weight_per_stock == pytest.approx(0.03)
+
+
+def test_system_managed_share_starts_at_zero() -> None:
+    sleeves = load_risk_limits().discretionary
+    assert sleeves.spain_stocks.system_managed_share == 0.0  # hasta la Fase 6
+    assert sleeves.crypto.system_managed_share == 0.0  # hasta la Fase 8

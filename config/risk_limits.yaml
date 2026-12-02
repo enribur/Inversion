@@ -34,7 +34,11 @@ discretionary:
     max_sector_share_of_sleeve: 0.40
     min_market_cap_eur: 300000000
     min_avg_daily_volume_eur: 500000
+    # Fracción del bloque gestionada por el sistema (traspaso por etapas S0-S3, §19.4).
+    # Solo el titular la cambia, tras superar cada puerta. 0 hasta la Fase 6.
+    system_managed_share: 0.0
   crypto:
+    system_managed_share: 0.0         # 0 hasta la Fase 8
     max_weight: 0.03                  # fracción del patrimonio del sistema
     allowed_underlyings: [BTC, ETH]
     require_physical_backing: true

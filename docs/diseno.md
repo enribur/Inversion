@@ -1254,10 +1254,36 @@ el cálculo de riesgo total si se le informa de ellas).
 Con el límite del 3 %, una caída del 80 % de las criptomonedas restaría unos 2,4 puntos al patrimonio: encaja en la
 pérdida máxima del −25 %, pero consume parte de ella, y el Risk Engine lo tiene en cuenta.
 
-### 19.4 Relación con las fases sistemáticas
+### 19.4 Traspaso de la selección al sistema
 
-- **Fase 6**: los motores de selección de acciones competirán con el bloque discrecional español y con el ETF del IBEX; se quedará la opción que demuestre ser mejor tras costes e impuestos.
-- **Fase 8**: la gestión sistemática de criptomonedas (§17) competirá con el bloque discrecional cripto y con comprar y mantener.
+Objetivo del titular (2026-12-02): **llegar a que el propio sistema elija los valores** de ambos bloques. Los bloques
+discrecionales son una etapa intermedia, no el destino. El traspaso se hace por etapas y con evidencia:
+
+| Etapa | Acciones españolas (desde la Fase 6) | Criptomonedas (desde la Fase 8) |
+|---|---|---|
+| **S0. Sombra** | Los motores eligen una cartera española "en la sombra": se registra cada decisión con su fecha, pero no se ejecuta ni se muestra al titular | Igual con la estrategia sistemática cripto (§17.4) |
+| **S1. Paper** | La cartera elegida por el sistema opera en paper trading en paralelo al bloque discrecional | Igual |
+| **S2. Primer tramo real** | El sistema gestiona el 25 % del bloque | Igual |
+| **S3. Tramos siguientes** | +25 % en cada revisión semestral que supere la puerta, hasta el 100 % del bloque | Igual |
+
+**Puerta de cada etapa**: la selección del sistema debe batir, después de costes e impuestos, **a la referencia
+pasiva** (ETF del IBEX / comprar y mantener Bitcoin) con los criterios de §7.5, y no quedar significativamente por
+debajo de la selección del titular. Duración mínima: S0 ≥ 12 meses (más el walk-forward histórico de la Fase 6),
+S1 ≥ 6 meses, y al menos una revisión semestral por tramo.
+
+**Si el sistema no supera la puerta**: no gana tramos; si empeora, los pierde (vuelta automática a la etapa anterior).
+Si tampoco la selección del titular bate a la referencia pasiva, la recomendación del sistema será usar la
+referencia pasiva (ETF del IBEX / ETP de Bitcoin).
+
+**Por qué las decisiones en sombra no se muestran al titular**: si el titular viera las elecciones de un modelo
+todavía no validado, (1) estaría usando de facto una señal sin validar, contra las reglas del proyecto, y (2) se
+contaminaría la medición de su propia habilidad. Se muestran **a posteriori**, en los informes de la etapa, cuando
+ya no pueden influir en decisiones pendientes.
+
+**Al final del traspaso**, el titular decide si conserva una parte discrecional (configurable, por defecto 0 %).
+
+- **Fase 6**: los motores de selección de acciones compiten con el bloque discrecional español y con el ETF del IBEX.
+- **Fase 8**: la gestión sistemática de criptomonedas (§17) compite con el bloque discrecional cripto y con comprar y mantener.
 
 ### 19.5 Riesgos
 

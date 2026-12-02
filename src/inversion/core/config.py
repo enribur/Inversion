@@ -56,12 +56,14 @@ class SpainStocksSleeve(FrozenModel):
     max_sector_share_of_sleeve: float = Field(gt=0.0, le=1.0)
     min_market_cap_eur: float = Field(ge=0.0)
     min_avg_daily_volume_eur: float = Field(ge=0.0)
+    system_managed_share: float = Field(ge=0.0, le=1.0, default=0.0)
 
 
 class CryptoSleeve(FrozenModel):
     """Bloque discrecional de criptomonedas mediante ETPs (docs/diseno.md §19)."""
 
     max_weight: float = Field(ge=0.0, le=1.0)
+    system_managed_share: float = Field(ge=0.0, le=1.0, default=0.0)
     allowed_underlyings: tuple[str, ...]
     require_physical_backing: bool
     require_kid: bool
