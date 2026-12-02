@@ -36,9 +36,9 @@ estrategia: primer mes con todos sus datos y la historia que piden sus reglas.
 | Estrategia | Periodo | CAGR | CAGR neta de costes | Volatilidad | Caída máxima | Sharpe | Peor año | Rotación anual |
 |---|---|---:|---:|---:|---:|---:|---|---:|
 | 60_40 | 1972-10 a 2026-11 | 7,48 % | 7,45 % | 9,79 % | -36,37 % | 0.40 | 2008 (-20,94 %) | 10,54 % |
-| cartera_permanente | 1980-01 a 2026-11 | 6,29 % | 6,28 % | 6,27 % | -12,02 % | 0.46 | 1990 (-7,29 %) | 4,06 % |
-| paridad_de_riesgo | 1983-01 a 2026-11 | 5,95 % | 5,92 % | 4,45 % | -9,51 % | 0.65 | 2022 (-9,51 %) | 12,20 % |
-| tendencia | 1981-01 a 2026-11 | 6,94 % | 6,75 % | 5,87 % | -9,84 % | 0.61 | 2022 (-4,98 %) | 117,96 % |
+| cartera_permanente | 1972-10 a 2026-11 | 6,86 % | 6,84 % | 6,48 % | -11,11 % | 0.48 | 1990 (-6,69 %) | 4,58 % |
+| paridad_de_riesgo | 1975-10 a 2026-11 | 6,74 % | 6,70 % | 4,91 % | -9,51 % | 0.65 | 2022 (-9,51 %) | 12,72 % |
+| tendencia | 1973-10 a 2026-11 | 8,47 % | 8,29 % | 6,50 % | -10,33 % | 0.74 | 2022 (-4,98 %) | 113,65 % |
 
 Costes de negociación de la historia larga (hito 0.9): rv 10 pb, bonos 10 pb, oro 20 pb por unidad negociada, compra inicial incluida; tarifas de hoy aplicadas a todo el histórico.
 
@@ -94,11 +94,11 @@ Diferencia media por clase: renta_variable_global +0.14 pp (14 años); bonos_gob
 | 60/40: caída máxima 2000-2003 menor que solo renta variable | cumple | -28.8% frente a -52.7% |
 | 60/40: caída máxima 2007-2009 menor que solo renta variable | cumple | -28.4% frente a -48.5% |
 | 60/40: en 2022 pierden las dos patas | cumple | renta variable -13.6%, bonos -12.1% |
-| Cartera permanente: volatilidad menor que el 60/40 (periodo común) | cumple | 6.3% frente a 9.5% |
-| Cartera permanente: caída máxima menor que el 60/40 (periodo común) | cumple | -12.0% frente a -28.8% |
-| Paridad de riesgo: peso medio de bonos mayor que el de renta variable | cumple | bonos 66%, renta variable 17% |
+| Cartera permanente: volatilidad menor que el 60/40 (periodo común) | cumple | 6.5% frente a 9.8% |
+| Cartera permanente: caída máxima menor que el 60/40 (periodo común) | cumple | -11.1% frente a -36.4% |
+| Paridad de riesgo: peso medio de bonos mayor que el de renta variable | cumple | bonos 67%, renta variable 17% |
 | Tendencia: exposición media a renta variable menor en 2008 que en 2006 | cumple | 2008 0%, 2006 33% |
-| Tendencia: caída máxima menor que pesos iguales en las mismas clases | cumple | -9.8% frente a -17.8% |
+| Tendencia: caída máxima menor que pesos iguales en las mismas clases | cumple | -10.3% frente a -16.7% |
 
 ## 4. Con costes e impuestos (periodo diario, motor)
 
@@ -134,16 +134,16 @@ la del dinero del titular tras el impuesto latente.
 
 Familia `fase0_referencia`: **4 configuraciones distintas** en el registro de ensayos (solo altas; borradores incluidos; las variantes de sensibilidad y las repeticiones no suman). Coherencia con MLflow, contando runs borrados: 0 runs de MLflow fuera del registro y 0 del registro fuera de MLflow.
 
-Ninguna estrategia de esta familia se elige: estas cifras solo prueban que la cadena funciona. Serie: historia larga mensual neta de costes, en exceso sobre la liquidez, 1983-01 a 2026-11 (527 meses, periodo común a las cuatro).
+Ninguna estrategia de esta familia se elige: estas cifras solo prueban que la cadena funciona. Serie: historia larga mensual neta de costes, en exceso sobre la liquidez, 1975-10 a 2026-11 (614 meses, periodo común a las cuatro).
 
 | Medida | Valor |
 |---|---:|
-| Mejor Sharpe mensual (de paridad_de_riesgo) | 0.186 (0.64 anualizado) |
+| Mejor Sharpe mensual (de tendencia) | 0.199 (0.69 anualizado) |
 | Intentos: bruto / efectivo (agrupación por correlación) | 4 / 2 |
 | Sharpe probabilístico (frente a 0) | 1.000 |
 | Deflated Sharpe con N bruto | 1.000 |
 | Deflated Sharpe con N efectivo | 1.000 |
-| PBO (CSCV, 16 bloques) | 0.43 |
+| PBO (CSCV, 16 bloques) | 0.34 |
 
 ## 5. Notas
 
@@ -153,13 +153,18 @@ código con él. También valida los datos de bonos (±0,11 pp frente a la ficha
 las crisis es el conocido. **No** valida ninguna estrategia para invertir: los resultados del periodo con ETFs
 (2010-2026) son de un mercado alcista largo y no se han usado para elegir nada.
 
-**Hito 0.9: cómo leer la sección 4b.** El Deflated Sharpe de 1,000 dice que un Sharpe anual de 0,64 durante 44
-años no se explica por haber probado cuatro estrategias. No dice que paridad de riesgo sea la mejor para el futuro.
-La PBO de 0,43 (cerca del 0,5 del azar) dice lo contrario: la que gana en una mitad de la historia suele quedar en
-la mitad baja en la otra. Las cuatro tienen una calidad parecida, y elegir entre ellas por su historia sería casi
-tirar una moneda. Además, la historia larga no es point-in-time (sección 2b y auditoría). Para la Fase 1 esto
-refuerza que la asignación se decida por el riesgo que tolera cada perfil, no por la estrategia que más ganó.
-Validación del motor sin cambios: las cifras de la sección 1 son las mismas que antes del hito.
+**Hito 1.1: oro desde 1971 (antes y después).** El oro pasa a empezar en 1971-08 (fixing de Fráncfort en DM) en lugar de 1979-12. La validación del motor (sección 1) no cambia: usa el periodo con ETFs. Cambia la historia larga de las estrategias con oro:
+
+| Estrategia | Inicio (antes → después) | CAGR | Caída máxima | Sharpe |
+|---|---|---|---|---|
+| 60/40 (sin oro) | 1972-10 (igual) | 7,48 % (igual) | −36,37 % (igual) | 0,40 (igual) |
+| Cartera permanente | 1980-01 → 1972-10 | 6,29 % → 6,86 % | −12,02 % → −11,11 % | 0,46 → 0,48 |
+| Paridad de riesgo | 1983-01 → 1975-10 | 5,95 % → 6,74 % | −9,51 % (igual) | 0,65 (igual) |
+| Tendencia | 1981-01 → 1973-10 | 6,94 % → 8,47 % | −9,84 % → −10,33 % | 0,61 → 0,74 |
+
+**Advertencia:** la mejora sale casi entera de la subida del oro de los años 70, que fue irrepetible (fin del patrón oro e inflación alta). La tendencia es la que más gana porque la cazó. Por eso el oro sigue fijo en el 10 % en la Fase 1, y el escenario 1973-1974 se calcula también con el oro rindiendo como la liquidez (`docs/plan_hito_1_1.md` §6).
+
+**Cómo leer la sección 4b (hitos 0.9 y 1.1).** Ninguna estrategia de esta familia se elige: estas cifras solo prueban que la cadena funciona. El Deflated Sharpe de 1,000 dice que el mejor Sharpe (0,69 anual, ahora de la tendencia y antes de la paridad de riesgo, 0,64) no se explica por haber probado cuatro estrategias. **No** dice que esa sea la mejor para el futuro. La PBO (0,43 antes de añadir el oro de los 70 y 0,34 después) queda lejos de 0, que sería un ganador claro y estable. Que el "mejor" cambie al añadir ocho años de datos lo confirma: elegir entre las cuatro por su historia sería poco fiable. Para la Fase 1, esto refuerza que la asignación se decida por el riesgo que tolera cada perfil, no por la estrategia que más ganó. Además, la historia larga no es point-in-time (sección 2b y auditoría).
 
 **Auditoría del 2026-12-02 (revisores independientes, seis bloques).** Cambios que afectan a este informe:
 1. El cálculo independiente compartía con el motor las reglas (`rules.py`) y el lector de datos (`Market`), y
