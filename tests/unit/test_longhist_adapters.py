@@ -289,4 +289,46 @@ def test_bundesbank_money_market_rate_until_end() -> None:
     # Conocido a fin de mes + 5 días: nunca antes de que acabe el mes que promedia.
     assert all(k.date() > v for k, v in zip(df["known_at"], df["valid_from"], strict=True))
     kinds = {type(x).__name__ for x in bundesbank_adapters("https://api")}
-    assert kinds == {"BundesbankCurveAdapter", "BundesbankRateAdapter"}
+    assert kinds == {"BundesbankCurveAdapter", "BundesbankRateAdapter", "BundesbankIndexAdapter"}
+
+
+GOLD_CSV = (
+    "\ufeffDATAFLOW;BBK_STD_FREQ;TIME_PERIOD;OBS_VALUE\n"
+    "BBK:BBEX3(1.0);D;1971-08-02;4748\n"
+    "BBK:BBEX3(1.0);D;1971-08-03;.\n"
+    "BBK:BBEX3(1.0);D;1998-12-30;15707\n"
+    "BBK:BBEX3(1.0);D;1999-01-04;15000\n"
+).encode()
+
+
+def test_bundesbank_gold_fixing_daily_until_1998() -> None:
+    """Hito 1.1: fixing de Fráncfort (DM/kg), sin días vacíos, sin pasar de `end`, `hecho`
+    (precio negociado) y `pit_aproximado` con el día del dato + 5 días."""
+    from inversion.providers.bundesbank import BundesbankIndexAdapter, BundesbankSeries
+
+    spec = BundesbankSeries(
+        code="ORO_FRANKFURT_DEM", key="BBEX3/D.X", kind="index", currency="DEM", end="1998-12"
+    )
+    a = BundesbankIndexAdapter(spec, "https://api")
+    assert a.table == "index_level_daily"
+    assert a.request(date(1998, 1, 5)).params == {"format": "sdmx_csv", "startPeriod": "1998-01-05"}
+    df = a.transform(GOLD_CSV, CTX)
+    assert df["valid_from"].to_list() == [date(1971, 8, 2), date(1998, 12, 30)]
+    assert df["level"].to_list() == [4748.0, 15707.0]
+    assert set(df["currency"]) == {"DEM"} and set(df["return_type"]) == {"precio"}
+    assert set(df["naturaleza"]) == {"hecho"} and set(df["quality_flag"]) == {"pit_aproximado"}
+    # 30-12-1998 + 5 días = 04-01-1999, 23:59 en Fráncfort (CET: 22:59 UTC).
+    assert df["known_at"].to_list()[-1] == datetime(1999, 1, 4, 22, 59, tzinfo=UTC)
+
+
+def test_bundesbank_gold_rejects_non_positive_level() -> None:
+    from inversion.providers.bundesbank import (
+        BundesbankFormatError,
+        BundesbankIndexAdapter,
+        BundesbankSeries,
+    )
+
+    spec = BundesbankSeries(code="ORO", key="BBEX3/D.X", kind="index", currency="DEM")
+    bad = b"DATAFLOW;TIME_PERIOD;OBS_VALUE\nX;1980-01-02;0\n"
+    with pytest.raises(BundesbankFormatError):
+        BundesbankIndexAdapter(spec, "https://api").transform(bad, CTX)

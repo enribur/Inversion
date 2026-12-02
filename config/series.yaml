@@ -66,6 +66,9 @@ bundesbank:
   # Liquidez antes del EONIA (plan_hito_0_8.md §4): dinero a un día en Fráncfort, media mensual (SU0101).
   # Hasta 1998-12; desde 1999 la cubre el EONIA del BCE (enero de 1999: 3,14 % en las dos).
   - {code: DE_TAGESGELD, key: "BBIG1/M.D0.EUR.MMKT.GMFFM.ON.AVE.MA", kind: rate, end: "1998-12"}
+  # Oro antes de 1999 (plan_hito_1_1.md §1): fixing diario de la Bolsa de Fráncfort, DM por kg de oro fino,
+  # 1968-06-18 a 1998-12-31. En el empalme se usa desde 1971-08 (fin de la convertibilidad del dólar).
+  - {code: ORO_FRANKFURT_DEM, key: "BBEX3/D.XAU.DEM.EA.AC.C01", kind: index, currency: DEM, end: "1998-12"}
 
 # AEAT: lista anual de sociedades sujetas al ITF (0,2 % en compras). Las de 2021 y 2022 ya no están
 # publicadas en la sede (2026-12-02): sin ellas, el ITF de esos años no se puede aplicar con datos.

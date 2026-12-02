@@ -39,6 +39,10 @@ class SegmentSpec(FrozenModel):
     annual_yield: float | None = Field(default=None, ge=0, le=0.2)
     curve: str | None = None
     tenor_months: int | None = None
+    # Divisa del tramo si no es la de la clase (hito 1.1). DEM: tipo fijo con el EUR (1,95583), así
+    # que sus rentabilidades son ya rentabilidades en EUR y no se convierten.
+    currency: Literal["DEM", "EUR"] | None = None
+    start: date | None = None  # primer mes que se usa del tramo
 
 
 class ClassSpec(FrozenModel):
@@ -113,10 +117,16 @@ def build_class(
 ) -> ClassSplice:
     """Empalme de una clase con los datos conocidos en `as_of` (solo meses cerrados)."""
     current = month_start(as_of.date())
-    segments = [_segment(reader, as_of, s) for s in spec.segments]
-    if spec.usd_to_eur:
-        fx = usd_per_eur(reader, as_of)
-        segments = [Segment(s.name, to_eur(s.returns, fx), s.naturaleza) for s in segments]
+    segments = []
+    for seg_spec in spec.segments:
+        seg = _segment(reader, as_of, seg_spec)
+        if seg_spec.start is not None:
+            seg = Segment(
+                seg.name, seg.returns.filter(pl.col("month") >= seg_spec.start), seg.naturaleza
+            )
+        if spec.usd_to_eur and seg_spec.currency is None:
+            seg = Segment(seg.name, to_eur(seg.returns, usd_per_eur(reader, as_of)), seg.naturaleza)
+        segments.append(seg)
     reference = chain(segments).filter(pl.col("month") < current)
     inst = empty_monthly()
     launch: date | None = None

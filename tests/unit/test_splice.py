@@ -227,3 +227,59 @@ def test_splice_does_not_see_data_known_after_as_of() -> None:
     assert early.spliced["month"].to_list() == [date(2020, 1, 1), date(2020, 2, 1)]
     assert late.spliced["month"].to_list()[-1] == date(2020, 3, 1)
     assert late.spliced["ret"].to_list()[-1] == pytest.approx(0.03)
+
+
+def test_gold_frankfurt_dem_segment_is_not_converted_and_respects_start() -> None:
+    """Hito 1.1: el tramo en DEM (tipo fijo con el EUR) no pasa por el cambio USD→EUR, empieza en
+    su `start` y manda sobre ORO_USD hasta 1998; desde 1999 manda ORO_USD convertido."""
+    ends = [date(1998, m, d) for m, d in ((6, 30), (7, 31), (8, 31), (9, 30), (10, 30), (11, 30))]
+    ends += [date(1998, 12, 30), date(1999, 1, 29), date(1999, 2, 26), date(1999, 3, 31)]
+    idx = []
+    for n, d in enumerate(ends):
+        if d.year == 1998:
+            idx.append(
+                {"index_code": "ORO_FRANKFURT_DEM", "valid_from": d, "level": 15000.0 + 100 * n}
+            )
+        idx.append({"index_code": "ORO_USD", "valid_from": d, "level": 290.0 + n})
+    idx = [{**r, "return_type": "precio", "currency": "X"} for r in idx]
+    dem = [
+        {
+            "series_code": "DEMUSD",
+            "valid_from": date(1998, m, 1),
+            "value": 1.7 + m / 100,
+            "unit": "u",
+        }
+        for m in range(6, 13)
+    ]
+    fx = [{"pair": "EURUSD", "valid_from": d, "rate": 1.16 + d.month / 100} for d in ends[-3:]]
+    reader = FramePitReader(
+        {
+            "index_level_daily": _bitemporal(idx),
+            "macro_observation": _bitemporal(dem),
+            "fx_rate_daily": _bitemporal(fx),
+        }
+    )
+    spec = ClassSpec(
+        segments=(
+            SegmentSpec(kind="index", index="ORO_USD"),
+            SegmentSpec(
+                kind="index", index="ORO_FRANKFURT_DEM", currency="DEM", start=date(1998, 8, 1)
+            ),
+        ),
+        usd_to_eur=True,
+        instrument=None,
+        annual_drag=0.0,
+        rationale="t",
+    )
+    out = build_class(reader, datetime(2000, 1, 1, tzinfo=UTC), "oro", spec, {}).reference
+    by = {r["month"]: r for r in out.iter_rows(named=True)}
+    assert by[date(1998, 7, 1)]["segment"] == "ORO_USD"  # antes del `start` del tramo DEM
+    for m in range(8, 13):
+        assert by[date(1998, m, 1)]["segment"] == "ORO_FRANKFURT_DEM"
+    # Sin conversión: la rentabilidad es la del nivel en DM.
+    assert by[date(1998, 9, 1)]["ret"] == pytest.approx(15300 / 15200 - 1)
+    assert by[date(1999, 1, 1)]["segment"] == "ORO_USD"
+    # Desde 1999, convertido: (1 + r_usd) · fx₋₁ / fx − 1, con fx de 1998-12 desde el DEM.
+    fx_dec = 1.95583 / (1.7 + 12 / 100)
+    expected = (297 / 296) * fx_dec / (1.16 + 1 / 100) - 1
+    assert by[date(1999, 1, 1)]["ret"] == pytest.approx(expected)

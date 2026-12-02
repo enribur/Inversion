@@ -15,7 +15,11 @@ classes:
 
   renta_variable_espana:
     segments:
-      - {kind: index_plus_yield, index: IBEX35, annual_yield: 0.03}  # ESTIMACIÓN: dividendo supuesto
+      # ESTIMACIÓN: dividendo supuesto. Hito 1.1 (regla de plan_hito_1_1.md §2): el IBEX con dividendos
+      # dio un 4,34 % anual implícito en 2011-10 a 2026-11, más de 1 pp sobre el 3 % anterior, así que se usa
+      # la media real como supuesto fijo. Matiz: 2012-2014 (7,8 %, 5,2 %, 4,8 %) reflejan precios de crisis
+      # y dividendos en acciones; puede sobrestimar 1991-2011. Sensibilidad: España al 0 % y al 15 %.
+      - {kind: index_plus_yield, index: IBEX35, annual_yield: 0.043}
       - {kind: index, index: IBEX35_TR}                              # IBEX con dividendos desde 2011-10
     usd_to_eur: false
     # Lyxor IBEX 35 (DR), distribución; TER 0,30 %. EODHD: sin precios de 08 a 11-2011 y sin
@@ -23,7 +27,7 @@ classes:
     # todos sus precios tienen volumen 0 (cuarentena).
     instrument: LYXIB.MC
     annual_drag: 0.005
-    rationale: "TER 0,30 % + 0,20 %; antes de 2011 el dividendo del IBEX es un supuesto fijo del 3 % anual"
+    rationale: "TER 0,30 % + 0,20 %; antes de 2011 el dividendo del IBEX es un supuesto fijo del 4,3 % anual (media real 2011-2026)"
 
   bonos_gobierno_1_3:
     segments:
@@ -45,7 +49,10 @@ classes:
 
   oro:
     segments:
-      - {kind: index, index: ORO_USD}     # oro al contado en USD desde 1979-12
+      - {kind: index, index: ORO_USD}     # oro al contado en USD desde 1979-12; manda desde 1999-01
+      # Fráncfort en DM (= EUR a tipo fijo), 1971-08 a 1998-12 (plan_hito_1_1.md): va después para mandar
+      # hasta 1998. Evita además el tipo de cambio en media mensual anterior a 1999.
+      - {kind: index, index: ORO_FRANKFURT_DEM, currency: DEM, start: "1971-08-01"}
     usd_to_eur: true
     instrument: 4GLD.XETRA                # Xetra-Gold (EUR), custodia ≈ 0,30 % anual
     annual_drag: 0.003

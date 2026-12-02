@@ -1,6 +1,6 @@
-# Plan del hito 1.1 — Datos de la Fase 1 (BORRADOR)
+# Plan del hito 1.1 — Datos de la Fase 1 (APROBADO)
 
-**Estado:** pendiente de aprobación del titular (2026-12-02).
+**Estado:** aprobado por el titular el 2026-12-02, con las dos correcciones de §6.
 **Referencia:** `docs/plan_fase1.md` §1, §2.2 y §7.
 
 ## 1. Oro desde 1968: fixing de Fráncfort del Bundesbank
@@ -70,3 +70,18 @@ Sale en `docs/calidad/` como una tabla por clase.
 - Bonos ligados a la inflación: sin datos fiables.
 - Tendencia: sigue fuera.
 - Simulador: es el hito 1.2.
+
+## 6. Correcciones aprobadas (revisión crítica antes de programar)
+
+1. **Los años 70 del oro no pueden colarse en la elección por el escenario de estrés.** El escenario 1973-1974 se calcula dos veces, con el oro real y con el oro rindiendo como la liquidez. Manda el peor de los dos. Se fija en el preregistro del hito 1.3. El bootstrap no lo necesita, porque le quita la media a las rentabilidades.
+2. **Antes de 1999 el oro y la renta variable tienen distinta calidad de tipo de cambio** (diario fijo frente a media mensual). Eso subestima un poco su correlación. El riesgo se mide también solo con 1999-2026 y manda el peor resultado; esta regla del plan de la fase se aplica explícitamente aquí.
+
+**Comprobación añadida:** la correlación de 0,86 se debe al tipo de cambio en media mensual. Con datos de 1999-2026, usar la media mensual en lugar del cambio exacto ya baja la correlación del mismo oro a 0,91.
+
+## 7. Ejecución (2026-12-02)
+
+- **Oro:** 7.622 sesiones cargadas (1968-06-18 a 1998-12-31). Empalme: Fráncfort de 1971-08 a 1998-12, XAUUSD de 1999-01 a 2008-01 y 4GLD desde 2008-02. Sin huecos. Un aviso de salto (23-01-1980), que es real.
+- **España:** el dividendo implícito real de 2011-2026 fue del 4,34 %, más de 1 pp sobre el 3 % supuesto. Por la regla de §2, el supuesto pasa al 4,3 %.
+- **Clases:** `docs/calidad/2026-12-02_clases_fase1.md`.
+- **Informe 0.8:** regenerado. La comparación antes y después del oro está en sus notas (§5).
+
