@@ -29,6 +29,7 @@ Estado: diseño v0.1 (2026-12-01). Sin código.
 16. [Agente de IA: papel, permisos y criterios de revisión](#16-agente-de-ia-papel-permisos-y-criterios-de-revisión) (incluye el banco de pruebas, §16.9, y el acceso directo autorizado por el titular, §16.10)
 17. [Bloque de criptomonedas](#17-bloque-de-criptomonedas)
 18. [Capa de asignación de activos](#18-capa-de-asignación-de-activos)
+19. [Bloques discrecionales del titular](#19-bloques-discrecionales-del-titular)
 
 ---
 
@@ -58,6 +59,9 @@ Después, la selección de acciones sustituye gradualmente la parte de renta var
 que la mejora (§12).
 
 **Criptomonedas.** Bloque aparte, con límite de riesgo propio, en una fase posterior (§17).
+
+**Bloques discrecionales del titular.** Valores españoles y criptomonedas (mediante ETPs) elegidos por el titular,
+con riesgo, costes y fiscalidad controlados por el sistema y resultados medidos frente a su referencia (§19).
 
 **Fuera de alcance (por ahora).** Intradía y alta frecuencia, posiciones cortas y derivados salvo cobertura
 mediante ETFs UCITS.
@@ -773,6 +777,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
 11. Límites exteriores por clase de activo del sistema multiactivo (§18.3) y asignación estratégica inicial. ~~ETFs frente a fondos~~ → **decidido: solo IBKR con ETFs** (§18.5).
 12. Si las Fases 7, 8 y 9 avanzan en paralelo tras cerrar la Fase 6 (§12).
+13. Límites definitivos de los bloques discrecionales (§19.3; los actuales son provisionales).
 
 ---
 
@@ -1068,7 +1073,9 @@ mejoras cuando se demuestre su valor.
 
 ### 17.1 Decisión
 
-Las criptomonedas se incorporan como un **bloque aparte** (*sleeve*), con su propio presupuesto de riesgo, en la
+Antes de la Fase 8, la única exposición a criptomonedas es el bloque discrecional del titular (§19), con ETPs.
+
+La gestión sistemática de las criptomonedas se incorpora como un **bloque aparte** (*sleeve*), con su propio presupuesto de riesgo, en la
 **Fase 8**, cuando el núcleo multiactivo y la selección de acciones funcionen. No comparten los motores fundamentales: la mayoría no tienen
 beneficios, flujos de caja ni balance, así que no se aplican el Model Builder, el Valuation Engine ni el Earnings
 Reviewer.
@@ -1199,3 +1206,61 @@ inmutable, controles de calidad y tests de no-lookahead.
 - La historia de los bonos está dominada por 40 años de bajada de tipos (1981-2021), que difícilmente se repetirá: las simulaciones deben usar periodos diversos y no solo los recientes.
 - Pocas observaciones independientes para el ajuste táctico (los ciclos de clases de activo duran años): alto riesgo de sobreajuste. El ajuste táctico tiene bandas estrechas y debe ganarse su peso.
 - El seguimiento de tendencia ha tenido largos periodos planos (p. ej., 2012-2019): es un seguro con coste, no una fuente garantizada de rentabilidad.
+
+---
+
+## 19. Bloques discrecionales del titular
+
+### 19.1 Decisión
+
+Decisión del titular (2026-12-02): además de la cartera que gestiona el sistema, existen **bloques
+discrecionales** en los que **el titular elige los valores** y el sistema se encarga de todo lo demás. Bloques
+iniciales:
+
+| Bloque | Qué contiene | Referencia (benchmark) | Dónde se opera |
+|---|---|---|---|
+| **Valores españoles** | Acciones del Mercado Continuo elegidas por el titular | ETF del IBEX 35 con dividendos | IBKR, en BME |
+| **Criptomonedas** | ETPs/ETNs de Bitcoin y Ethereum con respaldo físico completo | Comprar y mantener Bitcoin (y la mezcla BTC/ETH por capitalización) | IBKR, en Xetra, SIX o Euronext |
+
+### 19.2 Qué hace el sistema y qué no
+
+**Hace:**
+- Integra los bloques en el riesgo total de la cartera (volatilidad, ES, correlaciones, escenarios de estrés).
+- Aplica los límites de §19.3. El Risk Engine puede **vetar o avisar** de una compra que los incumpla, como con cualquier otra operación.
+- Calcula los costes reales: comisión, spread, cambio de divisa e **ITF del 0,2 %** en las compras de españolas de la lista anual.
+- Lleva el registro fiscal (FIFO, regla de los dos meses, dividendos y retenciones, tratamiento de ETNs según §18.5).
+- **Mide los resultados de cada bloque frente a su referencia**, después de costes e impuestos, con atribución periódica, para saber con datos si la selección del titular añade valor.
+- Ajusta la asignación del resto de la cartera para que el total respete las bandas por clase de activo (el bloque español cuenta dentro de la renta variable y de la banda de España; el de cripto, dentro de la clase cripto).
+
+**No hace:**
+- **No recomienda valores.** Mientras los motores de selección no estén validados (Fase 6 para acciones, Fase 8 para cripto), el sistema no sugiere qué comprar o vender en estos bloques. Las decisiones son del titular y quedan registradas como tales.
+- No mezcla estos resultados con los del sistema: la atribución separa lo decidido por el titular de lo decidido por los modelos, para no contaminar la validación.
+
+**Ejecución:** igual que el resto del sistema, solo en paper trading hasta la Fase 5. Las inversiones que el titular
+haga por su cuenta fuera del sistema mientras tanto no las gestiona el sistema (aunque puede registrarlas para
+el cálculo de riesgo total si se le informa de ellas).
+
+### 19.3 Límites (provisionales, en `config/risk_limits.yaml`)
+
+| Límite | Valor provisional |
+|---|---|
+| Bloque de valores españoles: máximo como fracción de la parte de España de la renta variable | 50 % (el resto, ETF del IBEX) |
+| Peso máximo por valor español | 3 % del patrimonio del sistema |
+| Peso máximo de un sector dentro del bloque español | 40 % del bloque |
+| Liquidez mínima del valor | Capitalización ≥ 300 M€ y volumen medio diario ≥ 0,5 M€ |
+| Bloque de criptomonedas | **Máximo 3 % del patrimonio** (perfil moderado) |
+| Productos cripto admitidos | Solo ETPs/ETNs con respaldo físico completo, con KID disponible |
+
+Con el límite del 3 %, una caída del 80 % de las criptomonedas restaría unos 2,4 puntos al patrimonio: encaja en la
+pérdida máxima del −25 %, pero consume parte de ella, y el Risk Engine lo tiene en cuenta.
+
+### 19.4 Relación con las fases sistemáticas
+
+- **Fase 6**: los motores de selección de acciones competirán con el bloque discrecional español y con el ETF del IBEX; se quedará la opción que demuestre ser mejor tras costes e impuestos.
+- **Fase 8**: la gestión sistemática de criptomonedas (§17) competirá con el bloque discrecional cripto y con comprar y mantener.
+
+### 19.5 Riesgos
+
+- **Sesgos humanos** (exceso de confianza, apego a valores conocidos, vender ganadores y mantener perdedores): por eso la medición frente a la referencia es obligatoria y visible en el dashboard.
+- **Concentración**: el mercado español está concentrado en pocos sectores (bancos, utilities, construcción); los límites por valor y sector lo acotan.
+- **Pocas observaciones**: con pocos valores y pocas operaciones, distinguir habilidad de suerte requiere años; la medición informa de su propia incertidumbre.

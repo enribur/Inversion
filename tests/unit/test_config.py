@@ -12,7 +12,8 @@ def test_default_risk_limits_load_moderate_profile() -> None:
     limits = load_risk_limits()
     assert limits.drawdown.profile == "moderado"
     assert limits.drawdown.max_drawdown == pytest.approx(0.25)
-    assert limits.outer_limits[AssetClass.CRIPTO].max == 0.0  # desactivado hasta la Fase 8
+    assert limits.outer_limits[AssetClass.CRIPTO].max == pytest.approx(0.03)
+    assert limits.discretionary.crypto.max_weight <= limits.outer_limits[AssetClass.CRIPTO].max
     assert limits.outer_limits[AssetClass.LIQUIDEZ].min >= limits.min_liquidity
 
 
@@ -50,3 +51,23 @@ def test_config_dir_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setenv("INVERSION_CONFIG_DIR", str(tmp_path))
     assert config_dir() == tmp_path
+
+
+def test_crypto_sleeve_above_class_limit_rejected() -> None:
+    data = _base()
+    data["discretionary"]["crypto"]["max_weight"] = 0.10  # type: ignore[index]
+    with pytest.raises(ValidationError):
+        RiskLimits.model_validate(data)
+
+
+def test_crypto_sleeve_requires_physical_backing() -> None:
+    data = _base()
+    data["discretionary"]["crypto"]["require_physical_backing"] = False  # type: ignore[index]
+    with pytest.raises(ValidationError):
+        RiskLimits.model_validate(data)
+
+
+def test_spain_sleeve_defaults() -> None:
+    sleeve = load_risk_limits().discretionary.spain_stocks
+    assert sleeve.max_share_of_spain_equity == pytest.approx(0.5)
+    assert sleeve.max_weight_per_stock == pytest.approx(0.03)

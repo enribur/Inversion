@@ -19,10 +19,24 @@ outer_limits:
   oro:             {min: 0.00, max: 0.15}
   liquidez:        {min: 0.05, max: 0.70}
   tendencia:       {min: 0.00, max: 0.20}
-  cripto:          {min: 0.00, max: 0.00}   # desactivado hasta la Fase 8
+  cripto:          {min: 0.00, max: 0.03}   # solo bloque discrecional del titular hasta la Fase 8
 
 # Banda de España como fracción de la renta variable (CLAUDE.md: 25-40 %).
 spain_band_within_equity: {min: 0.25, max: 0.40}
 
 max_monthly_change_per_class: 0.10
+
+# Bloques discrecionales del titular (docs/diseno.md §19). Valores PROVISIONALES.
+discretionary:
+  spain_stocks:
+    max_share_of_spain_equity: 0.50   # el resto de la parte española, en ETF del IBEX 35
+    max_weight_per_stock: 0.03        # fracción del patrimonio del sistema
+    max_sector_share_of_sleeve: 0.40
+    min_market_cap_eur: 300000000
+    min_avg_daily_volume_eur: 500000
+  crypto:
+    max_weight: 0.03                  # fracción del patrimonio del sistema
+    allowed_underlyings: [BTC, ETH]
+    require_physical_backing: true
+    require_kid: true
 provisional: true

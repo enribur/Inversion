@@ -262,6 +262,19 @@ tax_rule = sa.Table(
     *_checks("tax_rule"),
 )
 
+ftt_eligibility = sa.Table(
+    "ftt_eligibility",
+    metadata,
+    sa.Column("isin", sa.String(12), nullable=False),
+    sa.Column("year", sa.Integer, nullable=False),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=True
+    ),
+    sa.Column("company_name", sa.String(256), nullable=True),
+    *bitemporal_columns(date_valid=True),
+    *_checks("ftt_eligibility"),
+)
+
 quality_event = sa.Table(
     "quality_event",
     metadata,

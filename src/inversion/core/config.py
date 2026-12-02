@@ -48,6 +48,36 @@ class MaxDrawdownPolicy(FrozenModel):
     decided_on: str
 
 
+class SpainStocksSleeve(FrozenModel):
+    """Bloque discrecional de valores españoles (docs/diseno.md §19)."""
+
+    max_share_of_spain_equity: float = Field(ge=0.0, le=1.0)
+    max_weight_per_stock: float = Field(gt=0.0, le=1.0)
+    max_sector_share_of_sleeve: float = Field(gt=0.0, le=1.0)
+    min_market_cap_eur: float = Field(ge=0.0)
+    min_avg_daily_volume_eur: float = Field(ge=0.0)
+
+
+class CryptoSleeve(FrozenModel):
+    """Bloque discrecional de criptomonedas mediante ETPs (docs/diseno.md §19)."""
+
+    max_weight: float = Field(ge=0.0, le=1.0)
+    allowed_underlyings: tuple[str, ...]
+    require_physical_backing: bool
+    require_kid: bool
+
+    @model_validator(mode="after")
+    def _safety(self) -> CryptoSleeve:
+        if not self.require_physical_backing or not self.require_kid:
+            raise ValueError("los ETPs cripto deben exigir respaldo físico y KID (§18.5, §19.3)")
+        return self
+
+
+class DiscretionarySleeves(FrozenModel):
+    spain_stocks: SpainStocksSleeve
+    crypto: CryptoSleeve
+
+
 class RiskLimits(FrozenModel):
     """Límites exteriores del titular. Solo lectura para el runtime (§15.4)."""
 
@@ -56,6 +86,7 @@ class RiskLimits(FrozenModel):
     outer_limits: dict[AssetClass, Band]
     spain_band_within_equity: Band
     max_monthly_change_per_class: float = Field(gt=0.0, le=1.0)
+    discretionary: DiscretionarySleeves
     provisional: bool = True
 
     @model_validator(mode="after")
@@ -66,6 +97,12 @@ class RiskLimits(FrozenModel):
             raise ValueError("el mínimo de la banda de liquidez es inferior a la liquidez mínima")
         if mins > 1.0 + 1e-9:
             raise ValueError(f"los mínimos de las bandas suman {mins:.2f} > 1: cartera imposible")
+        crypto_band = self.outer_limits.get(AssetClass.CRIPTO)
+        crypto_max = crypto_band.max if crypto_band is not None else 0.0
+        if self.discretionary.crypto.max_weight > crypto_max + 1e-12:
+            raise ValueError(
+                "el bloque cripto discrecional supera el límite exterior de la clase cripto"
+            )
         maxs = sum(b.max for b in self.outer_limits.values())
         if maxs < 1.0 - 1e-9:
             raise ValueError(f"los máximos de las bandas suman {maxs:.2f} < 1: cartera imposible")

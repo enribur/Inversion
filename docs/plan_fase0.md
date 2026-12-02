@@ -81,6 +81,13 @@ Los datos con licencia no se suben a git.
 registrados, y fecha de lanzamiento conocida. Un instrumento no existe para el backtester antes de su fecha de
 lanzamiento (§5).
 
+**Ampliación por los bloques discrecionales del titular (2026-12-02, `docs/diseno.md` §19):**
+
+| Bloque | Datos necesarios en la Fase 0 | Fuente |
+|---|---|---|
+| Valores españoles | Maestro de valores del Mercado Continuo (con deslistados), precios diarios sin ajustar, dividendos y splits; lista anual de sociedades sujetas al ITF | EODHD (código de bolsa MC); AEAT |
+| Criptomonedas | Maestro y precios de ETPs/ETNs de Bitcoin y Ethereum (con datos de respaldo físico del folleto); precio de referencia de BTC y ETH en EUR para el benchmark | EODHD (Xetra, SIX, Euronext); APIs públicas de Coinbase o Kraken |
+
 ---
 
 ## 3. Esquema de base de datos bitemporal
@@ -106,6 +113,7 @@ de hechos: las correcciones son filas nuevas con un `known_at` posterior. Consul
 | `fx_rate_daily` | fijaciones del BCE |
 | `risk_free_rate` | €STR/EONIA diario |
 | `splice_rule` | regla de empalme índice → instrumento por clase: periodo, índice, ajustes (TER, diferencia de seguimiento) |
+| `ftt_eligibility` | lista anual de sociedades españolas sujetas al ITF: ISIN, año, `valid_from` = 1 de enero, `known_at` = publicación de la AEAT |
 | `tax_rule` | tramos del ahorro por año, tratamiento por tipo de instrumento (ETF frente a fondo traspasable), retenciones |
 | `raw_file` | manifiesto: proveedor, endpoint, parámetros, fecha, hash SHA-256, licencia |
 
@@ -222,6 +230,7 @@ Gateway llega en la Fase 2.
 | 0.2 | Esquema bitemporal, migraciones, API PIT y sus tests con datos sintéticos | Truncamiento y envenenamiento en verde |
 | 0.3 | Raw inmutable y adaptadores (EODHD, BCE, FRED/ALFRED, Eurostat, INE, Tesoro) | Ingesta completa e incremental |
 | 0.4 | Series largas (French, AQR, JST, Shiller, WGC) y empalmes índice → instrumento | Informe de empalmes |
+| 0.4b | Datos de los bloques discrecionales: acciones españolas (EODHD), lista del ITF (AEAT), ETPs cripto y precios de referencia de BTC/ETH | Informe de cobertura (incluidos deslistados españoles) |
 | 0.5 | Controles de calidad e informes | Informe de calidad por fuente |
 | 0.6 | Backtester: motor, contabilidad, costes, fiscalidad, fondos e ITF | 10 casos sintéticos correctos; test de la señal oráculo |
 | 0.7 | Reconciliación con vectorbt | Diferencias explicadas |

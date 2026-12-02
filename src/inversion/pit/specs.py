@@ -68,6 +68,9 @@ TABLE_SPECS: dict[str, TableSpec] = {
             ("annual_drag", "rationale"),
         ),
         TableSpec("tax_rule", ("rule_code", "valid_from"), ("params",)),
+        TableSpec(
+            "ftt_eligibility", ("isin", "valid_from"), ("year", "instrument_id", "company_name")
+        ),
     )
 }
 
