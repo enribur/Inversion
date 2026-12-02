@@ -1,0 +1,36 @@
+# Proveedores de datos (docs/plan_hito_0_3.md §2 y §3).
+# Las claves de API NUNCA van aquí: solo el nombre de la variable de entorno que las contiene (.env).
+# `secret_params`: parámetros de la petición que llevan secretos; se eliminan antes de guardar el manifiesto.
+user_agent: "inversion-data-client/0.1"
+
+providers:
+  ecb:
+    base_url: "https://data-api.ecb.europa.eu/service/data"
+    license: "BCE: reutilización gratuita citando la fuente (condiciones de uso del BCE)"
+    min_interval_s: 1.0
+    timeout_s: 60
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 15
+
+  fred:
+    base_url: "https://api.stlouisfed.org/fred"
+    license: "FRED/ALFRED: condiciones de uso de la Reserva Federal de St. Louis (algunas series de terceros con licencia propia)"
+    api_key_env: FRED_API_KEY
+    secret_params: [api_key]
+    min_interval_s: 0.6
+    timeout_s: 60
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 730
+
+  eodhd:
+    base_url: "https://eodhd.com/api"
+    license: "EODHD: uso personal según el plan contratado (no redistribuir)"
+    api_key_env: EODHD_API_KEY
+    secret_params: [api_token]
+    min_interval_s: 0.1
+    timeout_s: 60
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 15

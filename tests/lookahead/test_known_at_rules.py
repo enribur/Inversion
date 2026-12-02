@@ -1,0 +1,55 @@
+"""No-lookahead de la ingesta: ninguna regla de known_at adelanta un dato a su publicación."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from inversion.calendar.target import is_target_business_day
+from inversion.ingest.known_at import (
+    ECB_EONIA,
+    ECB_ESTR,
+    ECB_FX,
+    ECB_YIELD_CURVE,
+    PublicationRule,
+)
+
+FRA = ZoneInfo("Europe/Berlin")
+DAYS = st.dates(min_value=date(2002, 1, 1), max_value=date(2040, 12, 31))
+SAME_DAY = [(ECB_FX, time(16, 0)), (ECB_EONIA, time(19, 0))]
+NEXT_DAY = [(ECB_ESTR, time(8, 0)), (ECB_YIELD_CURVE, time(12, 0))]
+
+
+@pytest.mark.parametrize(("rule", "official"), SAME_DAY)
+@given(day=DAYS)
+def test_same_day_rules_never_before_official_publication(
+    rule: PublicationRule, official: time, day: date
+) -> None:
+    k = rule.known_at(day)
+    assert k.tzinfo == UTC
+    assert k >= datetime.combine(day, official, tzinfo=FRA)
+
+
+@pytest.mark.parametrize(("rule", "official"), NEXT_DAY)
+@given(day=DAYS)
+def test_next_business_day_rules(rule: PublicationRule, official: time, day: date) -> None:
+    local = rule.known_at(day).astimezone(FRA)
+    assert local.date() > day
+    assert is_target_business_day(local.date())
+    assert local.time() >= official
+
+
+def test_estr_examples_across_easter_and_dst() -> None:
+    # Jueves Santo 2024 → se publica el martes 2 de abril (CEST, UTC+2): 08:00 + 1 h = 07:00 UTC.
+    assert ECB_ESTR.known_at(date(2024, 3, 28)) == datetime(2024, 4, 2, 7, 0, tzinfo=UTC)
+    # Viernes en invierno (CET, UTC+1) → lunes 08:00 + 1 h = 08:00 UTC.
+    assert ECB_ESTR.known_at(date(2024, 1, 12)) == datetime(2024, 1, 15, 8, 0, tzinfo=UTC)
+
+
+def test_fx_example() -> None:
+    # 16:00 CET + 1 h = 16:00 UTC en invierno.
+    assert ECB_FX.known_at(date(1999, 1, 4)) == datetime(1999, 1, 4, 16, 0, tzinfo=UTC)

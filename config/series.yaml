@@ -1,0 +1,20 @@
+# Series que se descargan, por fuente (docs/plan_hito_0_3.md §3).
+# Las reglas de known_at están en src/inversion/ingest/known_at.py y en docs/fuentes/<fuente>.md.
+
+ecb:
+  # Tipos de cambio de referencia del BCE: unidades de la divisa por 1 EUR (EURUSD = USD por EUR).
+  fx:
+    - {code: EURUSD, key: "EXR/D.USD.EUR.SP00.A", start: "1999-01-04"}
+    - {code: EURGBP, key: "EXR/D.GBP.EUR.SP00.A", start: "1999-01-04"}
+    - {code: EURJPY, key: "EXR/D.JPY.EUR.SP00.A", start: "1999-01-04"}
+    - {code: EURCHF, key: "EXR/D.CHF.EUR.SP00.A", start: "1999-01-04"}
+  # Tipos a un día, en %. EONIA solo con la metodología original (hasta el 30-09-2019); desde
+  # el 01-10-2019 era €STR + 8,5 pb y no aporta información.
+  rates:
+    - {code: ESTR, key: "EST/B.EU000A2X2A25.WT", start: "2019-10-01", rule: estr}
+    - {code: EONIA, key: "EON/D.EONIA_TO.RATE", start: "1999-01-04", end: "2019-09-30", rule: eonia}
+  # Curvas cupón cero del área euro (modelo de Svensson), en %. Desde el 06-09-2004.
+  curves:
+    - {code: EA_AAA, key: "YC/B.U2.EUR.4F.G_N_A.SV_C_YM", start: "2004-09-06"}
+    - {code: EA_ALL, key: "YC/B.U2.EUR.4F.G_N_C.SV_C_YM", start: "2004-09-06"}
+  curve_tenors: [SR_3M, SR_6M, SR_1Y, SR_2Y, SR_3Y, SR_5Y, SR_7Y, SR_10Y, SR_20Y, SR_30Y]

@@ -65,12 +65,20 @@ raw_file = sa.Table(
     metadata,
     sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
     sa.Column("provider", sa.String(64), nullable=False),
+    sa.Column("dataset", sa.String(256), nullable=False),
     sa.Column("endpoint", sa.String(512), nullable=False),
-    sa.Column("params", sa.JSON, nullable=False),
+    sa.Column("params", sa.JSON, nullable=False),  # sin secretos (se eliminan antes de guardar)
     sa.Column("downloaded_at", TS, nullable=False),
-    sa.Column("sha256", sa.String(64), nullable=False, unique=True),
+    # Una fila por descarga: el mismo contenido puede descargarse varias veces (fichero compartido).
+    sa.Column("sha256", sa.String(64), nullable=False),
     sa.Column("path", sa.String(1024), nullable=False),
+    sa.Column("size_bytes", sa.BigInteger, nullable=False),
+    sa.Column("content_type", sa.String(128), nullable=True),
+    sa.Column("http_status", sa.Integer, nullable=True),
+    sa.Column("compression", sa.String(16), nullable=False),
     sa.Column("license", sa.String(256), nullable=True),
+    sa.Index("ix_raw_file_provider_dataset", "provider", "dataset", "downloaded_at"),
+    sa.Index("ix_raw_file_sha256", "sha256"),
 )
 
 instrument = sa.Table(
