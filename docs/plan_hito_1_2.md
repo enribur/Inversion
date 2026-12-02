@@ -1,6 +1,6 @@
-# Plan del hito 1.2 — Simulador de asignación (revisión 2, APROBADO)
+# Plan del hito 1.2 — Simulador de asignación (revisión 2, CERRADO)
 
-**Estado:** aprobado por el titular (2026-12-02) y ejecutado; ver §12. Los cambios frente a la revisión 1 están al final.
+**Estado:** aprobado y ejecutado; **cerrado por el titular el 2026-12-02**. Ver §12. Los cambios frente a la revisión 1 están al final.
 **Referencia:** `docs/plan_fase1.md` §2 (revisión 4) y §7; `docs/plan_hito_1_1.md` §6.
 
 **Objetivo:** una herramienta que, para una mezcla de clases (por ejemplo, 40/40/10/10), genere miles de trayectorias posibles de 10 años con tu forma real de invertir. Para cada mezcla da:
