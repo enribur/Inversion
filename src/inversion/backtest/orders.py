@@ -57,13 +57,11 @@ def make_orders(
     cost_buffer: float,  # holgura por orden para comisión y spread
 ) -> list[Order]:
     orders: list[Order] = []
-    keep_share = cfg.min_liquidity
-    if cfg.order_policy is OrderPolicy.APORTACIONES_CON_BANDA:
-        # La liquidez objetivo de la mezcla (1 − suma de pesos, p. ej. el 25 % de la cartera
-        # permanente) también se guarda: con una sola orden, si no, toda la liquidez invertible iría
-        # a la clase más rezagada (validación del hito 1.2). "aportaciones" conserva su conducta
-        # anterior para no cambiar resultados ya publicados; ver docs/plan_hito_1_2.md §12.
-        keep_share = max(keep_share, 1.0 - sum(targets.values()))
+    # La liquidez objetivo de la mezcla (1 − suma de pesos: el 25 % de la cartera permanente, o lo
+    # que la tendencia pasa a liquidez) también se guarda. Sin esto, con una sola orden toda la
+    # liquidez invertible iba a la clase más rezagada y anulaba ese objetivo (validación del hito
+    # 1.2; corregido en todas las políticas el 2026-12-02, errata en el informe 0.8).
+    keep_share = max(cfg.min_liquidity, 1.0 - sum(targets.values()))
     keep = keep_share * nav + reserve
     investable = cash - keep
     if cfg.order_policy in (OrderPolicy.COMPLETO, OrderPolicy.APORTACIONES_CON_BANDA):

@@ -564,14 +564,17 @@ def test_case_14b_outside_band_sells_back_to_target_and_buys_the_laggard() -> No
     assert res.latent_tax == pytest.approx(0.19 * (50 * 5), abs=1e-3)
 
 
-def test_case_14c_band_policy_keeps_target_cash() -> None:
-    # Objetivo 75 % en un ETF y 25 % de liquidez: compra 750 € (menos la holgura), no 1000.
+@pytest.mark.parametrize(
+    "policy", [OrderPolicy.APORTACIONES_CON_BANDA, OrderPolicy.APORTACIONES, OrderPolicy.COMPLETO]
+)
+def test_case_14c_every_policy_keeps_target_cash(policy: OrderPolicy) -> None:
+    # Objetivo 75 % en un ETF y 25 % de liquidez: compra 750 €, no 1000.
     days = weekdays(date(2023, 1, 2), date(2023, 1, 31))
     m = Market(info={1: etf(1)}, bars={1: stepped(days, {}, 10.0)})
     res = run(
         m,
         Scripted({days[0]: {1: 0.75}}),
-        order_policy=OrderPolicy.APORTACIONES_CON_BANDA,
+        order_policy=policy,
         rebalance_band=0.075,
         fractional=True,
         costs=False,
