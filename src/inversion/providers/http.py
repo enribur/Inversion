@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -72,6 +73,7 @@ class HttpClient:
         self._monotonic = monotonic
         self._now = now
         self._last_request: float | None = None
+        self._lock = threading.Lock()
         self._client = httpx.Client(
             headers={"User-Agent": user_agent},
             timeout=cfg.timeout_s,
@@ -89,11 +91,16 @@ class HttpClient:
         self.close()
 
     def _throttle(self) -> None:
-        if self._last_request is not None:
-            wait = self._cfg.min_interval_s - (self._monotonic() - self._last_request)
-            if wait > 0:
-                self._sleep(wait)
-        self._last_request = self._monotonic()
+        # Seguro con varios hilos: cada petición reserva su turno bajo el cerrojo y espera fuera
+        # de él, de modo que el intervalo mínimo se respeta entre todas las peticiones.
+        with self._lock:
+            now = self._monotonic()
+            slot = now
+            if self._last_request is not None:
+                slot = max(now, self._last_request + self._cfg.min_interval_s)
+            self._last_request = slot
+        if slot > now:
+            self._sleep(slot - now)
 
     def get(self, url: str, params: Mapping[str, object] | None = None) -> HttpResponse:
         params = dict(params or {})

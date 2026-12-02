@@ -45,5 +45,7 @@ class InstrumentType(StrEnum):
 class CorporateActionType(StrEnum):
     SPLIT = "split"
     CONTRASPLIT = "contrasplit"
+    SCRIP = "scrip"
+    """Ampliación liberada o split pequeño (ratio < 1,25): ajusta el precio como un split."""
     FUSION = "fusion"
     CIERRE = "cierre"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -115,3 +116,19 @@ def test_redact_url_removes_only_secret_params() -> None:
     url = f"https://e.com/p?api_token={SECRET}&fmt=json"
     assert redact_url(url, ("api_token",)) == "https://e.com/p?fmt=json"
     assert redact_url(f"https://e.com/p?api_token={SECRET}", ("api_token",)) == "https://e.com/p"
+
+
+def test_throttle_is_shared_between_threads() -> None:
+    # 8 peticiones simultáneas desde 4 hilos, con el mismo instante: los turnos quedan
+    # escalonados a 0,5 s (0; 0,5; 1,0...), sin dos peticiones en el mismo turno.
+    sleeps: list[float] = []
+    client = HttpClient(
+        CFG,
+        user_agent="ua",
+        transport=httpx.MockTransport(lambda r: httpx.Response(200)),
+        sleep=sleeps.append,
+        monotonic=lambda: 100.0,
+    )
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda i: client.get(f"https://api.example.com/{i}"), range(8)))
+    assert sorted(sleeps) == pytest.approx([0.5 * k for k in range(1, 8)])

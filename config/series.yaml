@@ -54,3 +54,23 @@ bde:
   - file: ti_1_4
     curve_code: ES_LETRAS_MARGINAL
     tenors: {D_DTED0C0G: 3, D_DTED0E0G: 6, D_DTED0I0G: 9, D_DTED0G0G: 12, D_DTED0H0G: 18}
+
+# EODHD (hito 0.3f, docs/fuentes/eodhd.md). Tipos según la lista de símbolos de EODHD.
+# Se descargan TODOS los ETFs/ETCs (activos y deslistados) de cada bolsa, no una lista de
+# candidatos elegida hoy: es lo que evita el sesgo de supervivencia (plan 0.3 §4.2 y §11).
+eodhd:
+  exchanges:
+    - {code: XETRA, types: [ETF, ETC]}
+    - {code: LSE, types: [ETF, ETC]}
+    - {code: MC, types: [Common Stock, ETF]}
+    - {code: PA, types: [ETF, ETC]}
+    - {code: AS, types: [ETF, ETC]}
+    - {code: BR, types: [ETF, ETC]}
+    - {code: LS, types: [ETF, ETC]}
+    - {code: SW, types: [ETF, ETC]}
+  indices:
+    - {code: IBEX35, symbol: IBEX.INDX, exchange: MC, currency: EUR, return_type: precio}
+    - {code: EUROSTOXX50, symbol: STOXX50E.INDX, exchange: XETRA, currency: EUR, return_type: precio}
+    - {code: DAX, symbol: GDAXI.INDX, exchange: XETRA, currency: EUR, return_type: bruto}
+    - {code: FTSE100, symbol: FTSE.INDX, exchange: LSE, currency: GBP, return_type: precio}
+    - {code: SP500, symbol: GSPC.INDX, exchange: US, currency: USD, return_type: precio}

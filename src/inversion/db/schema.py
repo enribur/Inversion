@@ -112,8 +112,10 @@ instrument_attribute_history = sa.Table(
     sa.Column("issuer", sa.String(128), nullable=True),
     sa.Column("launch_date", sa.Date, nullable=True),
     sa.Column("close_date", sa.Date, nullable=True),
+    sa.Column("listing_status", sa.String(16), nullable=True),  # activo | deslistado
     *bitemporal_columns(date_valid=True),
     *_checks("instrument_attribute_history"),
+    sa.Index("ix_instrument_attribute_history_instrument_id", "instrument_id", "known_at"),
 )
 
 instrument_identifier_map = sa.Table(
@@ -127,6 +129,7 @@ instrument_identifier_map = sa.Table(
     sa.Column("provider_symbol", sa.String(128), nullable=False),
     *bitemporal_columns(date_valid=True),
     *_checks("instrument_identifier_map"),
+    sa.Index("ix_instrument_identifier_map_provider_symbol", "provider", "provider_symbol"),
 )
 
 
@@ -191,6 +194,7 @@ distribution = sa.Table(
     sa.Column("withholding_rate", sa.Float, nullable=True),
     *bitemporal_columns(date_valid=True),
     *_checks("distribution"),
+    sa.Index("ix_distribution_pit", "instrument_id", "ex_date", "known_at"),
 )
 
 corporate_action = sa.Table(
@@ -206,6 +210,7 @@ corporate_action = sa.Table(
     sa.Column("detail", sa.JSON, nullable=True),
     *bitemporal_columns(date_valid=True),
     *_checks("corporate_action"),
+    sa.Index("ix_corporate_action_pit", "instrument_id", "action_type", "ex_date", "known_at"),
 )
 
 yield_curve = sa.Table(

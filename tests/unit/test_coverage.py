@@ -49,3 +49,15 @@ def test_render_lists_gaps() -> None:
         "| ecb | fx_rate_daily | EURUSD | 2024-01-02 | 2024-01-05 | 3 | 4 | ok: 4 | 1 "
         "| 2024-01-04 |" in text
     )
+
+
+def test_render_listings_section() -> None:
+    from inversion.quality.coverage import ListingCoverage, render_listings
+
+    row = ListingCoverage(
+        "MC", "accion", "deslistado", 4, 3, date(1991, 1, 2), date(2002, 1, 2), 1000, 50, 2, 1, 3
+    )
+    text = "\n".join(render_listings([row]))
+    assert "| MC | accion | deslistado | 4 | 3 | 75 |" in text
+    assert "| 5.0 |" in text
+    assert render_listings([]) == []

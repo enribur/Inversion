@@ -76,6 +76,11 @@ def _load(
     fetched_at: datetime,
     raw_file_id: int | None,
 ) -> LoadResult:
+    custom = getattr(adapter, "load", None)
+    if custom is not None:
+        # Datasets que no son una tabla bitemporal simple (p. ej., listas de símbolos → maestro).
+        result: LoadResult = custom(conn, df, fetched_at=fetched_at, raw_file_id=raw_file_id)
+        return result
     if getattr(adapter, "vintages", False):
         return load_vintages(
             conn, adapter.table, df, fetched_at=fetched_at, raw_file_id=raw_file_id
@@ -96,7 +101,7 @@ def ingest_dataset(
 ) -> LoadResult:
     """Ingesta incremental (o completa con `full=True`) de un dataset."""
     since: date | None = None
-    if not full:
+    if not full and getattr(adapter, "incremental", True):
         with engine.connect() as conn:
             last = last_valid_from(conn, adapter)
         if last is not None:

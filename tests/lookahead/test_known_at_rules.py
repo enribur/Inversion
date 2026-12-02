@@ -16,9 +16,15 @@ from inversion.ingest.known_at import (
     ECB_ESTR,
     ECB_FX,
     ECB_YIELD_CURVE,
+    EXCHANGES,
     PERIOD_LAG_RULES,
+    PRICE_MARGIN,
+    Exchange,
     PeriodLagRule,
     PublicationRule,
+    corporate_action_known_at,
+    delisting_known_at,
+    price_known_at,
 )
 from inversion.providers.fred import daily_known_at
 
@@ -89,3 +95,40 @@ def test_fred_daily_known_at_after_observed_publication_lag(day: date) -> None:
     )
     assert weekdays == 4 and local.time() == time(23, 59)
     assert local.date().weekday() < 5
+
+
+EXCHANGE_LIST = list(EXCHANGES.values())
+
+
+@pytest.mark.parametrize("exchange", EXCHANGE_LIST, ids=[e.code for e in EXCHANGE_LIST])
+@given(day=DAYS)
+def test_price_known_after_exchange_close(exchange: Exchange, day: date) -> None:
+    # Ningún cierre se conoce antes de la hora de cierre local de su bolsa (y con margen).
+    k = price_known_at(day, exchange)
+    close = datetime.combine(day, exchange.close, tzinfo=ZoneInfo(exchange.tz))
+    assert k.tzinfo == UTC
+    assert k >= close + PRICE_MARGIN
+    assert k.astimezone(ZoneInfo(exchange.tz)).date() == day
+
+
+@given(ex=DAYS, lag=st.integers(min_value=0, max_value=120))
+def test_corporate_action_known_after_announcement_and_before_ex_open(ex: date, lag: int) -> None:
+    mad = EXCHANGES["MC"]
+    announce = ex - timedelta(days=lag)
+    k = corporate_action_known_at(ex, mad, announce)
+    local = k.astimezone(ZoneInfo(mad.tz))
+    # Nunca antes de que acabe el día del anuncio; como muy tarde, al empezar el día ex.
+    assert local.date() >= announce
+    assert local <= datetime.combine(ex, time(0, 0), tzinfo=ZoneInfo(mad.tz))
+    if lag > 0:
+        assert local.time() == time(23, 59)
+    no_announce = corporate_action_known_at(ex, mad).astimezone(ZoneInfo(mad.tz))
+    assert no_announce == datetime.combine(ex, time(0, 0), tzinfo=ZoneInfo(mad.tz))
+
+
+@given(day=DAYS)
+def test_delisting_known_after_last_session(day: date) -> None:
+    lse = EXCHANGES["LSE"]
+    local = delisting_known_at(day, lse).astimezone(ZoneInfo(lse.tz))
+    assert local.date() > day and local.date().weekday() < 5
+    assert (local.date() - day).days <= 3

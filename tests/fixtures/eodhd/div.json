@@ -1,0 +1,4 @@
+[{"date":"2026-04-28","declarationDate":"2026-02-24","recordDate":null,"paymentDate":"2026-05-02","period":"Final","value":0.0500,"unadjustedValue":0.0515,"currency":"EUR"},
+{"date":"2026-10-30","declarationDate":null,"recordDate":null,"paymentDate":"2026-11-03","period":"Interim","value":0.06,"unadjustedValue":0.06,"currency":"EUR"},
+{"date":"2026-11-20","declarationDate":"2026-11-01","recordDate":null,"paymentDate":null,"period":"Special","value":0.10,"unadjustedValue":0.10,"currency":"EUR"},
+{"date":"2026-11-20","declarationDate":"2026-11-01","recordDate":null,"paymentDate":null,"period":"Final","value":0.05,"unadjustedValue":0.05,"currency":"EUR"}]

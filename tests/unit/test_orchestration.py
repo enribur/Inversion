@@ -21,6 +21,7 @@ def test_definitions_load_with_one_asset_per_ecb_dataset() -> None:
     keys = {k.to_user_string() for k in repo.asset_graph.get_all_asset_keys()}
     assert {"ecb/fx_EURUSD", "ecb/rate_ESTR", "ecb/curve_EA_AAA"} <= keys
     assert {"eurostat/HICP_ES", "eurostat/GDP_QOQ_EA", "ine/CPI_ES"} <= keys
+    assert "eodhd/diario" in keys
 
 
 def test_schedules_after_publication_times() -> None:
@@ -28,6 +29,7 @@ def test_schedules_after_publication_times() -> None:
     assert schedules["ecb_fx_diario"].cron_schedule == "30 17 * * 1-5"
     assert schedules["ecb_tipos_y_curvas_diario"].cron_schedule == "30 13 * * 1-5"
     assert schedules["macro_diario"].cron_schedule == "30 12 * * 1-5"
+    assert schedules["eodhd_diario"].cron_schedule == "0 23 * * 1-5"
     assert all(s.execution_timezone == "Europe/Madrid" for s in schedules.values())
 
 

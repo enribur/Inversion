@@ -60,6 +60,7 @@ TABLE_SPECS: dict[str, TableSpec] = {
                 "issuer",
                 "launch_date",
                 "close_date",
+                "listing_status",
             ),
         ),
         TableSpec(

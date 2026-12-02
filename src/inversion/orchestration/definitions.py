@@ -17,6 +17,7 @@ import dagster as dg
 import sqlalchemy as sa
 
 from inversion.core.config import data_dir
+from inversion.ingest.eodhd_job import run_eodhd
 from inversion.ingest.runner import ingest_dataset
 from inversion.providers.base import DatasetAdapter
 from inversion.providers.config import load_providers_config
@@ -85,6 +86,42 @@ def _asset_for(adapter: DatasetAdapter, group: str) -> dg.AssetsDefinition:
     return _ingest
 
 
+@dg.asset(
+    name="diario",
+    key_prefix=["eodhd"],
+    group_name="eodhd",
+    description=(
+        "EODHD: listas de símbolos → maestro, precios, dividendos y splits de cada instrumento,"
+        " historial de atributos e índices (docs/fuentes/eodhd.md)"
+    ),
+    kinds={"postgres"},
+)
+def eodhd_diario(
+    context: dg.AssetExecutionContext, ingest: IngestResources
+) -> dg.MaterializeResult:  # type: ignore[type-arg]
+    providers = load_providers_config()
+    if env := missing_key("eodhd", providers):
+        raise dg.Failure(f"eodhd: falta la clave de API ({env}); se abstiene")
+    cfg = providers.get("eodhd")
+    with HttpClient(cfg, user_agent=providers.user_agent) as client:
+        summary = run_eodhd(
+            engine=ingest.engine(),
+            store=ingest.store(),
+            cfg=cfg,
+            client=client,
+            progress=context.log.info,
+        )
+    for failure in summary.failures[:20]:
+        context.log.warning(failure)
+    metadata: dict[str, int] = {"datasets": summary.datasets, "fallos": len(summary.failures)}
+    for table, r in summary.totals.items():
+        metadata[f"{table}_nuevas"] = r.inserted_new
+        metadata[f"{table}_correcciones"] = r.corrections
+    if summary.datasets and len(summary.failures) > 0.05 * summary.datasets:
+        raise dg.Failure(f"eodhd: {len(summary.failures)} de {summary.datasets} datasets fallidos")
+    return dg.MaterializeResult(metadata=metadata)
+
+
 def _group(adapter: DatasetAdapter) -> str:
     if isinstance(adapter, EcbAdapter):
         return "ecb_fx" if adapter.kind == "fx" else "ecb_tipos_y_curvas"
@@ -95,7 +132,8 @@ def _group(adapter: DatasetAdapter) -> str:
 
 def build_assets() -> list[dg.AssetsDefinition]:
     providers = load_providers_config()
-    return [_asset_for(a, _group(a)) for s in SOURCES for a in adapters_for(s, providers)]
+    assets = [_asset_for(a, _group(a)) for s in SOURCES for a in adapters_for(s, providers)]
+    return [*assets, eodhd_diario]
 
 
 def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDefinition]:
@@ -110,8 +148,10 @@ def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDe
         ("macro_diario", "macro", "30 12 * * 1-5"),
         # FRED/ALFRED: publicaciones de EE. UU. (08:30-10:00 ET) del día anterior, a primera hora.
         ("fred_diario", "fred", "0 7 * * 2-6"),
+        # EODHD: cierres europeos (17:30 CET) con margen; unas 2-3 h de descarga.
+        ("eodhd_diario", "eodhd", "0 23 * * 1-5"),
     ]
-    paused = {"fred_diario"} if missing_key("fred") else set()
+    paused = {f"{src}_diario" for src in ("fred", "eodhd") if missing_key(src)}
     return [
         dg.ScheduleDefinition(
             name=name,

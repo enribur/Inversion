@@ -44,3 +44,27 @@ trocear la ventana de tiempo real (ALFRED recorta `realtime_start` al inicio de 
 falsas). Las series diarias se cargan sin vintages, en el modo histórico ya usado por Eurostat e INE: regla
 conservadora (+4 días hábiles, medida sobre ALFRED) y `pit_aproximado` en la carga inicial; hora de descarga
 después. Coste: se pierden 3 revisiones de 0,01 puntos en 2.000 datos, irrelevante para el horizonte del sistema.
+
+## Adenda (2026-12-02): EODHD (paso 0.3f)
+
+Decisiones aprobadas por el titular (plan 0.3 §11.5):
+
+- **Alcance**: todos los ETFs y ETCs (activos y deslistados) de Xetra, Londres, Euronext (París, Ámsterdam,
+  Bruselas, Lisboa) y SIX, y todas las acciones de Madrid. Unos 13.500 instrumentos. Se descarta una lista corta de
+  candidatos porque introduciría sesgo de supervivencia.
+- **Composición histórica de índices**: no está en el plan EOD Historical (403); se pospone a la Fase 6, que prevé
+  otra combinación de datos (Sharadar + EODHD).
+
+Decisiones de diseño:
+
+- **Instrumento = cotización**. El mismo ISIN en varias bolsas son varios instrumentos enlazados por el ISIN.
+- **El estado de deslistado lo decide la lista de activos** (desaparecer de ella), no la de deslistados, que a veces
+  repite símbolos activos o reutilizados. Protección ante listas truncadas (> 10 % y > 25 símbolos que faltan).
+- **Atributos históricos deducidos** (`pit_aproximado`) para que las consultas PIT del pasado vean el instrumento,
+  y **fecha de cierre** deducida de la última sesión con negociación. Las versiones posteriores se corrigen con una
+  versión nueva, nunca con UPDATE.
+- **Filas sin negociación** en `cuarentena` (en lugar de una marca nueva `sospechoso`).
+- **Ingesta en paralelo** (6 hilos) con un intervalo mínimo global en el cliente HTTP, seguro con varios hilos. La
+  carga en base de datos sigue serializada por tabla con un bloqueo consultivo.
+- Migración 0004: `listing_status` en `instrument_attribute_history` e índices de búsqueda por símbolo y PIT de
+  dividendos y eventos corporativos.

@@ -1,0 +1,5 @@
+[{"Code":"AAAA","Name":"Synthetic World UCITS ETF","Country":"Germany","Exchange":"XETRA","Currency":"EUR","Type":"ETF","Isin":"IE0000000001"},
+{"Code":"BBBB","Name":"Synthetic Gold ETC","Country":"Germany","Exchange":"XETRA","Currency":"EUR","Type":"ETC","Isin":"DE0000000002"},
+{"Code":"CCCC","Name":"Synthetic AG","Country":"Germany","Exchange":"XETRA","Currency":"EUR","Type":"Common Stock","Isin":"DE0000000003"},
+{"Code":"AAAA","Name":"Synthetic World UCITS ETF","Country":"Germany","Exchange":"XETRA","Currency":"EUR","Type":"ETF","Isin":"IE0000000001"},
+{"Code":"DDDD","Name":"Synthetic Bond ETF","Country":"Germany","Exchange":"XETRA","Currency":"eur","Type":"ETF","Isin":"XX"}]

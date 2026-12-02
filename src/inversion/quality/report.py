@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 
 from inversion.core.config import REPO_ROOT
-from inversion.quality.coverage import collect, render_markdown
+from inversion.quality.coverage import collect, collect_listings, render_markdown
 
 MANUAL_MARKER = "**Lectura (revisada a mano"
 
@@ -22,7 +22,7 @@ def main() -> int:
         raise SystemExit("Define INVERSION_DATABASE_URL")
     today = datetime.now(UTC).date()
     with sa.create_engine(url).connect() as conn:
-        text = render_markdown(collect(conn), generated=today)
+        text = render_markdown(collect(conn), generated=today, listings=collect_listings(conn))
     out = REPO_ROOT / "docs" / "calidad" / f"{today.isoformat()}_cobertura.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():

@@ -21,6 +21,7 @@ SERIES_TABLES: tuple[tuple[str, str, str], ...] = (
     ("risk_free_rate", "rate_code", "target"),
     ("yield_curve", "curve_code", "target"),
     ("macro_observation", "series_code", "periodo"),
+    ("index_level_daily", "index_code", "sesiones"),
 )
 MAX_GAPS_LISTED = 5
 # Fuentes cuyas fechas no siguen un calendario regular (p. ej., emisiones de Letras).
@@ -84,8 +85,10 @@ def collect(conn: sa.Connection) -> list[SeriesCoverage]:
             for r in items:
                 for f in r["flags"]:
                     flags[f] = flags.get(f, 0) + 1
-            if source in IRREGULAR_SOURCES:
-                expected = dates  # emisiones sin calendario fijo: no se calculan huecos
+            if source in IRREGULAR_SOURCES or freq == "sesiones":
+                # Emisiones sin calendario fijo, o sesiones de una bolsa cuyo calendario aún no
+                # está implementado (hito 0.8): no se calculan huecos.
+                expected = dates
             elif freq == "target":
                 expected = list(_expected_target_days(dates[0], dates[-1]))
             else:
@@ -108,7 +111,95 @@ def collect(conn: sa.Connection) -> list[SeriesCoverage]:
     return result
 
 
-def render_markdown(items: list[SeriesCoverage], *, generated: date) -> str:
+@dataclass(frozen=True)
+class ListingCoverage:
+    """Cobertura agregada de un grupo de instrumentos de EODHD (bolsa, tipo y estado)."""
+
+    exchange: str
+    instrument_type: str
+    status: str
+    instruments: int
+    with_prices: int
+    first_price: date | None
+    median_first: date | None
+    price_rows: int
+    quarantined: int
+    with_dividends: int
+    with_splits: int
+    with_close_date: int
+
+
+LISTING_SQL = """
+WITH latest AS (
+    SELECT DISTINCT ON (a.instrument_id) a.instrument_id, a.listing_status, a.close_date
+    FROM instrument_attribute_history a
+    WHERE a.source = 'eodhd'
+    ORDER BY a.instrument_id, a.known_at DESC, a.id DESC
+), prices AS (
+    SELECT instrument_id, min(valid_from) AS first_day, count(*) AS n,
+           sum((quality_flag = 'cuarentena')::int) AS q
+    FROM price_daily WHERE source = 'eodhd' GROUP BY instrument_id
+)
+SELECT split_part(m.provider_symbol, '.', 2) AS exchange, i.instrument_type,
+       l.listing_status AS status, count(*) AS instruments,
+       count(p.instrument_id) AS with_prices, min(p.first_day) AS first_price,
+       percentile_disc(0.5) WITHIN GROUP (ORDER BY p.first_day) AS median_first,
+       coalesce(sum(p.n), 0) AS price_rows, coalesce(sum(p.q), 0) AS quarantined,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM distribution d WHERE d.instrument_id = i.instrument_id)) AS with_dividends,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM corporate_action c WHERE c.instrument_id = i.instrument_id))
+           AS with_splits,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM instrument_attribute_history a2
+           WHERE a2.instrument_id = i.instrument_id AND a2.close_date IS NOT NULL))
+           AS with_close_date
+FROM instrument_identifier_map m
+JOIN instrument i USING (instrument_id)
+JOIN latest l USING (instrument_id)
+LEFT JOIN prices p USING (instrument_id)
+WHERE m.provider = 'eodhd'
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3
+"""
+
+
+def collect_listings(conn: sa.Connection) -> list[ListingCoverage]:
+    return [ListingCoverage(**dict(r)) for r in conn.execute(sa.text(LISTING_SQL)).mappings()]
+
+
+def render_listings(items: list[ListingCoverage]) -> list[str]:
+    if not items:
+        return []
+    lines = [
+        "## EODHD: instrumentos por bolsa, tipo y estado",
+        "",
+        "Cuarentena = filas sin negociación (volumen 0 y O = H = L = C). Cierre = deslistados con "
+        "fecha de última sesión deducida de los precios.",
+        "",
+        "| Bolsa | Tipo | Estado | Instrumentos | Con precios | % | Primer precio | Mediana "
+        "del primer precio | Filas de precio | % cuarentena | Con dividendos | Con splits | Con "
+        "cierre |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for c in items:
+        pct = 100 * c.with_prices / c.instruments if c.instruments else 0.0
+        q = 100 * c.quarantined / c.price_rows if c.price_rows else 0.0
+        lines.append(
+            f"| {c.exchange} | {c.instrument_type} | {c.status} | {c.instruments} | "
+            f"{c.with_prices} | {pct:.0f} | {c.first_price or ''} | {c.median_first or ''} | "
+            f"{c.price_rows} | {q:.1f} | {c.with_dividends} | {c.with_splits} | "
+            f"{c.with_close_date} |"
+        )
+    return [*lines, ""]
+
+
+def render_markdown(
+    items: list[SeriesCoverage],
+    *,
+    generated: date,
+    listings: list[ListingCoverage] | None = None,
+) -> str:
     lines = [
         f"# Informe de cobertura preliminar — {generated.isoformat()}",
         "",
@@ -133,6 +224,8 @@ def render_markdown(items: list[SeriesCoverage], *, generated: date) -> str:
         "- Antes de 2002 el calendario TARGET no está implementado: los festivos de esos años "
         "cuentan como huecos en las series diarias (no son datos perdidos).",
         "- `pit_aproximado`: carga histórica sin vintages (Eurostat, INE); ver `docs/fuentes/`.",
+        "- Índices: sin cálculo de huecos hasta tener el calendario de cada bolsa (hito 0.8).",
         "",
+        *render_listings(listings or []),
     ]
     return "\n".join(lines)

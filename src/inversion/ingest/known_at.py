@@ -130,3 +130,57 @@ BDE_LETRAS_ISSUE = PublicationRule(
     timedelta(0),
     description="Letras: emisión a las 23:59 de Madrid; la subasta (y su resultado) es anterior",
 )
+
+
+# --- EODHD: bolsas, cierres y eventos corporativos (docs/plan_hito_0_3.md §11.3) -----------------
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """Bolsa: código EODHD, MIC, zona horaria y hora de cierre de la subasta (hora local)."""
+
+    code: str
+    mic: str
+    tz: str
+    close: time
+
+
+EXCHANGES: dict[str, Exchange] = {
+    e.code: e
+    for e in (
+        Exchange("XETRA", "XETR", "Europe/Berlin", time(17, 30)),
+        Exchange("LSE", "XLON", "Europe/London", time(16, 35)),
+        Exchange("MC", "XMAD", "Europe/Madrid", time(17, 35)),
+        Exchange("PA", "XPAR", "Europe/Paris", time(17, 35)),
+        Exchange("AS", "XAMS", "Europe/Amsterdam", time(17, 35)),
+        Exchange("BR", "XBRU", "Europe/Brussels", time(17, 35)),
+        Exchange("LS", "XLIS", "Europe/Lisbon", time(16, 35)),
+        Exchange("SW", "XSWX", "Europe/Zurich", time(17, 30)),
+        Exchange("US", "XNYS", "America/New_York", time(16, 0)),
+    )
+}
+PRICE_MARGIN = timedelta(hours=3)
+END_OF_DAY = time(23, 59)
+
+
+def price_known_at(day: date, exchange: Exchange, margin: timedelta = PRICE_MARGIN) -> datetime:
+    """Cierre diario: hora de cierre local de la bolsa + margen (por defecto, 3 h)."""
+    return market_close_utc(day, exchange.close, exchange.tz) + margin
+
+
+def corporate_action_known_at(
+    ex_date: date, exchange: Exchange, announce_date: date | None = None
+) -> datetime:
+    """Dividendo o split: fin del día de anuncio si se conoce y es anterior al ex; si no, el
+    inicio del día ex (00:00 local), que no permite actuar antes de que el precio lo descuente."""
+    if announce_date is not None and announce_date < ex_date:
+        return market_close_utc(announce_date, END_OF_DAY, exchange.tz)
+    return market_close_utc(ex_date, time(0, 0), exchange.tz)
+
+
+def delisting_known_at(last_trade: date, exchange: Exchange) -> datetime:
+    """Exclusión de cotización: fin del siguiente día laborable tras la última negociación."""
+    day = last_trade + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return market_close_utc(day, END_OF_DAY, exchange.tz)
