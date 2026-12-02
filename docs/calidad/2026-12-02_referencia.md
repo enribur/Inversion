@@ -114,21 +114,21 @@ la del dinero del titular tras el impuesto latente.
 | 60_40 | titular, costes ×1, sin IRPF | 7,29 % | 7,82 % | -21,54 % | 657 € | 185 |
 | 60_40 | titular, costes ×1, con IRPF | 7,29 % | 6,62 % | -21,54 % | 657 € | 185 |
 | 60_40 | titular, costes ×2, con IRPF | 6,61 % | 6,48 % | -21,66 % | 1310 € | 185 |
-| cartera_permanente | capital grande, costes ×1 | 5,95 % | 5,95 % | -12,38 % | 804 € | 11 |
-| cartera_permanente | capital grande, costes ×2 | 5,91 % | 5,91 % | -12,38 % | 1604 € | 11 |
-| cartera_permanente | titular, costes ×1, sin IRPF | 5,27 % | 6,87 % | -12,45 % | 149 € | 10 |
-| cartera_permanente | titular, costes ×1, con IRPF | 5,27 % | 5,78 % | -12,45 % | 149 € | 10 |
-| cartera_permanente | titular, costes ×2, con IRPF | 5,38 % | 6,25 % | -12,11 % | 280 € | 11 |
+| cartera_permanente | capital grande, costes ×1 | 5,86 % | 5,86 % | -12,29 % | 782 € | 11 |
+| cartera_permanente | capital grande, costes ×2 | 5,81 % | 5,81 % | -12,30 % | 1557 € | 11 |
+| cartera_permanente | titular, costes ×1, sin IRPF | 4,38 % | 5,85 % | -11,25 % | 101 € | 15 |
+| cartera_permanente | titular, costes ×1, con IRPF | 4,38 % | 4,89 % | -11,25 % | 101 € | 15 |
+| cartera_permanente | titular, costes ×2, con IRPF | 4,11 % | 4,86 % | -11,19 % | 194 € | 14 |
 | paridad_de_riesgo | capital grande, costes ×1 | 4,20 % | 4,20 % | -10,67 % | 2127 € | 48 |
 | paridad_de_riesgo | capital grande, costes ×2 | 4,04 % | 4,04 % | -10,73 % | 4012 € | 49 |
 | paridad_de_riesgo | titular, costes ×1, sin IRPF | 4,60 % | 4,89 % | -10,06 % | 640 € | 180 |
 | paridad_de_riesgo | titular, costes ×1, con IRPF | 4,60 % | 4,06 % | -10,06 % | 640 € | 180 |
 | paridad_de_riesgo | titular, costes ×2, con IRPF | 4,18 % | 3,93 % | -10,10 % | 1281 € | 180 |
-| tendencia | capital grande, costes ×1 | 5,07 % | 5,07 % | -14,11 % | 12836 € | 72 |
-| tendencia | capital grande, costes ×2 | 4,35 % | 4,35 % | -14,65 % | 24151 € | 71 |
-| tendencia | titular, costes ×1, sin IRPF | 7,90 % | 8,45 % | -14,71 % | 463 € | 127 |
-| tendencia | titular, costes ×1, con IRPF | 7,90 % | 7,18 % | -14,71 % | 463 € | 127 |
-| tendencia | titular, costes ×2, con IRPF | 7,29 % | 7,16 % | -14,85 % | 923 € | 126 |
+| tendencia | capital grande, costes ×1 | 5,04 % | 5,04 % | -15,06 % | 12630 € | 73 |
+| tendencia | capital grande, costes ×2 | 4,41 % | 4,41 % | -14,97 % | 23494 € | 73 |
+| tendencia | titular, costes ×1, sin IRPF | 6,38 % | 7,63 % | -14,23 % | 390 € | 93 |
+| tendencia | titular, costes ×1, con IRPF | 6,38 % | 6,45 % | -14,23 % | 390 € | 93 |
+| tendencia | titular, costes ×2, con IRPF | 6,09 % | 6,65 % | -14,36 % | 756 € | 93 |
 
 ## 4b. Registro de ensayos y sobreajuste (hito 0.9)
 
@@ -146,6 +146,18 @@ Ninguna estrategia de esta familia se elige: estas cifras solo prueban que la ca
 | PBO (CSCV, 16 bloques) | 0.34 |
 
 ## 5. Notas
+
+**Errata (2026-12-02, regenerado tras el hito 1.2).** El motor no guardaba la liquidez objetivo de la mezcla cuando los pesos suman menos de 1: con una sola orden por aportación, toda la liquidez invertible iba a la clase más rezagada. Afectaba a la cartera permanente (25 % de liquidez) y a la tendencia (cuando su señal pasa a liquidez); el 60/40 y la paridad de riesgo invierten el 100 % y no cambian. Corregido en todas las políticas (`src/inversion/backtest/orders.py`). Variantes afectadas, antes → después:
+
+| Estrategia | Prueba | TWR antes | TWR después | Caída antes | Caída después |
+|---|---|---:|---:|---:|---:|
+| cartera_permanente | titular, costes ×1, con IRPF | 5,27 % | 4,38 % | −12,45 % | −11,25 % |
+| cartera_permanente | capital grande, costes ×1 | 5,95 % | 5,86 % | −12,38 % | −12,29 % |
+| tendencia | titular, costes ×1, con IRPF | 7,90 % | 6,38 % | −14,71 % | −14,23 % |
+| tendencia | capital grande, costes ×1 | 5,07 % | 5,04 % | −14,11 % | −15,06 % |
+
+Con el fallo, la cartera permanente y la tendencia con 100 € y 250 €/mes tenían más bolsa de la que dicen sus reglas: su rentabilidad salía inflada. No cambian la historia larga, el Deflated Sharpe, la PBO ni la validación frente al cálculo independiente (sin costes ni aportaciones, donde las órdenes ya se ajustaban al déficit).
+
 
 **Lo que valida y lo que no.** Valida el motor: cuatro estrategias con los mismos pesos en las 589
 decisiones, diferencia de CAGR ≤ 0,016 pp/año y diferencia anual ≤ 0,19 pp frente a un cálculo que no comparte
