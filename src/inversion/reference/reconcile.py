@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pandas as pd
 import sqlalchemy as sa
@@ -120,15 +121,18 @@ def reconcile_vectorbt(engine: sa.Engine, tracker: MlflowTracker) -> float:
 
 def hand_cases(tracker: MlflowTracker) -> tuple[int, int]:
     """Ejecuta los casos a mano con pytest y registra cuántos pasan."""
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:logging", "-p", "no:cacheprovider",
-         "tests/unit/test_backtest_cases.py", "--junit-xml=-", "-o", "junit_family=xunit2"],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=False,
-    )  # fmt: skip
+    import tempfile
     import xml.etree.ElementTree as ET
 
-    xml = proc.stdout[proc.stdout.index("<?xml") :]
-    suite = ET.fromstring(xml).find("testsuite")
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "casos.xml"
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:logging", "-p", "no:cacheprovider",
+             "tests/unit/test_backtest_cases.py", f"--junit-xml={report}"],
+            cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        root = ET.parse(report).getroot()
+    suite = root if root.tag == "testsuite" else root.find("testsuite")
     assert suite is not None
     total = int(suite.get("tests", 0))
     failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
@@ -138,7 +142,7 @@ def hand_cases(tracker: MlflowTracker) -> tuple[int, int]:
         params={"fichero": "tests/unit/test_backtest_cases.py"},
         metrics={"casos": total, "fallan": failed, "pasa": float(failed == 0 and total > 0)},
         returns=pd.Series(dtype=float),
-        notes=proc.stdout[: proc.stdout.index("<?xml")][-4000:] or "sin salida",
+        notes=proc.stdout[-4000:] or "sin salida",
     )
     return total, failed
 
