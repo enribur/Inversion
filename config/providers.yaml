@@ -61,3 +61,42 @@ providers:
     max_retries: 5
     backoff_s: 2.0
     correction_window_days: 0
+
+  # Series largas (hito 0.4, docs/fuentes/series_largas.md). Ficheros completos; sin vintages.
+  french:
+    base_url: "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"
+    license: "Kenneth French Data Library: uso libre citando la fuente; no redistribuir copias"
+    min_interval_s: 2.0
+    timeout_s: 60
+    max_retries: 3
+    backoff_s: 5.0
+    correction_window_days: 0
+
+  aqr:
+    base_url: "https://www.aqr.com/-/media/AQR/Documents/Insights/Data-Sets"
+    license: "AQR Data Library: uso de investigación según las condiciones de aqr.com; no redistribuir"
+    min_interval_s: 2.0
+    timeout_s: 60
+    max_retries: 3
+    backoff_s: 5.0
+    correction_window_days: 0
+
+  shiller:
+    # El enlace de la web de Shiller cambia cuando se actualiza el fichero: si da 404, buscar el
+    # nuevo en https://shillerdata.com/ y actualizarlo aquí.
+    base_url: "https://img1.wsimg.com/blobby/go/e5e77e0b-59d1-44d9-ab25-4763ac982e53/downloads/249997aa-1eef-4237-93ec-2d319f7881ab/ie_data.xls"
+    license: "Datos de Robert Shiller: uso libre citando la fuente"
+    min_interval_s: 2.0
+    timeout_s: 60
+    max_retries: 3
+    backoff_s: 5.0
+    correction_window_days: 0
+
+  jst:
+    base_url: "https://www.macrohistory.net/app/download/9834512469/JSTdatasetR6.dta"
+    license: "Macrohistory JST: licencia de uso no comercial citando la fuente (terms of use de macrohistory.net)"
+    min_interval_s: 2.0
+    timeout_s: 120
+    max_retries: 3
+    backoff_s: 5.0
+    correction_window_days: 0

@@ -16,6 +16,12 @@ from inversion.providers.ecb import ecb_adapters
 from inversion.providers.eurostat import eurostat_adapters
 from inversion.providers.fred import fred_adapters
 from inversion.providers.ine import ine_adapters
+from inversion.providers.longhist import (
+    AqrTsmomAdapter,
+    JstAdapter,
+    ShillerAdapter,
+    french_adapters,
+)
 
 
 def _fred(cfg: ProviderConfig) -> Sequence[DatasetAdapter]:
@@ -32,6 +38,10 @@ _BUILDERS: dict[str, Callable[[ProviderConfig], Sequence[DatasetAdapter]]] = {
     "ine": lambda cfg: ine_adapters(cfg.base_url),
     "fred": _fred,
     "bde": lambda cfg: bde_adapters(cfg.base_url),
+    "french": lambda cfg: french_adapters(cfg.base_url),
+    "aqr": lambda cfg: [AqrTsmomAdapter(cfg.base_url)],
+    "shiller": lambda cfg: [ShillerAdapter(cfg.base_url)],
+    "jst": lambda cfg: [JstAdapter(cfg.base_url)],
 }
 SOURCES: tuple[str, ...] = tuple(_BUILDERS)
 

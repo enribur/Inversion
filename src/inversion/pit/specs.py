@@ -38,7 +38,11 @@ TABLE_SPECS: dict[str, TableSpec] = {
         ),
         TableSpec("yield_curve", ("curve_code", "tenor_months", "valid_from"), ("yield_pct",)),
         TableSpec("macro_observation", ("series_code", "valid_from"), ("value", "unit")),
-        TableSpec("long_history_series", ("series_code", "valid_from"), ("value", "frequency")),
+        TableSpec(
+            "long_history_series",
+            ("series_code", "valid_from"),
+            ("value", "frequency", "unit", "currency"),
+        ),
         TableSpec("fx_rate_daily", ("pair", "valid_from"), ("rate",)),
         TableSpec("risk_free_rate", ("rate_code", "valid_from"), ("rate_pct",)),
         TableSpec(

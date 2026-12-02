@@ -234,7 +234,9 @@ long_history_series = _timeseries_table(
     "long_history_series",
     [
         sa.Column("value", sa.Float, nullable=False),
-        sa.Column("frequency", sa.String(8), nullable=False),
+        sa.Column("frequency", sa.String(8), nullable=False),  # m (mensual) | a (anual)
+        sa.Column("unit", sa.String(32), nullable=False),
+        sa.Column("currency", sa.String(3), nullable=True),  # None: sin moneda o moneda local
     ],
     "series_code",
 )

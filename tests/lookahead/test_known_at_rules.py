@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,13 @@ from inversion.ingest.known_at import (
     price_known_at,
 )
 from inversion.providers.fred import daily_known_at
+from inversion.providers.longhist import (
+    AQR_RULE,
+    FRENCH_RULE,
+    JST_RELEASE,
+    SHILLER_EARNINGS_RULE,
+    SHILLER_PRICE_RULE,
+)
 
 FRA = ZoneInfo("Europe/Berlin")
 DAYS = st.dates(min_value=date(2002, 1, 1), max_value=date(2040, 12, 31))
@@ -108,7 +116,8 @@ def test_price_known_after_exchange_close(exchange: Exchange, day: date) -> None
     close = datetime.combine(day, exchange.close, tzinfo=ZoneInfo(exchange.tz))
     assert k.tzinfo == UTC
     assert k >= close + PRICE_MARGIN
-    assert k.astimezone(ZoneInfo(exchange.tz)).date() == day
+    if exchange.code != "FX":  # FX: la barra cierra a medianoche UTC y se conoce al día siguiente
+        assert k.astimezone(ZoneInfo(exchange.tz)).date() == day
 
 
 @given(ex=DAYS, lag=st.integers(min_value=0, max_value=120))
@@ -132,3 +141,39 @@ def test_delisting_known_after_last_session(day: date) -> None:
     local = delisting_known_at(day, lse).astimezone(ZoneInfo(lse.tz))
     assert local.date() > day and local.date().weekday() < 5
     assert (local.date() - day).days <= 3
+
+
+# --- Series largas (hito 0.4) ------------------------------------------------------------------
+
+MONTH_ENDS = st.dates(min_value=date(1871, 1, 1), max_value=date(2040, 12, 1)).map(
+    lambda d: date(d.year, d.month, monthrange(d.year, d.month)[1])
+)
+
+
+@given(end=MONTH_ENDS)
+def test_long_history_rules_cover_observed_publication_lags(end: date) -> None:
+    # Retrasos observados el 2026-12-02: French EE. UU. 26 días, internacional 19; AQR ≈ 185.
+    assert FRENCH_RULE.known_at(end) >= datetime.combine(
+        end + timedelta(days=26), time(23, 59), UTC
+    ) - timedelta(hours=1)
+    assert AQR_RULE.known_at(end).date() >= end + timedelta(days=185)
+    # Shiller: el dividendo interpolado nunca antes que el precio del mismo mes.
+    assert SHILLER_EARNINGS_RULE.known_at(end) > SHILLER_PRICE_RULE.known_at(end)
+    assert SHILLER_PRICE_RULE.known_at(end).date() > end
+
+
+@given(year=st.integers(min_value=1870, max_value=2030))
+def test_jst_never_known_before_release_or_year_end(year: int) -> None:
+    from inversion.providers.longhist import _year_end
+
+    known = max(JST_RELEASE, _year_end(year))
+    assert known >= JST_RELEASE
+    assert known > datetime(year, 12, 31, tzinfo=UTC)
+
+
+@given(day=DAYS)
+def test_gold_bar_known_after_utc_midnight_rollover(day: date) -> None:
+    # La barra diaria de divisas/oro de EODHD cierra hacia las 00:00 UTC del día siguiente.
+    assert price_known_at(day, EXCHANGES["FX"]) > datetime.combine(
+        day + timedelta(days=1), time(0, 0), UTC
+    )

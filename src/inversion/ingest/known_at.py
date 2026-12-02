@@ -157,6 +157,8 @@ EXCHANGES: dict[str, Exchange] = {
         Exchange("LS", "XLIS", "Europe/Lisbon", time(16, 35)),
         Exchange("SW", "XSWX", "Europe/Zurich", time(17, 30)),
         Exchange("US", "XNYS", "America/New_York", time(16, 0)),
+        # Divisas y oro de EODHD: la barra diaria va de 00:00 a 23:59 UTC (sin bolsa ni MIC).
+        Exchange("FX", "FX", "UTC", time(23, 59)),
     )
 }
 PRICE_MARGIN = timedelta(hours=3)

@@ -47,6 +47,9 @@ fred:
   - {code: GDP_REAL_US, fred_id: GDPC1, frequency: q, unit: "mm_usd_2017_encadenados"}
   - {code: TBILL3M_US, fred_id: DTB3, frequency: d, unit: "pct"}
   - {code: UST10Y_US, fred_id: DGS10, frequency: d, unit: "pct"}
+  # Marco alemán por USD, media mensual (1971-2001; la diaria DEXGEUS ya no existe en FRED). Pasa a
+  # EUR las series mensuales en USD antes de 1999 (fijo 1,95583 DEM/EUR). Es media, no fin de mes.
+  - {code: DEMUSD, fred_id: EXGEUS, frequency: m, unit: "dem_por_usd_media_mensual"}
 
 # Banco de España: tipo marginal de las subastas de Letras del Tesoro por plazo (tabla ti_1_4).
 # La fecha del fichero es la de EMISIÓN (la subasta es unos días antes). Ver docs/fuentes/bde.md.
@@ -74,3 +77,11 @@ eodhd:
     - {code: DAX, symbol: GDAXI.INDX, exchange: XETRA, currency: EUR, return_type: bruto}
     # FTSE 100: EODHD no ofrece índices FTSE en este plan (lista INDX, 2026-12-02).
     - {code: SP500, symbol: GSPC.INDX, exchange: US, currency: USD, return_type: precio}
+    # Índices de rentabilidad total (puente de los empalmes, hito 0.4).
+    - {code: SP500_TR, symbol: SP500TR.INDX, exchange: US, currency: USD, return_type: bruto}
+    - {code: EUROSTOXX50_NETO, symbol: SX5T.INDX, exchange: XETRA, currency: EUR, return_type: neto}
+    - {code: STOXX600_NETO, symbol: SXXR.INDX, exchange: XETRA, currency: EUR, return_type: neto}
+    - {code: IBEX35_TR, symbol: IBEXTR.INDX, exchange: MC, currency: EUR, return_type: bruto}
+    # Oro al contado en USD por onza. La barra diaria de divisas de EODHD va de 00:00 a 23:59 UTC:
+    # known_at = 23:59 UTC + 3 h (bolsa "FX" en known_at.py).
+    - {code: ORO_USD, symbol: XAUUSD.FOREX, exchange: FX, currency: USD, return_type: precio}

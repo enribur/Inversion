@@ -122,11 +122,16 @@ def eodhd_diario(
     return dg.MaterializeResult(metadata=metadata)
 
 
+LONG_HISTORY = frozenset({"french", "aqr", "shiller", "jst"})
+
+
 def _group(adapter: DatasetAdapter) -> str:
     if isinstance(adapter, EcbAdapter):
         return "ecb_fx" if adapter.kind == "fx" else "ecb_tipos_y_curvas"
     if adapter.provider == "fred":
         return "fred"
+    if adapter.provider in LONG_HISTORY:
+        return "series_largas"
     return "macro"
 
 
@@ -150,6 +155,8 @@ def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDe
         ("fred_diario", "fred", "0 7 * * 2-6"),
         # EODHD: cierres europeos (17:30 CET) con margen; unas 2-3 h de descarga.
         ("eodhd_diario", "eodhd", "0 23 * * 1-5"),
+        # Series largas (French, AQR, Shiller, JST): actualizaciones mensuales o más espaciadas.
+        ("series_largas_semanal", "series_largas", "0 9 * * 6"),
     ]
     paused = {f"{src}_diario" for src in ("fred", "eodhd") if missing_key(src)}
     return [
