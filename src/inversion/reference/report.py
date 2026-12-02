@@ -57,6 +57,9 @@ def _monthly(df: pl.DataFrame) -> pd.Series:
     return s
 
 
+FILLED: dict[str, int] = {}  # clase → meses empalmados después del lanzamiento del ETF
+
+
 def long_history_frame(
     engine: sa.Engine, reader: SqlPitReader, as_of: datetime
 ) -> tuple[pd.DataFrame, dict[str, date | None]]:
@@ -65,10 +68,15 @@ def long_history_frame(
         ids = instrument_ids(conn, [s for s in SYMBOLS.values()])
         blocked = blocked_sessions(conn, list(ids.values()))
     cols, launches = {}, {}
+    FILLED.clear()
     for key, cls in CLASSES.items():
         c = build_class(reader, as_of, cls, cfg.classes[cls], ids, blocked)
         cols[key] = _monthly(c.spliced)
         launches[key] = c.launch
+        if c.launch is not None:  # meses del ETF rellenados con la referencia (huecos)
+            FILLED[key] = c.spliced.filter(
+                (pl.col("month") >= c.launch) & (pl.col("quality_flag") != "ok")
+            ).height
     cols["cash"] = _monthly(eur_cash_monthly(reader, as_of))
     df = pd.DataFrame(cols).sort_index()
     return df[list(longrun.COLUMNS)], launches
@@ -332,7 +340,11 @@ def render(
     first_etf = max(d for d in launches.values() if d)
     L += [
         "",
-        f"**Sin periodos empalmados** (solo meses con los ETFs reales, desde {first_etf:%Y-%m}):",
+        f"**Desde el lanzamiento del último ETF** ({first_etf:%Y-%m}). No está libre de empalmes: los",
+        "meses en que el ETF no tiene rentabilidad fiable (huecos de precios, sesiones bloqueadas) se",
+        "rellenan con la referencia (auditoría 2026-12-02). Meses rellenados por clase: "
+        + ", ".join(f"{k} {v}" for k, v in FILLED.items())
+        + ".",
         "",
         "| Estrategia | CAGR | Volatilidad | Caída máxima | Sharpe |",
         "|---|---:|---:|---:|---:|",
