@@ -165,9 +165,9 @@ def run(
                 else:
                     pending[k] = (w, waited + 1, 0)
                 continue
-            if current is not None:
-                executed.setdefault(current, d)
             target = w * nav / last[k]
+            if current is not None and abs(target - qty[k]) * last[k] > 0.01:
+                executed.setdefault(current, d)  # solo operaciones reales, no de cantidad cero
             cash -= (target - qty[k]) * last[k]
             qty[k] = target
             del pending[k]
@@ -215,6 +215,8 @@ def compare(
     )
     if engine_exec is not None and ind_exec is not None:
         differ += sum(
-            1 for d in keys if d in engine_exec and d in ind_exec and engine_exec[d] != ind_exec[d]
+            1
+            for d in keys
+            if engine_exec.get(d) != ind_exec.get(d)  # también si solo opera uno
         )
     return max_pp, differ, len(keys)
