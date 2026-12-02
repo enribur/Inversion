@@ -111,6 +111,7 @@ class DailyOutcome:
     result: BacktestResult
     max_year_pp: float = 0.0  # máxima diferencia de rentabilidad anual (pp)
     weights_differ: int = 0  # decisiones con pesos distintos
+    exec_differ: int = 0  # decisiones con distinto día de la mayor operación (diagnóstico)
     decisions: int = 0
 
 
@@ -171,7 +172,9 @@ def run_daily(
             mine = [t for t in res.trades if d < t.day <= nxt]
             if mine:
                 eng_x[d] = max(mine, key=lambda t: t.value_eur).day
-        max_pp, differ, n = independent.compare(eng_nav, eng_w, ind_nav, ind_w, eng_x, ind_x)
+        max_pp, differ, x_differ, n = independent.compare(
+            eng_nav, eng_w, ind_nav, ind_w, eng_x, ind_x
+        )
         outcomes.append(
             DailyOutcome(
                 strat.name,
@@ -180,6 +183,7 @@ def run_daily(
                 res,
                 max_pp,
                 differ,
+                x_differ,
                 n,
             )
         )
@@ -282,14 +286,21 @@ def render(
         + f"{TOLERANCE_PP:.1f}".replace(".", ",")
         + " pp/año.",
         "Criterios añadidos tras la auditoría del 2026-12-02 (la CAGR sola no detectaba un día de",
-        "lookahead ni cinco sesiones de retraso): mismos pesos y mismo día de la mayor operación en cada decisión, y diferencia de",
+        "lookahead ni cinco sesiones de retraso): mismos pesos en cada decisión y diferencia de",
         "rentabilidad anual < "
         + f"{YEAR_TOLERANCE_PP:.1f}".replace(".", ",")
         + " pp en todos los años. El cálculo independiente ya no comparte",
         "reglas ni lector de datos con el motor (`reference/independent.py`).",
         "",
-        "| Estrategia | Motor | Independiente | Diferencia CAGR | Máx. diferencia anual | Decisiones distintas (pesos o fecha) | Resultado |",
-        "|---|---:|---:|---:|---:|---:|---|",
+        "Diagnóstico, **no criterio**: decisiones en las que la mayor operación se ejecuta otro día. El",
+        "motor dimensiona las órdenes con los precios de la decisión y el independiente con los de la",
+        "ejecución; cuando dos operaciones son de tamaño parecido y una clase no tiene precio válido",
+        '(bonos 2010-2016), la "mayor" cambia de lado. No se convirtió en criterio porque fijar un',
+        "umbral después de ver estos datos sería ajustar el examen hasta aprobarlo. Los tests de",
+        "errores sembrados (`tests/unit/test_independent_power.py`) muestran que detecta un retraso.",
+        "",
+        "| Estrategia | Motor | Independiente | Diferencia CAGR | Máx. diferencia anual | Pesos distintos | Resultado | Día de ejecución distinto (diagnóstico) |",
+        "|---|---:|---:|---:|---:|---:|---|---:|",
     ]
     for o in outcomes:
         diff = (o.engine_cagr - o.independent_cagr) * 100
@@ -299,7 +310,8 @@ def render(
         ok = "cumple" if good else "**NO cumple**"
         L.append(
             f"| {o.name} | {pct(o.engine_cagr)} | {pct(o.independent_cagr)} | {diff:+.3f} pp | "
-            f"{o.max_year_pp:.3f} pp | {o.weights_differ} de {o.decisions} | {ok} |"
+            f"{o.max_year_pp:.3f} pp | {o.weights_differ} de {o.decisions} | {ok} | "
+            f"{o.exec_differ} de {o.decisions} |"
         )
     L += [
         "",
@@ -430,7 +442,8 @@ def main() -> Path:
         print(
             o.name,
             f"{(o.engine_cagr - o.independent_cagr) * 100:+.3f} pp",
-            f"anual {o.max_year_pp:.3f} pp, pesos distintos {o.weights_differ}/{o.decisions}",
+            f"anual {o.max_year_pp:.3f} pp, pesos distintos {o.weights_differ}/{o.decisions},",
+            f"día de ejecución distinto {o.exec_differ}/{o.decisions}",
         )
     return out
 

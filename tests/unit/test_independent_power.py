@@ -36,8 +36,8 @@ def _flags(name: str, **seed: int) -> tuple[float, int]:
     closes, rates = _data()
     base_nav, base_w, base_x = independent.run(closes, rates, name, START, END, 1e5)
     nav, w, x = independent.run(closes, rates, name, START, END, 1e5, **seed)
-    max_pp, differ, _ = independent.compare(base_nav, base_w, nav, w, base_x, x)
-    return max_pp, differ
+    max_pp, w_differ, x_differ, _ = independent.compare(base_nav, base_w, nav, w, base_x, x)
+    return max_pp, w_differ + x_differ
 
 
 def _detected(name: str, **seed: int) -> bool:

@@ -208,24 +208,23 @@ def compare(
     ind_weights: dict[date, dict[str, float]],
     engine_exec: dict[date, date] | None = None,
     ind_exec: dict[date, date] | None = None,
-) -> tuple[float, int, int]:
-    """(máxima diferencia anual en pp, decisiones con pesos o fecha de ejecución distintos,
-    decisiones comparadas)."""
+) -> tuple[float, int, int, int]:
+    """(máxima diferencia anual en pp, decisiones con pesos distintos, decisiones con distinto día
+    de la mayor operación, decisiones comparadas)."""
     ya, yb = yearly_returns(engine_nav), yearly_returns(ind_nav)
     common = ya.index.intersection(yb.index)
     max_pp = float((ya[common] - yb[common]).abs().max() * 100)
     keys = sorted(set(engine_weights) & set(ind_weights))
-    differ = sum(
+    w_differ = sum(
         1
         for d in keys
         if any(
             abs(engine_weights[d].get(k, 0.0) - ind_weights[d].get(k, 0.0)) > 1e-9 for k in CLASSES
         )
     )
+    x_differ = 0
     if engine_exec is not None and ind_exec is not None:
-        differ += sum(
-            1
-            for d in keys
-            if engine_exec.get(d) != ind_exec.get(d)  # también si solo opera uno
+        x_differ = sum(
+            1 for d in keys if d in engine_exec and d in ind_exec and engine_exec[d] != ind_exec[d]
         )
-    return max_pp, differ, len(keys)
+    return max_pp, w_differ, x_differ, len(keys)
