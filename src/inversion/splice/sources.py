@@ -8,6 +8,7 @@ sin negociación) no se usan.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from datetime import date, datetime
 from typing import Protocol
 
@@ -137,14 +138,27 @@ def eur_cash_monthly(reader: PitReader, as_of: datetime) -> pl.DataFrame:
     )
 
 
-def instrument_returns(reader: PitReader, as_of: datetime, instrument_id: int) -> pl.DataFrame:
+def instrument_returns(
+    reader: PitReader,
+    as_of: datetime,
+    instrument_id: int,
+    blocked: frozenset[date] = frozenset(),
+) -> pl.DataFrame:
     """Rentabilidad total mensual de un instrumento: precio sin ajustar + splits + distribuciones.
 
     Diaria: r_d = (P_d·s_d + D_d) / P_{d−1} − 1 (s = acciones nuevas por antigua del split con ex
     ese día; D = distribución con ex ese día, reinvertida). Después se encadena por meses. Las
-    sesiones en cuarentena se saltan (el precio anterior válido sigue siendo la base).
+    sesiones en cuarentena se saltan (el precio anterior válido sigue siendo la base). Las
+    bloqueadas por los controles de calidad (`quality_issue`, hito 0.5) cortan la serie: se
+    descartan su mes y el de la siguiente sesión válida, para que ninguna rentabilidad cruce un dato
+    malo (un salto de unidad o un contrasplit no registrado reaparecería al día siguiente).
     """
     prices = _usable(reader.read("price_daily", as_of, filters={"instrument_id": instrument_id}))
+    blocked_months: set[date] = set()
+    blocked_sorted = sorted(blocked)
+    if blocked and not prices.is_empty():
+        blocked_months = {date(d.year, d.month, 1) for d in blocked}
+        prices = prices.filter(~pl.col("valid_from").is_in(list(blocked)))
     if prices.is_empty():
         return empty_monthly()
     splits = reader.read("corporate_action", as_of, filters={"instrument_id": instrument_id})
@@ -174,6 +188,11 @@ def instrument_returns(reader: PitReader, as_of: datetime, instrument_id: int) -
             pending_div += div_on.get(ex, 0.0)
             ev_idx += 1
         key = date(day.year, day.month, 1)
+        crosses_block = prev_day is not None and bisect_right(
+            blocked_sorted, prev_day
+        ) < bisect_left(blocked_sorted, day)
+        if crosses_block:
+            broken.add(key)
         if prev_day is not None and (day - prev_day).days > MAX_PRICE_GAP_DAYS:
             # Hueco de precios: la variación acumulada no se atribuye a un solo mes.
             broken.add(key)
@@ -186,5 +205,6 @@ def instrument_returns(reader: PitReader, as_of: datetime, instrument_id: int) -
     if not months:
         return empty_monthly()
     # El primer mes está incompleto (empieza a mitad) y los meses con huecos, también: se descartan.
+    broken |= blocked_months
     rows = [{"month": m, "ret": growth[m] - 1.0} for m in months[1:] if m not in broken]
     return pl.DataFrame(rows, schema=MONTHLY)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -33,6 +33,21 @@ def instrument_ids(conn: sa.Connection, symbols: list[str]) -> dict[str, int]:
         {"s": symbols},
     ).all()
     return {str(s): int(i) for s, i in rows}
+
+
+def blocked_sessions(conn: sa.Connection, ids: list[int]) -> dict[int, frozenset[date]]:
+    """Sesiones con incidencias de `bloqueo` (controles de calidad, hito 0.5) por instrumento."""
+    rows = conn.execute(
+        sa.text(
+            "SELECT entity, valid_from FROM quality_issue WHERE table_name = 'price_daily'"
+            " AND severity = 'bloqueo' AND entity = ANY(:ids)"
+        ),
+        {"ids": [str(i) for i in ids]},
+    ).all()
+    out: dict[int, set[date]] = {}
+    for entity, day in rows:
+        out.setdefault(int(entity), set()).add(day)
+    return {k: frozenset(v) for k, v in out.items()}
 
 
 def _pct(x: float) -> str:
@@ -150,7 +165,8 @@ def main(argv: list[str] | None = None) -> Path:
     reader = SqlPitReader(engine, metadata)
     with engine.connect() as conn:
         ids = instrument_ids(conn, [c.instrument for c in cfg.classes.values() if c.instrument])
-    splices = [build_class(reader, as_of, n, spec, ids) for n, spec in cfg.classes.items()]
+        blocked = blocked_sessions(conn, list(ids.values()))
+    splices = [build_class(reader, as_of, n, spec, ids, blocked) for n, spec in cfg.classes.items()]
     out = REPO_ROOT / "docs" / "calidad" / f"{as_of.date().isoformat()}_empalmes.md"
     out.write_text(render(splices, as_of) + manual_section(out))
     print(out)

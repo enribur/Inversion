@@ -179,6 +179,10 @@ def test_instrument_total_return_with_split_dividend_and_gap() -> None:
     assert by[date(2020, 2, 1)] == pytest.approx(51 * 2 / 100 * (50 + 1) / 51 - 1)
     assert date(2020, 6, 1) not in by  # tras el hueco el mes no tiene rentabilidad
     assert date(2020, 1, 1) not in by  # primer mes incompleto
+    # Una sesión bloqueada por los controles de calidad corta la serie: su mes se descarta.
+    blocked = instrument_returns(reader, KNOWN, 1, frozenset({date(2020, 2, 3)}))
+    assert date(2020, 2, 1) not in blocked["month"].to_list()
+    assert set(blocked["month"].to_list()) == set(by) - {date(2020, 2, 1)}
 
 
 def test_splice_does_not_see_data_known_after_as_of() -> None:

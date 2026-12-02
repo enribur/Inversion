@@ -279,10 +279,13 @@ del §4.2: el universo se filtrará en cada fecha con criterios aplicados entonc
 |---|---|
 | 1. Carga histórica completa | Hecho en todas las fuentes. El Tesoro se sustituyó por el Banco de España (0.3g) |
 | 2. Idempotencia | Hecho: segunda pasada sin filas nuevas en todas las fuentes |
-| 3. Incremental | BCE, Eurostat, INE y BdE comprobados con la ingesta diaria; **FRED y EODHD se comprueban con su primera ejecución programada** (EODHD hoy a las 23:00, FRED mañana a las 07:00) |
+| 3. Incremental | Hecho. BCE, Eurostat, INE y BdE con la ingesta diaria. FRED y EODHD lanzados a mano el 2026-12-02: FRED sin filas nuevas ni `known_at` futuros; EODHD (29.039 datasets) solo 5 correcciones del proveedor, con `known_at` = descarga, ninguna fila de la sesión abierta |
 | 4. Reproceso desde raw | Hecho: tests de integración por fuente; la base de datos coincide con un reproceso con el código actual (las filas erróneas retiradas también se filtran al reprocesar) |
 | 5. Regla de `known_at` documentada y testeada | Hecho: `docs/fuentes/*.md` y `tests/lookahead/` |
 | 6. Informe de cobertura | Hecho |
 | 7. CI en verde sin internet | Hecho |
 
-**Pendiente para cerrar el hito**: revisar mañana el resultado de las primeras ejecuciones programadas de EODHD y FRED.
+**Hito 0.3 cerrado** (2026-12-02). Incidencia en la comprobación: la ejecución de EODHD falló al final, en los índices,
+porque el contenedor de Dagster tenía el código anterior a la bolsa `FX` (oro y cripto, hito 0.4) y la configuración
+nueva. Se reconstruyeron los contenedores; **cada cambio de código exige reconstruirlos** (`docker compose up -d
+--build dagster-webserver dagster-daemon`).

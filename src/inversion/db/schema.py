@@ -290,6 +290,24 @@ ftt_eligibility = sa.Table(
     *_checks("ftt_eligibility"),
 )
 
+quality_issue = sa.Table(
+    "quality_issue",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column("check_name", sa.String(64), nullable=False),
+    sa.Column("table_name", sa.String(64), nullable=False),
+    sa.Column("entity", sa.String(128), nullable=False),  # instrument_id, index_code, par...
+    sa.Column("valid_from", sa.Date, nullable=False),
+    sa.Column("severity", sa.String(16), nullable=False),  # aviso | bloqueo
+    sa.Column("detail", sa.JSON, nullable=True),
+    sa.Column("detected_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.CheckConstraint("severity IN ('aviso', 'bloqueo')", name="ck_quality_issue_severity"),
+    sa.UniqueConstraint(
+        "check_name", "table_name", "entity", "valid_from", name="uq_quality_issue"
+    ),
+    sa.Index("ix_quality_issue_entity", "table_name", "entity"),
+)
+
 quality_event = sa.Table(
     "quality_event",
     metadata,

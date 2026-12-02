@@ -109,6 +109,7 @@ def build_class(
     name: str,
     spec: ClassSpec,
     instrument_ids: dict[str, int],
+    blocked: dict[int, frozenset[date]] | None = None,
 ) -> ClassSplice:
     """Empalme de una clase con los datos conocidos en `as_of` (solo meses cerrados)."""
     current = month_start(as_of.date())
@@ -120,7 +121,8 @@ def build_class(
     inst = empty_monthly()
     launch: date | None = None
     if spec.instrument and spec.instrument in instrument_ids:
-        inst = instrument_returns(reader, as_of, instrument_ids[spec.instrument]).filter(
+        iid = instrument_ids[spec.instrument]
+        inst = instrument_returns(reader, as_of, iid, (blocked or {}).get(iid, frozenset())).filter(
             pl.col("month") < current
         )
         if not inst.is_empty():
