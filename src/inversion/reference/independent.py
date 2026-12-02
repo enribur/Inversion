@@ -13,6 +13,8 @@ desde el texto del plan, con pandas:
   rentabilidades). Si falta una clase, todo en liquidez.
 - Tendencia: cada clase 1/3 si su rentabilidad del último año natural supera a la liquidez
   (media del tipo a un día publicado antes del día de decisión, × 365/365).
+- Ventas antes que compras, y las compras limitadas a la liquidez disponible (sin
+  apalancamiento).
 - La liquidez rinde el tipo a un día de la sesión anterior, sin negativos.
 
 Sin costes ni impuestos. Mide el motor y las reglas, no los datos.
@@ -154,6 +156,7 @@ def run(
             if not known.empty:
                 cash += cash * max(float(known.iloc[-1]), 0.0) / 100 * (d - prev).days / 365
         nav = cash + sum(q * last.get(k, 0.0) for k, q in qty.items())
+        ready = []
         for k in list(pending):
             w, waited, wait = pending[k]
             if wait > 0:
@@ -165,12 +168,16 @@ def run(
                 else:
                     pending[k] = (w, waited + 1, 0)
                 continue
-            target = w * nav / last[k]
-            if current is not None and abs(target - qty[k]) * last[k] > 0.01:
-                executed.setdefault(current, d)  # solo operaciones reales, no de cantidad cero
-            cash -= (target - qty[k]) * last[k]
-            qty[k] = target
+            ready.append((w * nav / last[k] - qty[k], k))
             del pending[k]
+        # Ventas primero; las compras no usan más liquidez de la que hay (sin apalancamiento).
+        for delta, k in sorted(ready):
+            if delta > 0:
+                delta = min(delta, max(cash, 0.0) / last[k])
+            if current is not None and abs(delta) * last[k] > 0.01:
+                executed.setdefault(current, d)  # solo operaciones reales, no de cantidad cero
+            cash -= delta * last[k]
+            qty[k] += delta
         nav_out[d] = cash + sum(q * last.get(k, 0.0) for k, q in qty.items())
         new_period = prev is None or (
             d.year != prev.year if name in ANNUAL else d.month != prev.month
