@@ -28,6 +28,7 @@ services:
       --backend-store-uri sqlite:////mlflow/mlflow.db
       --artifacts-destination /mlflow/artifacts
     ports:
-      - "127.0.0.1:5000:5000"
+      # 5000 lo ocupa el Receptor AirPlay de macOS: se publica en otro puerto del host.
+      - "127.0.0.1:${MLFLOW_PORT:-5050}:5000"
     volumes:
       - ${INVERSION_DATA_DIR:-./data}/mlflow:/mlflow

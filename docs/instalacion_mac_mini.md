@@ -38,9 +38,15 @@ Recomendado: `INVERSION_DATA_DIR` apuntando a un directorio fuera del repositori
 ```bash
 docker compose up -d      # PostgreSQL + TimescaleDB y MLflow (imágenes arm64)
 set -a; source .env; set +a
+docker compose exec -T db psql -U inversion -d inversion -c "CREATE DATABASE inversion_test;"  # una vez
 uv run alembic upgrade head
-uv run pytest -q          # con INVERSION_TEST_DATABASE_URL apuntando a una base de pruebas
+uv run pytest -q          # con INVERSION_TEST_DATABASE_URL apuntando a la base de pruebas
 ```
+
+- MLflow se publica en `127.0.0.1:5050` (`MLFLOW_PORT`): el puerto 5000 lo ocupa el Receptor AirPlay de macOS.
+- La base de pruebas debe ser distinta de la de producción: los tests de integración la vacían.
+- En Apple Silicon, Homebrew debe estar en `/opt/homebrew`. Un Homebrew de Intel en `/usr/local` no funciona
+  sin Rosetta, y sus binarios (p. ej., `openssl`) pueden tapar los del sistema en el `PATH`.
 
 Los contenedores tienen `restart: unless-stopped`. Configura el gestor de contenedores para arrancar
 al iniciar sesión (Docker Desktop/OrbStack lo permiten en sus ajustes; con Colima, un agente launchd).
