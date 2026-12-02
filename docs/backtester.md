@@ -33,8 +33,11 @@ Deflated Sharpe.
 | `liquidez` | Se queda en la cuenta como liquidez apartada: cuenta en el patrimonio, pero no se invierte |
 | `retirar` | Sale de la cartera hacia el titular: reduce el patrimonio y aparece como flujo positivo en la TIR |
 
-En las tres **tributa igual** (el IRPF grava el dividendo o el interés aunque no se reinvierta) y la rentabilidad
-de la estrategia (TWR) no cambia: lo que cambia es el patrimonio final y la TIR del inversor. Con ETFs de
+En las tres **tributa igual** (el IRPF grava el dividendo o el interés aunque no se reinvierta). El día del
+cobro el TWR no cambia, pero **después sí**: con `liquidez`, lo apartado no se invierte y lastra la rentabilidad
+(caso de la auditoría: 1,64 reinvirtiendo frente a 1,60 apartando, con el precio subiendo un 50 %). Compárense
+estrategias siempre con la misma política. (La versión anterior de este documento decía que el TWR no cambiaba:
+era falso; auditoría del 2026-12-02.) Con ETFs de
 acumulación no hay distribuciones: la elección solo importa con ETFs de distribución, acciones (Fase 6) y la
 remuneración de la liquidez.
 
@@ -69,6 +72,14 @@ movimiento del día), **retenciones de acciones extranjeras a 0 %**, vetos espur
 fracciones, splits que inflaban el spread estimado, intereses sobre dividendos recién cobrados, año del rendimiento
 (fecha ex), splits en pérdidas pendientes de la regla de los dos meses, cuarentena confundida con deslistado y
 acciones corporativas sin filtrar.
+
+Corregido tras la auditoría de la Fase 0 (2026-12-02, con test de regresión cada uno): órdenes pendientes
+reescaladas por un split el día de ejecución; la ejecución respeta la liquidez mínima, la reserva del IRPF y la
+liquidez apartada (antes solo `cash ≥ 0`); ventas forzosas hasta cubrir la liquidez negativa, revisadas cada
+sesión; el peso máximo recorta la orden en vez de vetarla siempre; la reserva del año en curso se calcula con el
+año anterior ya liquidado (en una copia); cada decisión sustituye las órdenes pendientes; €STR prevalece sobre
+EONIA en su solape; 400 días de precios previos al inicio para el spread estimado. Ver
+`docs/calidad/2026-12-02_auditoria.md`.
 
 Dudoso y sin cambiar (interpretación fiscal o efecto pequeño; revisar antes de la Fase 6):
 - La regla de los dos meses se evalúa sobre el neto de cada venta, no lote a lote.

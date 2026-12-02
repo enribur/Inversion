@@ -70,3 +70,11 @@ cumplen (diferencia máxima 0,062 pp/año). Las ocho comprobaciones de comportam
 ficha oficial: ±0,17 pp; renta variable frente a MSCI: ±1,6 pp en años sueltos, explicado como desfase horario
 (sin comprobar con datos diarios); oro: un solo año publicado. Aclaración de la ventana diaria (un año natural y
 volatilidad realizada) hecha antes de ver rentabilidades, documentada en el informe.
+
+### Auditoría (2026-12-02)
+
+La auditoría de la Fase 0 encontró que el test de no-lookahead de la tendencia era vacío y que el cálculo
+independiente compartía código con el motor y no tenía potencia para detectar un lookahead de un día. Ambos
+corregidos; tras rehacerlos, motor e independiente deciden los mismos pesos en las 589 decisiones. El empalme de
+bonos ignoraba el rodamiento por la curva: la historia larga sube 0,2-0,5 pp de CAGR. Detalle en
+`docs/calidad/2026-12-02_auditoria.md`; informe regenerado en `docs/calidad/2026-12-02_referencia.md`.
