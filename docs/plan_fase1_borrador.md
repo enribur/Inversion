@@ -1,13 +1,13 @@
-# Plan de la Fase 1 — Asignación de activos (BORRADOR, revisión 2)
+# Plan de la Fase 1 — Asignación de activos (BORRADOR, revisión 3)
 
-**Estado:** borrador pendiente de aprobación del titular (2026-12-02). No se escribe código de esta fase hasta que se apruebe.
+**Estado:** borrador pendiente de aprobación del titular (2026-12-02). La Fase 0 está cerrada. No se escribe código de esta fase hasta que se apruebe.
 
 **Referencias:**
 - `docs/diseno.md`: §7 (validación), §12 (puerta), §15.1 (objetivo y pérdida máxima del −25 %) y §18 (capa de asignación).
 - `config/risk_limits.yaml`: límites exteriores provisionales del perfil moderado.
 - `docs/calidad/2026-12-02_auditoria.md`.
 
-**Cambios respecto a la revisión 1:** al final del documento, en "Qué cambió y por qué".
+**Cambios:** al final del documento, en "Qué cambió y por qué" (revisión 3 y revisión 2).
 
 ## 0. Objetivo y puerta
 
@@ -20,8 +20,9 @@
    - Las dos salidas son válidas.
 2. **Modelo de riesgo:** validado con un backtest del VaR/ES (Kupiec y Christoffersen) sobre datos diarios de 2010 a 2026.
 3. **Registro:**
-   - Todo ensayo queda registrado en MLflow.
-   - Cada ensayo cuenta para el Deflated Sharpe y la PBO, ya implementados (hito 0.9).
+   - Todo ensayo pasa por el registro obligatorio del hito 0.9 (MLflow más el registro que solo admite altas).
+   - La familia `fase1_asignacion` se declara en `config/familias.yaml` en un commit anterior al primer ensayo. Los tres perfiles eligen de la misma rejilla, así que comparten familia y contador.
+   - Se publican el Deflated Sharpe y la PBO, con N bruto y efectivo. En esta fase informan; no deciden (decide la regla de §3).
 
 **Escalón D1 (señales tácticas):** sale de esta fase. Motivo en §5.
 
@@ -79,6 +80,15 @@ Con rentabilidades esperadas prudentes, el problema queda casi reducido a una so
 - **(b)** En el bootstrap, la probabilidad de caer más del 25 % en 10 años es ≤ 5 %.
 
 **Elección:** entre las candidatas que cumplen ambas, la de mayor crecimiento mediano neto de costes e impuestos.
+
+**Lo que esto implica (para no engañarnos):**
+- Con rentabilidades esperadas declaradas, más renta variable siempre da más crecimiento esperado, mientras la prima sea positiva. La elección será casi siempre **la mezcla con más riesgo que cabe en las restricciones**. Eso es lo que se busca: la pregunta real es cuánto riesgo cabe.
+- **Sensibilidad preregistrada:** con primas del 2 %, el 3,5 % y el 5 %, la elección no debería moverse más de un punto de la rejilla. Si se mueve más, se declara y se elige la de la prima más baja.
+
+**Cómo se simula cada candidata** (si no, el riesgo sale subestimado):
+- **Con tu política real:** aportación mensual, una orden por aportación al ETF más alejado de su peso y sin ventas. Los pesos derivan con el mercado, y la caída se mide sobre la cartera que de verdad tendrías, no sobre una rebalanceada cada mes.
+- **España no se optimiza:** la fija el titular (§2.7). Se simula con el 10 % de la renta variable, con sensibilidad al 0 % y al 15 %.
+- **El oro, al 10 % fijo** si no aparecen datos desde 1971 (decisión 4).
 
 **Alternativas de control** (también preregistradas):
 - 40/60 (renta variable / bonos);
@@ -172,9 +182,12 @@ El titular fija el peso de España según la recomendación del sistema, que deb
 
 ## 3. Fuera de muestra
 
-- **Mitades cruzadas:** se elige con 1980-2002 y se evalúa en 2003-2026, y al revés. Las dos mitades son regímenes muy distintos (tipos que bajan desde el 15 % frente a tipos cercanos a cero), así que también se mide si la elección es estable.
-- **Reserva:** los últimos 3 años, evaluados una sola vez.
-- **Regla de decisión:** la estratégica se adopta solo si gana a la mejor alternativa simple en las dos mitades, por más margen del que da el azar (bootstrap de la diferencia) y sin una probabilidad de caída peor.
+Con las rentabilidades declaradas (§2.1), lo que se elige con la historia es el **riesgo**. Así que lo que hay que comprobar fuera de muestra es que **el límite de caída se cumple**, no que la mezcla gane más.
+
+- **Mitades cruzadas para el riesgo:** se elige con el riesgo de 1980-2002 y se comprueba la caída de esa mezcla en 2003-2026, y al revés. Las dos mitades son regímenes muy distintos: tipos que bajan desde el 15 % frente a tipos cercanos a cero, y bonos que protegen frente a 2022, cuando no protegieron. Si la mezcla elegida con una mitad incumple su límite en la otra, se toma la más prudente de las dos.
+- **Estabilidad:** las dos mitades no deberían elegir mezclas que se diferencien en más de 10 pp de renta variable. Si se diferencian más, se declara que la historia no basta para afinar y se elige la más prudente.
+- **Sin reserva intacta (corrección de la revisión 2):** la revisión 2 reservaba los últimos 3 años, pero ya se vieron en el informe 0.8. No hay datos sin mirar. **La prueba fuera de muestra de verdad será el paper trading** de las fases siguientes, y se declara así.
+- **Regla de decisión frente a las alternativas simples:** la estratégica se adopta solo si gana a la mejor alternativa simple que cumple el mismo límite, por más margen del que da el azar (bootstrap de la diferencia), sin una probabilidad de caída peor. **Expectativa previa:** el informe 0.8 dio una PBO de 0,43 entre las estrategias de referencia. Lo más probable es que gane una mezcla simple, y eso es un resultado válido.
 
 ## 4. Tu caso: 100 € iniciales y 250 € al mes
 
@@ -208,20 +221,16 @@ Esto pesa más que cualquier optimización:
 
 | Hito | Contenido |
 |---|---|
-| **0.9** (cierre de la Fase 0) | Registro en MLflow obligatorio dentro del motor y del simulador; contador de intentos por familia; Deflated Sharpe y PBO; naturaleza `estimacion` en la ingesta de AQR y de las curvas ajustadas; coste proporcional a la rotación en la historia larga; impacto de mercado (modelarlo o corregir el plan) |
 | 1.1 | Datos: oro desde 1971 si hay una fuente fiable; IBEX empalmado si entra España; comprobación de las clases |
-| 1.2 | Simulador: bootstrap desmediado con rentabilidades esperadas declaradas, costes e IRPF; validado frente al motor diario |
-| 1.3 | Preregistro de la rejilla, las restricciones, las alternativas y la regla de decisión; ejecución con mitades cruzadas |
+| 1.2 | Simulador mensual: bootstrap desmediado por bloques con rentabilidades declaradas, tu política de aportaciones sin ventas, costes e IRPF. Registra cada ensayo con el `tracker` del hito 0.9. Validado frente al motor diario en el periodo con ETFs (misma política, diferencia de CAGR < 0,25 pp y de caída máxima < 2 pp: la diferencia mensual frente a diaria es esperable y se fija antes de ejecutar) |
+| 1.3 | Preregistro (commit antes de ejecutar): rejilla, restricciones, primas, alternativas, regla de decisión y familia en `config/familias.yaml`. Ejecución con mitades cruzadas |
 | 1.4 | Tu caso: frecuencia de compra, número de ETFs, ETFs frente a fondos (si se aprueba) |
 | 1.5 | Modelo de riesgo y backtest del VaR/ES |
 | 1.6 | Informe y revisión de la puerta |
 
 ## 8. Decisiones del titular
 
-0. **Cierre de la Fase 0.**
-   - **Propuesta:** hacer el hito 0.9 dentro de la Fase 0, no en la Fase 1.
-   - La regla del proyecto es no empezar una fase sin cerrar la anterior, y "todo ensayo cuenta para el Deflated Sharpe" era condición de la puerta.
-   - En la revisión 1 te propuse lo contrario; me equivoqué.
+0. **Cierre de la Fase 0 — decidido (2026-12-02):** hito 0.9 hecho y Fase 0 cerrada.
 1. **Límites exteriores:**
    - **Propuesta:** los de los tres perfiles de §2.5. En el moderado, la renta variable pasa del 30-60 % actual al 30-50 %.
    - El resto se queda como en `config/risk_limits.yaml`: bonos 0-60 %, oro 0-15 %, liquidez 5-70 %.
@@ -249,7 +258,20 @@ Esto pesa más que cualquier optimización:
    - **Propuesta:** la mejor alternativa simple de §2.3 con tus mismas restricciones (banda de España incluida si se mantiene), neta de costes e impuestos.
    - Es el benchmark que pide §14 para que la comparación sea justa.
 
-## Qué cambió y por qué (frente a la revisión 1)
+## Qué cambió y por qué (revisión 3, tras el hito 0.9)
+
+| Revisión 2 | Revisión 3 | Motivo |
+|---|---|---|
+| Fuera de muestra: elegir y evaluar el crecimiento en mitades cruzadas | Comprobar fuera de muestra que se cumple el **límite de caída** | Con rentabilidades declaradas, lo que se elige con la historia es el riesgo; evaluar el crecimiento histórico reintroducía el sesgo de los bonos de §2.1 |
+| Reserva de los últimos 3 años | Sin reserva; la prueba real es el paper trading | Esos años ya se vieron en el informe 0.8: no eran una reserva |
+| Simulación sin política de rebalanceo explícita | Con tu política real (aportaciones, sin ventas) | Una cartera rebalanceada cada mes cae menos que la que tendrías: subestimaba el riesgo |
+| España dentro de la optimización (implícito) | Fija por el titular, con sensibilidad 0-15 % | Decisión 3 |
+| Sin decir que la elección será "el máximo riesgo que cabe" | Dicho, con sensibilidad a la prima | Transparencia: el resultado no depende de afinar la prima |
+| Validación del simulador sin tolerancia | Tolerancia fijada antes de ejecutar | Evitar ajustar el criterio a posteriori |
+| Familias sin concretar | `fase1_asignacion`, declarada antes del primer ensayo | Registro del hito 0.9 |
+| — | Expectativa previa: probablemente gane una mezcla simple | PBO de 0,43 en el informe 0.8 |
+
+## Qué cambió y por qué (revisión 2, frente a la revisión 1)
 
 | Revisión 1 | Revisión 2 | Motivo |
 |---|---|---|

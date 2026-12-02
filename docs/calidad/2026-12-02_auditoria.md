@@ -111,6 +111,8 @@ Sin hallazgos. Las claves no aparecen en el historial de git, en los ficheros ra
 | 2. 100 % de variables con test de no-lookahead; CI en verde | Tests rehechos en la auditoría y test nuevo del impacto. Suite local con integración: todo en verde | Cumple, si la CI del push sale en verde |
 | 3. Reconciliado con vectorbt (< 0,1 pp) y 10 casos a mano | −0,017 pp con datos reales; 33 casos a mano. Repetido y registrado en `validacion_motor` | Cumple |
 | 4. Referencias frente a un cálculo independiente; crisis coherentes | Pesos idénticos en 589 decisiones, CAGR ≤ 0,016 pp, anual ≤ 0,19 pp; 8 comprobaciones de comportamiento | Cumple |
-| 5. Todo ensayo en MLflow desde el primer día | Desde el hito 0.9 es imposible ejecutar sin registro. Los runs de los hitos 0.6 y 0.7 se perdieron; se repitieron con registro | **Cumple desde ahora, no desde el primer día**: decide el titular |
+| 5. Todo ensayo en MLflow desde el primer día | Desde el hito 0.9 es imposible ejecutar sin registro. Los runs de los hitos 0.6 y 0.7 se perdieron; se repitieron con registro | **Cumple desde ahora, no desde el primer día**: aceptado por el titular |
 
 Pendientes que no bloquean la Fase 1 (asignación entre 5 ETFs): los de la Fase 6 (acciones) y los de datos, listados arriba.
+
+**Decisión del titular (2026-12-02): Fase 0 cerrada**, aceptando el matiz de la condición 5.

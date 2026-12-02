@@ -11,6 +11,8 @@ todas las fases posteriores.
 
 ## 0. Objetivo y puerta de salida
 
+**Estado: cerrada el 2026-12-02** (revisión de la puerta en `docs/calidad/2026-12-02_auditoria.md`).
+
 Disponer de datos point-in-time fiables de las clases de activo, una API PIT única, controles de calidad, tests
 de no-lookahead y un backtester event-driven multiactivo con costes y fiscalidad española, validado con
 estrategias de referencia conocidas.
