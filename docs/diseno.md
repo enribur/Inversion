@@ -767,7 +767,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 
 1. Presupuesto de datos (E1 recomendado: ~1.000-2.500 €/año).
 2. ~~Valor inicial de la pérdida máxima~~ → **decidido: perfil moderado, −25 %** (2026-12-01). Pendiente: si se usa algún modo por reglas además del manual (§15.1.1).
-3. Capital orientativo (para la capacidad y los costes fijos) y porcentaje inicial para la Fase 5.
+3. Capital orientativo (para la capacidad y los costes fijos) y porcentaje inicial para la Fase 5. Indicado por el titular (2026-12-02): unos 100 € al inicio y 200-300 €/mes si los resultados acompañan; IRPF individual. Con estas cantidades domina la comisión mínima por orden (backtester, hito 0.6).
 4. Confirmación de bróker (IBKR) y de divisa base (EUR).
 5. Benchmark oficial (propuesta: 30 % IBEX 35 con dividendos + 70 % MSCI World neto, en EUR, ajustado al punto medio de la banda).
 6. Si la banda de España es una restricción personal firme o una hipótesis a validar.
@@ -778,6 +778,13 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 11. Límites exteriores por clase de activo del sistema multiactivo (§18.3) y asignación estratégica inicial. ~~ETFs frente a fondos~~ → **decidido: solo IBKR con ETFs** (§18.5).
 12. Si las Fases 7, 8 y 9 avanzan en paralelo tras cerrar la Fase 6 (§12).
 13. Límites definitivos de los bloques discrecionales (§19.3; los actuales son provisionales).
+14. **Operativa intradía o de mayor frecuencia** (propuesta del titular, 2026-12-02): fuera del alcance actual
+    (horizonte de meses a años). Se valorará si el proyecto funciona y el capital crece, con estas condiciones
+    mínimas: (a) capital suficiente para que comisiones y spread no dominen; (b) una ventaja demostrada después de
+    costes e impuestos (regla de los dos meses incluida), con backtest propio sobre datos intradía PIT y Deflated
+    Sharpe que cuente todos los intentos; (c) bloque aparte con límite de riesgo propio, como el de criptomonedas
+    (§17), nunca mezclado con el núcleo; (d) paper trading propio antes de dinero real; (e) no antes de cerrar la
+    Fase 5. Tener más capital abarata los costes, pero no crea ventaja, y el impacto de mercado aumenta con el tamaño.
 
 ---
 
