@@ -1,7 +1,7 @@
 """Diagnósticos previos a la Fase 1 (familia `fase1_diagnostico`), solo sobre el 60/40 ya visto.
 
-1. Caída máxima de la rentabilidad (TWR) frente a la caída del patrimonio en euros con 100 € iniciales
-   y 250 €/mes, empezando en distintas fechas.
+1. Caída máxima de la rentabilidad (TWR) frente a la caída del patrimonio en euros con 100 €
+   iniciales y 250 €/mes, empezando en distintas fechas.
 2. Deriva del peso de la renta variable con la política sin ventas (cada aportación al activo más
    alejado de su peso), objetivo 60/40, a 10 y 20 años.
 """
@@ -42,10 +42,11 @@ def drift(df: pd.DataFrame, start: pd.Timestamp, months: int) -> float:
     d = df[df.index >= start].iloc[:months]
     rv, bo = 60.0, 40.0
     peak = 0.6
-    for _, row in d.iterrows():
+    for i, (_, row) in enumerate(d.iterrows()):
         rv *= 1 + row["rv"]
         bo *= 1 + row["bonos"]
-        peak = max(peak, rv / (rv + bo))
+        if i >= 36:  # los primeros meses, con 100 € de partida, cada aportación desequilibra
+            peak = max(peak, rv / (rv + bo))
         if rv / (rv + bo) < 0.6:
             rv += 250
         else:
