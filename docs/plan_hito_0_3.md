@@ -194,4 +194,4 @@ Cada paso termina con sus tests en verde y un commit.
 | 0.3e | Código listo; **pendiente de la clave de FRED** | Adaptador ALFRED con todos los vintages y cargador `load_vintages` (versiones con `known_at` propio, reescrituras como `quality_event`). Tests con fixtures en verde. Sin clave, se abstiene y su programación queda en pausa. Ver `docs/fuentes/fred.md` |
 | 0.3f | Pendiente de la suscripción a EODHD | |
 | 0.3g | Hecho (2026-12-02) | Letras del Tesoro desde el **Banco de España** (tipo marginal por plazo, 1987-2026), la alternativa que preveía el plan: el Excel del Tesoro tiene años erróneos y no incluye 2026. Ver `docs/fuentes/bde.md` |
-| 0.3h | En parte | Informe de cobertura preliminar en `docs/calidad/2026-12-02_cobertura.md` |
+| 0.3h | En parte | Informe de cobertura preliminar (`docs/calidad/2026-12-02_cobertura.md`), `docs/fuentes/*.md`, ADR 0002 y guía de instalación. Falta completar con FRED y EODHD |

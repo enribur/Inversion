@@ -42,7 +42,8 @@ docker compose exec -T db psql -U inversion -d inversion -c "CREATE DATABASE inv
 docker compose exec -T db psql -U inversion -d inversion -c "CREATE DATABASE dagster;"         # una vez
 uv run alembic upgrade head
 docker compose up -d --build      # construye la imagen de Dagster y arranca todos los servicios
-uv run python -m inversion.ingest.cli ecb --full   # primera carga completa del BCE (después, Dagster)
+uv run python -m inversion.ingest.cli all --full   # primera carga completa (BCE, Eurostat, INE, BdE y FRED si hay clave)
+uv run python -m inversion.quality.report          # informe de cobertura en docs/calidad/
 uv run pytest -q          # con INVERSION_TEST_DATABASE_URL apuntando a la base de pruebas
 ```
 
