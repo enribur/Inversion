@@ -19,6 +19,9 @@ class Execution(StrEnum):
 class OrderPolicy(StrEnum):
     APORTACIONES = "aportaciones"  # solo compra con la liquidez disponible; nunca vende
     COMPLETO = "completo"  # vende y compra hasta los pesos objetivo, con banda
+    # Plan de la Fase 1, revisión 4: compra como "aportaciones" y vende solo lo que supera su
+    # objetivo en más de la banda, hasta volver a él (con lo obtenido compra lo más rezagado).
+    APORTACIONES_CON_BANDA = "aportaciones_con_banda"
 
 
 class IncomePolicy(StrEnum):
@@ -44,7 +47,7 @@ class BacktestConfig(FrozenModel):
     tariff: Tariff = Tariff.FIJA
     min_order_eur: float = Field(default=0.0, ge=0)  # por debajo se acumula liquidez
     max_orders_per_rebalance: int = Field(default=1, ge=1)
-    rebalance_band: float = Field(default=0.05, ge=0)  # solo política "completo"
+    rebalance_band: float = Field(default=0.05, ge=0)  # "completo" y "aportaciones_con_banda"
     fractional: bool = False  # IBKR no admite fracciones por API: solo como opción manual
     min_liquidity: float = Field(default=0.0, ge=0, lt=1)
     max_weight_per_instrument: float = Field(default=1.0, gt=0, le=1)

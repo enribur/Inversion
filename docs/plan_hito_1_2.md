@@ -1,6 +1,6 @@
-# Plan del hito 1.2 — Simulador de asignación (BORRADOR, revisión 2)
+# Plan del hito 1.2 — Simulador de asignación (revisión 2, APROBADO)
 
-**Estado:** pendiente de aprobación del titular (2026-12-02). Los cambios frente a la revisión 1 están al final.
+**Estado:** aprobado por el titular (2026-12-02) y ejecutado; ver §12. Los cambios frente a la revisión 1 están al final.
 **Referencia:** `docs/plan_fase1.md` §2 (revisión 4) y §7; `docs/plan_hito_1_1.md` §6.
 
 **Objetivo:** una herramienta que, para una mezcla de clases (por ejemplo, 40/40/10/10), genere miles de trayectorias posibles de 10 años con tu forma real de invertir. Para cada mezcla da:
@@ -124,7 +124,7 @@ Si alguna prueba falla, no se ajusta la tolerancia: se busca la causa y se decla
 | La liquidez de IBKR no rinde con menos de 10.000 € | Simulada así; el fondo monetario se compara en el hito 1.4 |
 | La correlación entre bonos y acciones cambia de signo según la época | El bootstrap mezcla las dos épocas, y 2022 está entre los escenarios |
 | Las rentabilidades esperadas son una predicción | Tres primas; la elección no debería moverse más de un punto de la rejilla |
-| La fiscalidad simplificada | Comparada con el motor, que la aplica entera (tolerancia del 10 %) |
+| La fiscalidad simplificada | Comparada con el motor, que la aplica entera (tolerancia: 0,2 % del patrimonio final, §7) |
 | Ver resultados de mezclas nuevas antes de fijar las reglas | Solo 60/40 y cartera permanente en este hito |
 
 ## 11. Fuera de este hito
@@ -132,6 +132,22 @@ Si alguna prueba falla, no se ajusta la tolerancia: se busca la causa y se decla
 - La rejilla de candidatas y la elección (hito 1.3).
 - Frecuencia de compra, número de ETFs y fondos indexados (hito 1.4).
 - Modelo de riesgo y VaR (hito 1.5).
+
+## 12. Notas de ejecución (2026-12-02)
+
+Desviaciones frente a lo aprobado, todas por fallos encontrados al ejecutar; **ninguna tolerancia se ha tocado**:
+
+1. **IRPF por lotes FIFO, no coste medio (§3.5).** El plan suponía que la diferencia sería pequeña. Con una compra al mes por trayectoria, los lotes caben en una matriz (trayectoria, mes, clase) y vender los más antiguos es una suma acumulada: FIFO exacto y vectorizado, como el motor y la ley. Sigue en 4 s por mezcla.
+2. **El motor no respetaba la liquidez objetivo de la mezcla.** Con una sola orden por aportación invertía toda la liquidez por encima del mínimo del 5 % en la clase más rezagada. La cartera permanente (25 % de liquidez) quedaba con un 5 %, vendía 124 veces por banda y pagaba 2.090 € de IRPF frente a 823 € del simulador: la primera prueba **falló**. Corregido en `APORTACIONES_CON_BANDA`: se guarda máx(liquidez mínima, 1 − suma de pesos). **La política antigua `APORTACIONES` tiene el mismo fallo**; no la he cambiado porque alteraría las variantes "titular" ya publicadas del informe 0.8 de la cartera permanente. Queda pendiente de tu decisión.
+3. **El margen diario-mensual se mide con 100.000 € y sin aportaciones (§4).** Con 100 € iniciales, la comisión mínima de 3 € hunde el TWR de los primeros meses. La peor caída mensual de la cartera permanente salía en 2011, por comisiones, y achicaba el margen.
+4. **Periodo de validación:** de 2010-10 a 2026-11, como dice el plan; el oro (4GLD) y los bonos (SXRP) tienen precios desde 2008 y 2010-01.
+5. **Una sola escala del IRPF en el simulador** (la vigente el año del cálculo; en la validación, la de 2016). El motor aplica la de cada año. Con bases por debajo de 50.000 € coinciden los tramos usados.
+6. **Límite de grupo:** el techo del 50 % es de toda la renta variable (global + España), así que la política acepta límites de grupo además de los de cada clase. La banda de España dentro de la renta variable (0-15 %) no se simula: España tiene peso fijo y su deriva es pequeña.
+7. **Las mezclas de validación se simulan sin límites exteriores.** El 60/40 ya pasa el techo del 50 %; los límites rigen para las candidatas del hito 1.3.
+8. **Margen:** las caídas diarias de las dos mezclas son de marzo de 2020. El margen resulta grande (≈ 10 pp con un 60 % de renta variable) y domina la probabilidad de superar el límite. En crisis lentas la diferencia diaria-mensual es mucho menor. Se informa con y sin margen; **cómo aplicarlo es una decisión tuya antes del preregistro del hito 1.3.**
+9. **Calibración (§7b):** las ventanas de 10 años se solapan; el intervalo usa como n las ventanas sin solape (≈ 5,4). Es muy ancho y solo detectaría un generador muy desviado.
+
+Resultados: `docs/calidad/2026-12-02_simulador.md`.
 
 ## Qué cambió y por qué (frente a la revisión 1)
 

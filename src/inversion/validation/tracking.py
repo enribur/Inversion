@@ -80,6 +80,21 @@ class SinRegistro:
         result.warnings.append(f"ejecución sin registro de ensayo: {self.motivo}")
         return None
 
+    def record_series(
+        self,
+        *,
+        configuracion: str,
+        variante: str | None,
+        params: Mapping[str, Any],
+        metrics: Mapping[str, float],
+        returns: pd.Series,
+        notes: str = "",
+        extra_tags: Mapping[str, str] | None = None,
+    ) -> str | None:
+        """Sin registro: no devuelve identificador (quien llama lo deja como aviso)."""
+        del configuracion, variante, params, metrics, returns, notes, extra_tags
+        return None
+
 
 class MlflowTracker:
     def __init__(

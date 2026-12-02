@@ -1,0 +1,257 @@
+"""Política del titular mes a mes, vectorizada sobre trayectorias (docs/plan_hito_1_2.md §3).
+
+Cada mes, en este orden (como el motor diario: aportación y decisión al inicio del mes, ejecución
+y rentabilidad del mes después):
+1. Junio: se paga el IRPF del año anterior. Si falta liquidez, se vende de la clase más grande.
+2. Aportación (`initial` el primer mes, `monthly` los demás).
+3. Venta por banda: la clase que supera su objetivo en más de `band`, o su límite exterior (propio o
+   de su grupo), se vende hasta el objetivo.
+4. Una compra: toda la liquidez invertible a la clase más por debajo de su objetivo. Invertible =
+   liquidez − máx(liquidez mínima, objetivo de liquidez) × patrimonio − IRPF reservado.
+5. Rentabilidad del mes; distribuciones (España) a la liquidez; intereses de la liquidez (IBKR).
+
+IRPF por lotes FIFO, como exige la ley y aplica el motor: cada mes hay a lo sumo una compra por
+trayectoria, así que los lotes son una matriz (trayectoria, mes, clase) y vender los más antiguos
+es una suma acumulada. (La revisión 2 del plan proponía coste medio; la validación frente al motor
+mostró que con precios al alza infravalora el IRPF: 844 € frente a 2.090 € en la cartera
+permanente.) Base del ahorro anual = máx(ganancias realizadas netas, 0) +
+máx(distribuciones + intereses, 0): sin compensación entre las dos (la ley la limita al 25 %), sin
+arrastre de pérdidas y sin regla de los dos meses. Declarado: algo más pesimista.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from numpy.typing import NDArray
+
+Array = NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class CashRule:
+    """Intereses de IBKR (`config/costes.yaml`): máx(€STR − diferencial, 0) sobre la liquidez que
+    pasa del umbral, prorrateado si el patrimonio es menor que `full_nav`."""
+
+    threshold: float = 10_000.0
+    full_nav: float = 100_000.0
+    spread: float = 0.005
+
+
+@dataclass(frozen=True)
+class PolicySpec:
+    targets: Array  # (K,) pesos objetivo de las clases con riesgo; liquidez = 1 − suma
+    band: float = 0.075
+    caps: Array | None = None  # (K,) límite exterior de cada clase; None = sin límite
+    # Límites exteriores de grupos (p. ej. renta variable = global + España ≤ 50 %): si el grupo los
+    # supera, cada miembro por encima de su objetivo se vende hasta él.
+    group_caps: tuple[tuple[tuple[int, ...], float], ...] = ()
+    min_liquidity: float = 0.05
+    initial: float = 100.0
+    monthly: float = 250.0
+    commission_rate: float = 0.0005
+    commission_min: float = 3.0
+    half_spread_bp: Array | None = None  # (K,) medio spread + slippage en pb
+    distribution_yield: Array | None = None  # (K,) distribución anual (tributa cada año)
+    taxes: bool = True
+    scale: tuple[tuple[float | None, float], ...] = ((6000.0, 0.19), (50000.0, 0.21), (None, 0.23))
+    cash_rule: CashRule = field(default_factory=CashRule)
+
+
+@dataclass(frozen=True)
+class SimResult:
+    nav: Array  # (P, M+1) patrimonio a fin de cada mes; columna 0 = antes de empezar
+    twr: Array  # (P, M) rentabilidad mensual sin el efecto de las aportaciones
+    contributed: Array  # (P, M+1)
+    taxes_paid: Array  # (P,)
+    costs: Array  # (P,)
+    final_net: Array  # (P,) patrimonio tras vender todo y pagar el IRPF pendiente y latente
+    negative_cash_months: Array  # (P,) meses con liquidez negativa tras pagar el IRPF
+
+
+def tax_on(base: Array, scale: tuple[tuple[float | None, float], ...]) -> Array:
+    """Escala progresiva del ahorro, vectorizada. Bases negativas: 0 (sin arrastre)."""
+    b = np.maximum(base, 0.0)
+    tax = np.zeros_like(b)
+    lower = 0.0
+    for upper, rate in scale:
+        top = b if upper is None else np.minimum(b, upper)
+        tax += np.maximum(top - lower, 0.0) * rate
+        if upper is None:
+            break
+        lower = upper
+    return tax
+
+
+def base(gain: Array, income: Array) -> Array:
+    """Base del ahorro sin compensación entre ganancias y rendimientos (simplificación prudente)."""
+    out: Array = np.maximum(gain, 0.0) + np.maximum(income, 0.0)
+    return out
+
+
+def simulate(
+    returns: Array,  # (P, M, K) rentabilidades mensuales de las clases con riesgo
+    spec: PolicySpec,
+    cash_rate: Array | float,  # tipo anual de la liquidez (€STR): escalar, (M,) o (P, M)
+    start_month: int = 1,  # mes natural del primer mes simulado (para el pago de junio)
+    initial_values: Array | None = None,  # (K,) estado inicial (escenarios de crisis)
+    initial_cash: float = 0.0,
+) -> SimResult:
+    p, m, k = returns.shape
+    tg = np.asarray(spec.targets, dtype=float)
+    cash_target = 1.0 - tg.sum()
+    if cash_target < -1e-9:
+        raise ValueError("los pesos objetivo suman más de 1")
+    keep_share = max(spec.min_liquidity, cash_target)
+    caps = np.ones(k) if spec.caps is None else np.asarray(spec.caps, dtype=float)
+    hs = np.zeros(k) if spec.half_spread_bp is None else np.asarray(spec.half_spread_bp) / 1e4
+    dy = np.zeros(k) if spec.distribution_yield is None else np.asarray(spec.distribution_yield)
+    cr = np.asarray(cash_rate, dtype=float)
+    rate = np.broadcast_to(cr[None, :] if cr.ndim == 1 else cr, (p, m))
+
+    # Lotes: unidades y coste por unidad, con precio índice 1 al empezar. Lote 0 = estado inicial.
+    price = np.ones((p, k))
+    units = np.zeros((p, m + 1, k))
+    unit_cost = np.zeros((p, m + 1, k))
+    if initial_values is not None:
+        units[:, 0, :] = np.asarray(initial_values, dtype=float)
+        unit_cost[:, 0, :] = 1.0
+
+    def values() -> Array:
+        out: Array = units.sum(1) * price
+        return out
+
+    v = values()
+    cash = np.full(p, float(initial_cash))
+    year_gain = np.zeros(p)  # ganancias realizadas del año en curso
+    year_income = np.zeros(p)  # distribuciones e intereses del año en curso
+    due = np.zeros(p)  # IRPF del año anterior, se paga en junio
+    taxes_paid = np.zeros(p)
+    costs = np.zeros(p)
+    negative = np.zeros(p)
+    nav = np.zeros((p, m + 1))
+    nav[:, 0] = v.sum(1) + cash
+    twr = np.zeros((p, m))
+    contributed = np.zeros((p, m + 1))
+    rows = np.arange(p)
+
+    def commission(amount: Array) -> Array:
+        return np.where(
+            amount > 0, np.maximum(spec.commission_min, spec.commission_rate * amount), 0.0
+        )
+
+    def sell_class(j: int, amount: Array) -> None:
+        """Vende `amount` (EUR de valor; 0 = nada) de la clase j, lotes más antiguos primero."""
+        nonlocal cash, year_gain, costs, v
+        held = v[:, j]
+        amount = np.clip(amount, 0.0, held)
+        q = amount / price[:, j]
+        lots = units[:, :, j]
+        cum = np.cumsum(lots, axis=1)
+        left = np.maximum(cum - q[:, None], 0.0)
+        new = np.diff(left, axis=1, prepend=0.0)
+        cost_sold = ((lots - new) * unit_cost[:, :, j]).sum(1)
+        units[:, :, j] = new
+        spread = amount * hs[j]
+        comm = commission(amount)
+        proceeds = amount - spread - comm
+        year_gain += np.where(amount > 0, proceeds - cost_sold, 0.0)
+        cash += proceeds
+        costs += spread + comm
+        v = values()
+
+    def sell(idx: NDArray[np.intp], amount: Array) -> None:
+        for j in np.unique(idx):
+            sell_class(int(j), np.where(idx == j, amount, 0.0))
+
+    month = start_month
+    for t in range(m):
+        # 1. IRPF del año anterior en junio.
+        if spec.taxes and month == 6:
+            cash -= due
+            taxes_paid += due
+            due = np.zeros(p)
+            short = cash < 0
+            if short.any():
+                negative += short
+                biggest = np.argmax(v, axis=1)
+                need = np.where(short, -cash / (1 - hs[biggest]) + spec.commission_min, 0.0)
+                sell(biggest, need)
+        # 2. Aportación.
+        flow = spec.initial if t == 0 else spec.monthly
+        cash += flow
+        contributed[:, t + 1] = contributed[:, t] + flow
+        # Base del TWR: patrimonio del mes anterior + aportación. El IRPF pagado en junio cuenta
+        # como pérdida, no como salida de dinero, igual que en el motor diario.
+        start_nav = nav[:, t] + flow
+        # 3. Venta por banda o por límite exterior.
+        total = v.sum(1) + cash
+        w = np.divide(v, total[:, None], out=np.zeros_like(v), where=total[:, None] > 0)
+        over = (w > tg + spec.band + 1e-12) | (w > caps + 1e-12)
+        for members, cap in spec.group_caps:
+            idx = list(members)
+            breach = w[:, idx].sum(1) > cap + 1e-12
+            over[:, idx] |= breach[:, None] & (w[:, idx] > tg[idx])
+        for j in range(k):
+            if over[:, j].any():
+                amount = np.where(over[:, j], (w[:, j] - tg[j]) * total, 0.0)
+                sell_class(j, amount)
+        # 4. Una compra a la clase más rezagada.
+        total = v.sum(1) + cash
+        reserve = due + (tax_on(base(year_gain, year_income), spec.scale) if spec.taxes else 0.0)
+        investable = cash - keep_share * total - reserve
+        deficit = tg * total[:, None] - v
+        deficit[:, tg <= 0] = -np.inf
+        jb = np.argmax(deficit, axis=1)
+        ok = (investable > 0) & (deficit[rows, jb] > 0)
+        amount = np.where(ok, investable - commission(investable), 0.0)
+        amount = np.maximum(amount, 0.0)
+        comm = commission(amount)
+        spread = amount * hs[jb]
+        bought = (amount - spread) / price[rows, jb]
+        units[rows, t + 1, jb] += bought
+        unit_cost[rows, t + 1, jb] = np.divide(
+            amount + comm, bought, out=np.zeros_like(bought), where=bought > 0
+        )
+        cash -= amount + comm
+        costs += spread + comm
+        v = values()
+        # 5. Rentabilidad, distribuciones e intereses.
+        nav_before = v.sum(1) + cash
+        price *= 1.0 + returns[:, t, :]
+        v = values()
+        dist = v * dy / 12.0
+        price *= 1.0 - dy / 12.0  # la distribución sale del valor (el precio cae ex-cupón)
+        v = values()
+        income = dist.sum(1)
+        cash += income
+        r_cash = np.maximum(rate[:, t] - spec.cash_rule.spread, 0.0)
+        share = np.minimum(1.0, np.maximum(nav_before, 0.0) / spec.cash_rule.full_nav)
+        interest = r_cash * np.maximum(cash - spec.cash_rule.threshold, 0.0) * share / 12.0
+        cash += interest
+        income += interest
+        year_income += income
+        nav[:, t + 1] = v.sum(1) + cash
+        twr[:, t] = np.divide(nav[:, t + 1], start_nav, out=np.ones(p), where=start_nav > 0) - 1.0
+        # Cierre del año: la base se convierte en IRPF a pagar en junio.
+        if month == 12:
+            if spec.taxes:
+                due = due + tax_on(base(year_gain, year_income), spec.scale)
+            year_gain = np.zeros(p)
+            year_income = np.zeros(p)
+        month = month % 12 + 1
+
+    basis = (units * unit_cost).sum(axis=(1, 2))
+    unrealized = year_gain + v.sum(1) - basis
+    latent = tax_on(base(unrealized, year_income), spec.scale) if spec.taxes else np.zeros(p)
+    final_net = nav[:, -1] - due - latent
+    return SimResult(nav, twr, contributed, taxes_paid, costs, final_net, negative)
+
+
+def max_drawdown(twr: Array) -> Array:
+    """Caída máxima del índice de rentabilidad (TWR) de cada trayectoria, desde el inicio."""
+    idx = np.cumprod(1.0 + twr, axis=1)
+    idx = np.concatenate([np.ones((twr.shape[0], 1)), idx], axis=1)
+    peak = np.maximum.accumulate(idx, axis=1)
+    return (idx / peak - 1.0).min(axis=1)

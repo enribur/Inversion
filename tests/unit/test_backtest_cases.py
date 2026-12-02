@@ -519,3 +519,62 @@ def test_affordable_qty_always_terminates() -> None:
     assert affordable_qty(0.000001, 0.00001, cost, fractional=True) == 0.0
     assert affordable_qty(10, 260.0, lambda q: q * 50.0 + 3, fractional=False) == 5
     assert affordable_qty(10.5, -1.0, cost, fractional=True) == 0.0  # liquidez negativa
+
+
+# --- 14. Aportaciones con banda (plan de la Fase 1, revisión 4) -----------------------------------
+
+
+def _band_case(price_after: float) -> BacktestResult:
+    days = weekdays(date(2023, 1, 2), date(2023, 3, 31))
+    m = Market(
+        info={1: etf(1), 2: etf(2)},
+        bars={1: stepped(days, {days[20]: price_after}, 10.0), 2: stepped(days, {}, 10.0)},
+    )
+    plan = {days[0]: {1: 0.5, 2: 0.5}, days[30]: {1: 0.5, 2: 0.5}}
+    return run(
+        m,
+        Scripted(plan),
+        order_policy=OrderPolicy.APORTACIONES_CON_BANDA,
+        rebalance_band=0.075,
+        max_orders_per_rebalance=2,
+        fractional=True,
+        costs=False,
+    )
+
+
+def test_case_14a_inside_band_never_sells() -> None:
+    # 1 sube a 12: pesa 600 / 1100 = 54,5 %, 4,5 pp sobre el objetivo (< 7,5): no se vende.
+    res = _band_case(12.0)
+    assert all(t.side > 0 for t in res.trades)
+
+
+def test_case_14b_outside_band_sells_back_to_target_and_buys_the_laggard() -> None:
+    # 1 sube a 15: pesa 750 / 1250 = 60 %, 10 pp sobre el objetivo → vende 0,10 × 1250 = 125 €
+    # (8,3333 títulos, ganancia 8,3333 × 5 = 41,67 €). Con lo obtenido compra 2, apartando antes el
+    # IRPF de esa ganancia (19 % = 7,92 €) y con el margen del 0,1 % de `affordable_qty`:
+    # (125 − 7,9167) × 0,999 / 10 = 11,6966 títulos.
+    res = _band_case(15.0)
+    sale = next(t for t in res.trades if t.side < 0)
+    assert sale.iid == 1 and sale.qty == pytest.approx(125 / 15, abs=1e-5)
+    assert sale.realized_gain == pytest.approx(125 / 15 * 5, abs=1e-3)
+    rebuy = [t for t in res.trades if t.side > 0 and t.iid == 2 and t.day >= sale.day]
+    tax = 0.19 * 125 / 15 * 5
+    assert rebuy[-1].qty == pytest.approx((125 - tax) * 0.999 / 10, abs=1e-4)
+    # Impuesto latente: el 19 % de toda la ganancia, vendida (41,67) y sin vender (41,67 × 5).
+    assert res.latent_tax == pytest.approx(0.19 * (50 * 5), abs=1e-3)
+
+
+def test_case_14c_band_policy_keeps_target_cash() -> None:
+    # Objetivo 75 % en un ETF y 25 % de liquidez: compra 750 € (menos la holgura), no 1000.
+    days = weekdays(date(2023, 1, 2), date(2023, 1, 31))
+    m = Market(info={1: etf(1)}, bars={1: stepped(days, {}, 10.0)})
+    res = run(
+        m,
+        Scripted({days[0]: {1: 0.75}}),
+        order_policy=OrderPolicy.APORTACIONES_CON_BANDA,
+        rebalance_band=0.075,
+        fractional=True,
+        costs=False,
+    )
+    assert res.trades[0].qty == pytest.approx(75.0, abs=1e-5)
+    assert res.records[-1].cash == pytest.approx(250.0, abs=1e-3)

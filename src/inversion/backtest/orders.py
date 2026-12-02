@@ -5,6 +5,10 @@ invertible el instrumento más por debajo de su peso, como máximo `max_orders_p
 órdenes y cada una de al menos `min_order_eur`. Si ninguna llega al mínimo, se acumula liquidez.
 
 Política "completo": vende lo que supera su peso en más de la banda y compra lo que falta.
+
+Política "aportaciones con banda" (plan de la Fase 1, revisión 4): vende como "completo" lo que
+supera su peso en más de la banda, hasta el objetivo, y compra como "aportaciones" (sin banda en las
+compras), con la liquidez invertible más lo obtenido en la venta.
 """
 
 from __future__ import annotations
@@ -53,9 +57,16 @@ def make_orders(
     cost_buffer: float,  # holgura por orden para comisión y spread
 ) -> list[Order]:
     orders: list[Order] = []
-    keep = cfg.min_liquidity * nav + reserve
+    keep_share = cfg.min_liquidity
+    if cfg.order_policy is OrderPolicy.APORTACIONES_CON_BANDA:
+        # La liquidez objetivo de la mezcla (1 − suma de pesos, p. ej. el 25 % de la cartera
+        # permanente) también se guarda: con una sola orden, si no, toda la liquidez invertible iría
+        # a la clase más rezagada (validación del hito 1.2). "aportaciones" conserva su conducta
+        # anterior para no cambiar resultados ya publicados; ver docs/plan_hito_1_2.md §12.
+        keep_share = max(keep_share, 1.0 - sum(targets.values()))
+    keep = keep_share * nav + reserve
     investable = cash - keep
-    if cfg.order_policy is OrderPolicy.COMPLETO:
+    if cfg.order_policy in (OrderPolicy.COMPLETO, OrderPolicy.APORTACIONES_CON_BANDA):
         for iid in sorted(set(values) | set(targets)):
             w = values.get(iid, 0.0) / nav if nav > 0 else 0.0
             excess = w - targets.get(iid, 0.0)

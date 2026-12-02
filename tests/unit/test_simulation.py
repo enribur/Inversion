@@ -1,0 +1,335 @@
+"""Simulador de asignación (hito 1.2): política calculada a mano y bootstrap."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, date, datetime
+
+import numpy as np
+import pandas as pd
+import polars as pl
+import pytest
+
+from inversion.backtest.config import load_tax, tax_on
+from inversion.pit.api import FramePitReader
+from inversion.simulation.bootstrap import block_indices, demeaned, paths
+from inversion.simulation.inputs import CLASSES, Expectations, History, latest_rates
+from inversion.simulation.policy import PolicySpec, max_drawdown, simulate
+from inversion.simulation.policy import tax_on as tax_on_vec
+from inversion.simulation.run import (
+    Margin,
+    Mix,
+    Scenario,
+    scenario_returns,
+    simulate_mix,
+    stress_start,
+    summarize,
+    synthetic_returns,
+)
+from inversion.simulation.validate import drawdown_of, month_end
+
+NO_COST = {"commission_rate": 0.0, "commission_min": 0.0, "taxes": False, "min_liquidity": 0.0}
+
+
+def _r(*months: list[float]) -> np.ndarray:
+    return np.array([list(months)], dtype=float)  # (1, M, K)
+
+
+def test_flat_prices_without_costs_keep_value_and_zero_twr() -> None:
+    spec = PolicySpec(targets=np.array([0.6, 0.4]), monthly=250.0, **NO_COST)
+    res = simulate(np.zeros((3, 24, 2)), spec, cash_rate=0.02)
+    assert np.allclose(res.nav[:, -1], 100 + 23 * 250)
+    assert np.allclose(res.twr, 0.0)
+
+
+def test_single_order_goes_to_laggard_then_band_sale_rebalances() -> None:
+    # Mes 0: 1000 € a la clase 0 (empate: la primera). Mes 1: pesa 100 % > 50 + 7,5 → vende 500
+    # y compra 500 de la clase 1.
+    spec = PolicySpec(targets=np.array([0.5, 0.5]), initial=1000.0, monthly=0.0, **NO_COST)
+    res = simulate(_r([0.0, 0.0], [0.0, 0.0]), spec, cash_rate=0.0)
+    assert res.nav[0, -1] == pytest.approx(1000.0)
+    spec2 = PolicySpec(targets=np.array([0.5, 0.5]), initial=1000.0, monthly=0.0, **NO_COST)
+    # Si la clase 0 sube un 10 % en el mes 1 (ya rebalanceado 50/50): 550/1050 = 52,4 % < 57,5 %.
+    res2 = simulate(_r([0.0, 0.0], [0.1, 0.0], [0.0, 0.0]), spec2, cash_rate=0.0)
+    assert res2.nav[0, -1] == pytest.approx(1050.0)
+
+
+def test_outer_cap_forces_sale_inside_band() -> None:
+    # Objetivo 45 % con techo 50 %: tras subir, pesa ~51 % (< 52,5 %) → vende por el techo.
+    spec = PolicySpec(
+        targets=np.array([0.45, 0.55]),
+        caps=np.array([0.50, 1.0]),
+        initial=1000.0,
+        monthly=0.0,
+        half_spread_bp=np.array([10.0, 10.0]),  # el spread de la venta deja rastro en los costes
+        **{**NO_COST},
+    )
+    base = simulate(_r([0.0, 0.0], [0.0, 0.0], [0.0, 0.0]), spec, cash_rate=0.0)
+    up = simulate(_r([0.0, 0.0], [0.0, 0.0], [0.28, 0.0], [0.0, 0.0]), spec, cash_rate=0.0)
+    assert up.costs[0] > base.costs[0]  # hubo una venta extra por el techo
+
+
+def test_realized_gain_taxed_and_paid_next_june() -> None:
+    # Enero 2026: 1000 € a la clase 0; sube un 50 %; en febrero vende hasta el 50 % (750 €, ganancia
+    # 250 €). IRPF 19 % = 47,5 €, pagado en junio de 2027 (mes 18 desde enero).
+    spec = PolicySpec(
+        targets=np.array([0.5, 0.5]),
+        initial=1000.0,
+        monthly=0.0,
+        commission_rate=0.0,
+        commission_min=0.0,
+        min_liquidity=0.0,
+    )
+    months = [[0.5, 0.0]] + [[0.0, 0.0]] * 18
+    res = simulate(np.array([months]), spec, cash_rate=0.0, start_month=1)
+    assert res.taxes_paid[0] == pytest.approx(0.19 * 250.0)
+    assert res.nav[0, -1] == pytest.approx(1500.0 - 0.19 * 250.0)
+
+
+def test_distribution_is_cash_and_taxable_income() -> None:
+    spec = PolicySpec(
+        targets=np.array([1.0]),
+        initial=1200.0,
+        monthly=0.0,
+        distribution_yield=np.array([0.12]),
+        commission_rate=0.0,
+        commission_min=0.0,
+        min_liquidity=0.0,
+    )
+    res = simulate(np.zeros((1, 1, 1)), spec, cash_rate=0.0, start_month=1)
+    assert res.nav[0, -1] == pytest.approx(1200.0)  # 12 € pasan de la clase a la liquidez
+    assert res.final_net[0] == pytest.approx(1200.0 - 0.19 * 12.0)
+
+
+def test_ibkr_pays_nothing_below_threshold() -> None:
+    spec = PolicySpec(targets=np.array([0.0]), initial=9000.0, monthly=0.0, **NO_COST)
+    res = simulate(np.zeros((1, 12, 1)), spec, cash_rate=0.04)
+    assert res.nav[0, -1] == pytest.approx(9000.0)
+
+
+def test_commission_minimum_applies_per_order() -> None:
+    spec = PolicySpec(targets=np.array([1.0]), initial=100.0, monthly=0.0, taxes=False,
+                      min_liquidity=0.0)  # fmt: skip
+    res = simulate(np.zeros((1, 1, 1)), spec, cash_rate=0.0)
+    assert res.costs[0] == pytest.approx(3.0)  # máx(3 €, 0,05 % × 97 €)
+
+
+def test_vector_tax_matches_engine_scale() -> None:
+    scale, _ = load_tax().scale(2026)
+    bases = np.array([-100.0, 0.0, 5000.0, 6000.0, 30000.0, 250000.0, 400000.0])
+    expected = [tax_on(max(b, 0.0), scale) for b in bases]
+    assert np.allclose(tax_on_vec(bases, scale), expected)
+
+
+def test_max_drawdown() -> None:
+    twr = np.array([[0.1, -0.5, 0.2, 0.0]])
+    assert max_drawdown(twr)[0] == pytest.approx(-0.5)
+
+
+def test_blocks_are_consecutive_and_reproducible() -> None:
+    a = block_indices(500, 50, 120, 12, 24, seed=7)
+    b = block_indices(500, 50, 120, 12, 24, seed=7)
+    assert np.array_equal(a, b) and a.min() >= 0 and a.max() < 500
+    steps = np.diff(a, axis=1)
+    runs = (steps != 1).sum(axis=1)  # saltos = número de bloques − 1
+    assert (runs <= 120 // 12).all() and (runs >= 120 // 24 - 1).all()
+
+
+def test_demeaned_median_matches_declared_and_keeps_correlation() -> None:
+    rng = np.random.default_rng(3)
+    common = rng.normal(0, 0.03, 600)
+    hist = np.column_stack(
+        [np.expm1(0.01 + common + rng.normal(0, 0.02, 600)), np.expm1(-0.002 + 0.5 * common)]
+    )
+    adj = demeaned(hist, np.array([0.05, 0.02]))
+    assert np.allclose(np.log1p(adj).mean(axis=0) * 12, np.log1p([0.05, 0.02]))
+    assert np.corrcoef(adj, rowvar=False)[0, 1] == pytest.approx(
+        np.corrcoef(hist, rowvar=False)[0, 1], abs=1e-3
+    )
+    idx = block_indices(600, 4000, 120, 12, 24, seed=1)
+    growth = np.expm1(np.log1p(paths(adj, idx)).sum(axis=1))  # (P, K) a 10 años
+    median = np.median(growth, axis=0)
+    assert median == pytest.approx(np.array([1.05, 1.02]) ** 10 - 1, rel=0.08)
+
+
+def test_group_cap_sells_equity_members_above_target() -> None:
+    # Parte de 400 / 50 / 550 € (objetivos 40 / 5 / 55 %, techo del grupo de renta variable 50 %).
+    # Global y España suben un 30 %: 520 + 65 = 585 de 1135 = 51,5 % > 50 %, aunque ninguna supera
+    # su banda (45,8 % < 47,5 %; 5,7 % < 12,5 %) → ambas se venden hasta su objetivo. Al subir otro
+    # 50 % el mes siguiente, la cartera con el techo gana menos.
+    def run(caps: tuple[tuple[tuple[int, ...], float], ...]) -> float:
+        spec = PolicySpec(
+            targets=np.array([0.40, 0.05, 0.55]),
+            group_caps=caps,
+            initial=0.0,
+            monthly=0.0,
+            **NO_COST,
+        )
+        months = [[0.3, 0.3, 0.0], [0.5, 0.5, 0.0]]
+        res = simulate(
+            np.array([months]), spec, cash_rate=0.0, initial_values=np.array([400.0, 50.0, 550.0])
+        )
+        return float(res.nav[0, -1])
+
+    capped, free = run((((0, 1), 0.50),)), run(())
+    # Con techo: mes 2 en 454 / 56,75 / 624,25 → 454 × 1,5 + 56,75 × 1,5 + 624,25 = 1390,375.
+    assert capped == pytest.approx(1390.375)
+    assert free == pytest.approx(520 * 1.5 + 65 * 1.5 + 550)  # 1427,5
+
+
+def test_fifo_sells_oldest_lots_first() -> None:
+    # Octubre: 1000 € en cada clase (lote 0, precio 1). Sube la 0 un 100 % y la 1 un 200 %.
+    # Noviembre: aporta 1000 → compra la 0 (déficit 1000) a precio 2: lote 1 = 500 unidades a 2.
+    # La 1 cae un 90 %. Diciembre: aporta 1000; la 0 pesa 3000 / 4300 = 69,8 % > techo 65 % → vende
+    # hasta el 50 %: 850 € = 425 unidades, todas del lote 0 (coste 425) → ganancia 425 (con coste
+    # medio, 1,333 por unidad, sería 283,33). IRPF 19 % = 80,75 €, pagado en junio.
+    spec = PolicySpec(
+        targets=np.array([0.5, 0.5]),
+        band=0.5,
+        caps=np.array([0.65, 1.0]),
+        initial=0.0,
+        monthly=1000.0,
+        commission_rate=0.0,
+        commission_min=0.0,
+        min_liquidity=0.0,
+    )
+    months = [[1.0, 2.0], [0.0, -0.9]] + [[0.0, 0.0]] * 7
+    res = simulate(
+        np.array([months]), spec, cash_rate=0.0, start_month=10,
+        initial_values=np.array([1000.0, 1000.0]),
+    )  # fmt: skip
+    assert res.taxes_paid[0] == pytest.approx(0.19 * 425.0)
+
+
+# --- No-lookahead de las rentabilidades esperadas -------------------------------------------------
+
+
+def _rates_reader(poison: bool) -> FramePitReader:
+    def frame(rows: list[dict[str, object]]) -> pl.DataFrame:
+        return pl.DataFrame(
+            [{**r, "naturaleza": "hecho", "quality_flag": "ok", "valid_to": None} for r in rows]
+        )
+
+    early = datetime(2026, 1, 2, tzinfo=UTC)
+    late = datetime(2026, 6, 2, tzinfo=UTC)
+    estr = [
+        {"rate_code": "ESTR", "valid_from": date(2026, 1, 1), "rate_pct": 2.0, "known_at": early}
+    ]
+    curve = [
+        {"curve_code": "EA_ALL", "tenor_months": 60, "valid_from": date(2026, 1, 1),
+         "yield_pct": 3.0, "known_at": early},
+    ]  # fmt: skip
+    if poison:  # datos posteriores a la fecha del cálculo, con valores absurdos
+        estr.append({"rate_code": "ESTR", "valid_from": date(2026, 6, 1), "rate_pct": 50.0,
+                     "known_at": late})  # fmt: skip
+        curve.append({"curve_code": "EA_ALL", "tenor_months": 60, "valid_from": date(2026, 6, 1),
+                      "yield_pct": 60.0, "known_at": late})  # fmt: skip
+    return FramePitReader({"risk_free_rate": frame(estr), "yield_curve": frame(curve)})
+
+
+def test_expectations_ignore_data_known_after_as_of() -> None:
+    as_of = datetime(2026, 3, 1, tzinfo=UTC)
+    clean = latest_rates(_rates_reader(False), as_of)
+    poisoned = latest_rates(_rates_reader(True), as_of)
+    assert clean == poisoned == pytest.approx((0.02, 0.03))
+    # Y sí los ve cuando ya se conocen.
+    assert latest_rates(_rates_reader(True), datetime(2026, 7, 1, tzinfo=UTC)) == pytest.approx(
+        (0.5, 0.6)
+    )
+
+
+def test_expectations_abstain_without_data() -> None:
+    with pytest.raises(ValueError, match="me abstengo"):
+        latest_rates(FramePitReader({}), datetime(2026, 3, 1, tzinfo=UTC))
+
+
+def test_declared_returns_per_class() -> None:
+    drag = {"rv": 0.002, "es": 0.005, "bonos": 0.0015, "oro": 0.003}
+    ann = Expectations(estr=0.02, bond_yield=0.03, premium=0.035).annual(drag)
+    assert ann == pytest.approx([0.019 + 0.035 - 0.002, 0.019 + 0.035 - 0.005, 0.0285, 0.016])
+
+
+# --- Escenarios de crisis, margen y rapidez ------------------------------------------------------
+
+
+def _history(n: int = 600, seed: int = 5) -> History:
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("1972-10-01", periods=n, freq="MS")
+    rets = pd.DataFrame(rng.normal(0.005, 0.03, (n, 4)), index=idx, columns=list(CLASSES))
+    rate = pd.Series(0.03, index=idx)
+    return History(rets, rate, 0, dict.fromkeys(CLASSES, 0.0))
+
+
+def test_scenarios_reproduce_history_and_gold_as_cash() -> None:
+    h = _history()
+    sc = Scenario("t", "1973-01", "1974-12")
+    rets, rate = scenario_returns(h, sc)
+    assert rets.shape == (24, 4)
+    assert np.allclose(rets, h.returns.loc["1973-01":"1974-12", list(CLASSES)].to_numpy())
+    gold, _ = scenario_returns(h, Scenario("t", "1973-01", "1974-12", gold_as_cash=True))
+    assert np.allclose(gold[:, CLASSES.index("oro")], rate / 12)
+    assert np.allclose(np.delete(gold, CLASSES.index("oro"), 1), np.delete(rets, 3, 1))
+
+
+def test_synthetic_scenario_totals() -> None:
+    r, _ = synthetic_returns(0.02)
+    total = np.prod(1 + r, axis=0) - 1
+    assert total[CLASSES.index("rv")] == pytest.approx(-0.55)
+    assert total[CLASSES.index("es")] == pytest.approx(-0.55)
+    assert total[CLASSES.index("bonos")] == pytest.approx(-0.15)
+
+
+def test_stress_starts_at_band_edge_without_passing_the_cap() -> None:
+    spec = PolicySpec(targets=np.zeros(4), group_caps=(((0, 1), 0.50),))
+    v0, c0 = stress_start(Mix("m", {"rv": 0.36, "es": 0.04, "bonos": 0.5}), spec, 30_000.0)
+    assert v0[:2].sum() == pytest.approx(0.475 * 30_000)  # 40 % + 7,5 pp
+    assert v0[0] / v0[1] == pytest.approx(9.0)  # España sigue siendo el 10 % de la renta variable
+    assert v0.sum() + c0 == pytest.approx(30_000)
+    v1, _ = stress_start(Mix("m", {"rv": 0.45, "es": 0.05, "bonos": 0.45}), spec, 30_000.0)
+    assert v1[:2].sum() == pytest.approx(0.50 * 30_000)  # 50 + 7,5 pasaría el techo del 50 %
+
+
+def test_margin_line_never_negative_and_applied_to_every_drawdown() -> None:
+    m = Margin.through([(0.25, 0.04), (0.6, 0.09)])
+    assert m(0.6) == pytest.approx(0.09) and m(0.25) == pytest.approx(0.04)
+    assert Margin(0.2, -0.05)(0.0) == 0.0
+    res = simulate(np.full((50, 24, 4), 0.0), PolicySpec(targets=np.array([0.6, 0, 0.4, 0]),
+                                                         **NO_COST), cash_rate=0.0)  # fmt: skip
+    mix = Mix("60_40", {"rv": 0.6, "bonos": 0.4})
+    out = summarize(res, mix, "12-24", m, 0.25, 24)
+    assert out.drawdown_pct["p50"] == pytest.approx(-0.09)  # caída 0 + margen
+
+
+def test_measured_margin_uses_daily_minimum() -> None:
+    days = pd.bdate_range("2020-01-01", "2020-04-30")
+    s = pd.Series(1.0, index=days)
+    s.loc["2020-03-16":"2020-03-20"] = (
+        0.8  # caída diaria del 20 % que se recupera antes de fin de mes
+    )
+    s.loc["2020-03-31"] = 0.95
+    assert drawdown_of(s) == pytest.approx(-0.2)
+    assert drawdown_of(month_end(s)) == pytest.approx(-0.05)
+
+
+def test_ten_thousand_paths_under_thirty_seconds() -> None:
+    h = _history()
+    mix = Mix("60_40", {"rv": 0.6, "bonos": 0.4})
+    spec = PolicySpec(targets=mix.vector())
+    t = time.perf_counter()
+    res = simulate_mix(h, np.array([0.05, 0.05, 0.03, 0.02]), 0.02, mix, spec)
+    assert time.perf_counter() - t < 30
+    assert res.nav.shape == (10_000, 121)
+    again = simulate_mix(h, np.array([0.05, 0.05, 0.03, 0.02]), 0.02, mix, spec)
+    assert np.array_equal(res.nav, again.nav)  # semilla fija
+
+
+def test_same_paths_for_every_mix() -> None:
+    h = _history()
+    a = Mix("a", {"rv": 0.6, "bonos": 0.4})
+    b = Mix("b", {"rv": 0.3, "bonos": 0.7})
+    ann = np.array([0.05, 0.05, 0.03, 0.02])
+    ra = simulate_mix(h, ann, 0.0, a, PolicySpec(targets=a.vector(), **NO_COST), n_paths=200)
+    rb = simulate_mix(h, ann, 0.0, b, PolicySpec(targets=b.vector(), **NO_COST), n_paths=200)
+    # Con los mismos meses, la mezcla con más renta variable gana más donde la renta variable
+    # supera a los bonos: la diferencia sale de la mezcla, no del azar.
+    assert np.corrcoef(ra.nav[:, -1], rb.nav[:, -1])[0, 1] > 0.5
