@@ -165,17 +165,12 @@ def run_daily(
         days = [r.day for r in res.records]
         eng_nav = pd.Series({r.day: r.nav for r in res.records})
         eng_w = engine_weights(strat, reader, ids, sorted(ind_w))
-        eng_x: dict[date, date] = {}
-        nav_on = {r.day: r.nav for r in res.records}
+        eng_x: dict[date, date] = {}  # día de la mayor operación de cada decisión
         decisions = sorted(ind_w)
         for d, nxt in zip(decisions, [*decisions[1:], date.max], strict=True):
-            after = [
-                t.day
-                for t in res.trades
-                if d < t.day <= nxt and t.value_eur > independent.MATERIAL * nav_on[t.day]
-            ]  # solo lo de esta decisión, y operaciones materiales
-            if after:
-                eng_x[d] = min(after)
+            mine = [t for t in res.trades if d < t.day <= nxt]
+            if mine:
+                eng_x[d] = max(mine, key=lambda t: t.value_eur).day
         max_pp, differ, n = independent.compare(eng_nav, eng_w, ind_nav, ind_w, eng_x, ind_x)
         outcomes.append(
             DailyOutcome(
@@ -287,7 +282,7 @@ def render(
         + f"{TOLERANCE_PP:.1f}".replace(".", ",")
         + " pp/año.",
         "Criterios añadidos tras la auditoría del 2026-12-02 (la CAGR sola no detectaba un día de",
-        "lookahead ni cinco sesiones de retraso): mismos pesos y misma fecha de ejecución en cada decisión, y diferencia de",
+        "lookahead ni cinco sesiones de retraso): mismos pesos y mismo día de la mayor operación en cada decisión, y diferencia de",
         "rentabilidad anual < "
         + f"{YEAR_TOLERANCE_PP:.1f}".replace(".", ",")
         + " pp en todos los años. El cálculo independiente ya no comparte",
