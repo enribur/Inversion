@@ -818,6 +818,12 @@ discrecionales, incluido el de criptomonedas):
 - Registro de cada cambio (fecha, valor anterior y nuevo, motivo) en el diario y en el historial de git.
 - Hoy se cambian editando el fichero; desde la Fase 3, también desde el dashboard, con simulación previa del impacto. El control automático de esperas y gradualidad se implementa en la Fase 2 con el Risk Engine.
 
+**Modelo operativo acordado con el titular (2026-12-02)**: *el sistema trabaja solo dentro de los porcentajes; el
+titular marca los porcentajes según las recomendaciones del sistema y del agente.*
+- El sistema (simulaciones de la Fase 1, informe de coherencia, Risk Engine) y el agente (§16, análisis y explicación) pueden **recomendar** cambios de límites, siempre con justificación, impacto simulado e informe de coherencia.
+- Solo el titular decide y modifica `config/risk_limits.yaml`; ni el sistema ni el agente pueden hacerlo (§15.4).
+- **Salvaguarda anti-euforia**: una recomendación de **aumentar** riesgo solo puede basarse en cambios de la situación del titular (patrimonio, horizonte, necesidades de liquidez), nunca en la rentabilidad reciente del mercado o del sistema. Las recomendaciones de **reducir** riesgo pueden basarse también en el riesgo de mercado. Toda recomendación queda registrada con su motivo, y se mide a posteriori si las aceptadas añadieron o restaron valor.
+
 **Efectos de un cambio**:
 - El cambio de la pérdida máxima recalcula los límites exteriores por clase de activo (§18.3) y la asignación estratégica, y se aplica **gradualmente** respetando la velocidad máxima de cambio.
 - **Aviso obligatorio**: reducir la tolerancia *durante* una caída obliga a vender después de haber caído, que es el error clásico que cristaliza pérdidas. Antes de confirmar una reducción en drawdown, el sistema muestra al titular el impacto simulado (ventas, impuestos y escenarios de recuperación).
