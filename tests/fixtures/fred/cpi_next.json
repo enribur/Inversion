@@ -1,0 +1,7 @@
+{"realtime_start":"1776-07-04","realtime_end":"9999-12-31","count":5,"offset":0,"limit":100000,"observations":[
+{"realtime_start":"2026-09-11","realtime_end":"2026-10-14","date":"2026-08-01","value":"300.0"},
+{"realtime_start":"2026-10-15","realtime_end":"9999-12-31","date":"2026-08-01","value":"300.1"},
+{"realtime_start":"2026-10-15","realtime_end":"2026-12-10","date":"2026-09-01","value":"301.5"},
+{"realtime_start":"2026-12-11","realtime_end":"9999-12-31","date":"2026-09-01","value":"301.2"},
+{"realtime_start":"2026-12-11","realtime_end":"9999-12-31","date":"2026-11-01","value":"302.0"}
+]}

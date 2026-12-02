@@ -22,7 +22,7 @@ from inversion.providers.base import DatasetAdapter
 from inversion.providers.config import load_providers_config
 from inversion.providers.ecb import EcbAdapter
 from inversion.providers.http import HttpClient
-from inversion.providers.registry import SOURCES, adapters_for
+from inversion.providers.registry import SOURCES, adapters_for, missing_key
 from inversion.raw.store import RawStore
 
 TZ = "Europe/Madrid"
@@ -58,6 +58,8 @@ def _asset_for(adapter: DatasetAdapter, group: str) -> dg.AssetsDefinition:
     )
     def _ingest(context: dg.AssetExecutionContext, ingest: IngestResources) -> dg.MaterializeResult:  # type: ignore[type-arg]
         providers = load_providers_config()
+        if env := missing_key(adapter.provider, providers):
+            raise dg.Failure(f"{adapter.provider}: falta la clave de API ({env}); se abstiene")
         cfg = providers.get(adapter.provider)
         with HttpClient(cfg, user_agent=providers.user_agent) as client:
             result = ingest_dataset(
@@ -86,6 +88,8 @@ def _asset_for(adapter: DatasetAdapter, group: str) -> dg.AssetsDefinition:
 def _group(adapter: DatasetAdapter) -> str:
     if isinstance(adapter, EcbAdapter):
         return "ecb_fx" if adapter.kind == "fx" else "ecb_tipos_y_curvas"
+    if adapter.provider == "fred":
+        return "fred"
     return "macro"
 
 
@@ -104,14 +108,19 @@ def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDe
         ("ecb_tipos_y_curvas_diario", "ecb_tipos_y_curvas", "30 13 * * 1-5"),
         # Eurostat (11:00 CET) e INE (09:00): estadísticas publicadas esa mañana.
         ("macro_diario", "macro", "30 12 * * 1-5"),
+        # FRED/ALFRED: publicaciones de EE. UU. (08:30-10:00 ET) del día anterior, a primera hora.
+        ("fred_diario", "fred", "0 7 * * 2-6"),
     ]
+    paused = {"fred_diario"} if missing_key("fred") else set()
     return [
         dg.ScheduleDefinition(
             name=name,
             target=dg.AssetSelection.groups(group),
             cron_schedule=cron,
             execution_timezone=TZ,
-            default_status=dg.DefaultScheduleStatus.RUNNING,
+            default_status=dg.DefaultScheduleStatus.STOPPED
+            if name in paused
+            else dg.DefaultScheduleStatus.RUNNING,
         )
         for name, group, cron in plan
     ]

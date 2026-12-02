@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from inversion.core.enums import QualityFlag
 from inversion.core.logging import get_logger
 from inversion.db.schema import metadata
-from inversion.ingest.load import LoadResult, load_bitemporal
+from inversion.ingest.load import LoadResult, load_bitemporal, load_vintages
 from inversion.ingest.periods import HISTORY_NOTE
 from inversion.providers.base import DatasetAdapter, RawContext
 from inversion.providers.http import HttpClient
@@ -69,6 +69,21 @@ def apply_history_mode(
     )
 
 
+def _load(
+    conn: sa.Connection,
+    adapter: DatasetAdapter,
+    df: pl.DataFrame,
+    fetched_at: datetime,
+    raw_file_id: int | None,
+) -> LoadResult:
+    if getattr(adapter, "vintages", False):
+        return load_vintages(
+            conn, adapter.table, df, fetched_at=fetched_at, raw_file_id=raw_file_id
+        )
+    df = apply_history_mode(conn, adapter, df, fetched_at)
+    return load_bitemporal(conn, adapter.table, df, fetched_at=fetched_at, raw_file_id=raw_file_id)
+
+
 def ingest_dataset(
     adapter: DatasetAdapter,
     *,
@@ -104,10 +119,7 @@ def ingest_dataset(
         ref = register_raw_file(conn, ref)
     with engine.begin() as conn:
         df = adapter.transform(resp.content, RawContext(ref.downloaded_at, ref.raw_file_id))
-        df = apply_history_mode(conn, adapter, df, ref.downloaded_at)
-        result = load_bitemporal(
-            conn, adapter.table, df, fetched_at=ref.downloaded_at, raw_file_id=ref.raw_file_id
-        )
+        result = _load(conn, adapter, df, ref.downloaded_at, ref.raw_file_id)
     log.info(
         "ingesta",
         proveedor=adapter.provider,
@@ -130,8 +142,5 @@ def replay_dataset(adapter: DatasetAdapter, *, engine: sa.Engine, store: RawStor
         content = store.read(ref)
         with engine.begin() as conn:
             df = adapter.transform(content, RawContext(ref.downloaded_at, ref.raw_file_id))
-            df = apply_history_mode(conn, adapter, df, ref.downloaded_at)
-            total = total + load_bitemporal(
-                conn, adapter.table, df, fetched_at=ref.downloaded_at, raw_file_id=ref.raw_file_id
-            )
+            total = total + _load(conn, adapter, df, ref.downloaded_at, ref.raw_file_id)
     return total

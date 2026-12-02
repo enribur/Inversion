@@ -1,6 +1,6 @@
 """Ingesta manual por línea de comandos (Dagster la programa a partir del hito 0.3c).
 
-uv run python -m inversion.ingest.cli ecb            # incremental (ecb, eurostat, ine o all)
+uv run python -m inversion.ingest.cli ecb            # incremental (ecb, eurostat, ine, fred o all)
 uv run python -m inversion.ingest.cli ecb --full     # carga completa desde el inicio
 uv run python -m inversion.ingest.cli ecb --replay   # reproceso desde raw
 uv run python -m inversion.ingest.cli verify-raw     # comprueba los hashes del raw
@@ -19,7 +19,7 @@ from inversion.core.logging import configure_logging
 from inversion.ingest.runner import ingest_dataset, replay_dataset
 from inversion.providers.config import ProvidersConfig, load_providers_config
 from inversion.providers.http import HttpClient, ProviderHTTPError
-from inversion.providers.registry import SOURCES, adapters_for
+from inversion.providers.registry import SOURCES, adapters_for, missing_key
 from inversion.raw.manifest import verify_raw
 from inversion.raw.store import RawStore
 
@@ -70,6 +70,10 @@ def _run_source(
 ) -> int:
     cfg = providers.get(source)
     failures = 0
+    if not replay and (env := missing_key(source, providers)):
+        # Sin clave no se descarga nada: abstención explícita, no un fallo silencioso.
+        print(f"{source}: se abstiene, falta la clave de API ({env} en .env)", file=sys.stderr)
+        return 1
     with HttpClient(cfg, user_agent=providers.user_agent) as client:
         for adapter in adapters_for(source, providers):
             try:

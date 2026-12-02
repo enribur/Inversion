@@ -34,3 +34,16 @@ eurostat:
 ine:
   - {code: CPI_ES, ine_code: IPC290751, start: "2002-01", unit: "indice_2025", rule: ine_cpi}
   - {code: CPI_YOY_ES, ine_code: IPC290750, start: "1962-01", unit: "pct_anual", rule: ine_cpi}
+
+# FRED/ALFRED (clave gratuita en FRED_API_KEY). Todos los vintages: known_at = inicio del vintage
+# (realtime_start) al final del día en St. Louis. Observaciones antiguas sin su primera publicación
+# en ALFRED: known_at = fin de periodo + retraso, `pit_aproximado` (docs/fuentes/fred.md).
+fred:
+  - {code: CPI_US, fred_id: CPIAUCSL, frequency: m, unit: "indice_1982_84"}
+  - {code: UNEMP_US, fred_id: UNRATE, frequency: m, unit: "pct_activos"}
+  - {code: INDPRO_US, fred_id: INDPRO, frequency: m, unit: "indice_2017"}
+  - {code: PAYROLLS_US, fred_id: PAYEMS, frequency: m, unit: "miles_empleos"}
+  - {code: FEDFUNDS_US, fred_id: FEDFUNDS, frequency: m, unit: "pct"}
+  - {code: GDP_REAL_US, fred_id: GDPC1, frequency: q, unit: "mm_usd_2017_encadenados"}
+  - {code: TBILL3M_US, fred_id: DTB3, frequency: d, unit: "pct"}
+  - {code: UST10Y_US, fred_id: DGS10, frequency: d, unit: "pct"}

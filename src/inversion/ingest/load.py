@@ -10,6 +10,11 @@ Para cada hecho del lote (entidad según `pit.specs`):
   `quality_event`. Nunca se hace `UPDATE` ni `DELETE`.
 
 Un bloqueo consultivo por tabla evita que dos cargas simultáneas clasifiquen el mismo hecho.
+
+`load_vintages` es la variante para fuentes **con vintages reales** (p. ej., ALFRED): cada fila
+trae su propio `known_at` (inicio del vintage) y es una versión en sí misma. Se inserta si esa
+versión no existe; si existe con otro valor, la fuente ha reescrito su historia: no se toca la
+fila guardada y se registra un `quality_event` de severidad `warning`.
 """
 
 from __future__ import annotations
@@ -68,7 +73,9 @@ def _same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
-def _validate(table: str, df: pl.DataFrame, keys: list[str], values: list[str]) -> None:
+def _validate(
+    table: str, df: pl.DataFrame, keys: list[str], values: list[str], *, vintages: bool = False
+) -> None:
     missing = [c for c in (*keys, "valid_from", *values, *REQUIRED_META) if c not in df.columns]
     if missing:
         raise LoadValidationError(f"{table}: faltan columnas {missing}")
@@ -85,20 +92,27 @@ def _validate(table: str, df: pl.DataFrame, keys: list[str], values: list[str]) 
         bad_q = set(df["quality_flag"].unique()) - {q.value for q in QualityFlag}
         if bad_q:
             raise LoadValidationError(f"{table}: quality_flag no válido {bad_q}")
-    dupes = df.group_by(keys).len().filter(pl.col("len") > 1)
+    dupes = df.group_by([*keys, "known_at"] if vintages else keys).len().filter(pl.col("len") > 1)
     if not dupes.is_empty():
         raise LoadValidationError(f"{table}: hechos duplicados en el lote: {dupes.head(3)}")
 
 
-def _latest_versions(
-    conn: sa.Connection, table: sa.Table, keys: list[str], values: list[str], df: pl.DataFrame
-) -> dict[tuple[Any, ...], dict[str, Any]]:
+def _entity_conditions(
+    table: sa.Table, keys: list[str], df: pl.DataFrame
+) -> list[sa.ColumnElement[bool]]:
     conds: list[sa.ColumnElement[bool]] = []
     for k in keys:
         if k == "valid_from":
             conds.append(table.c.valid_from.between(df["valid_from"].min(), df["valid_from"].max()))
         else:
             conds.append(table.c[k].in_(df[k].unique().to_list()))
+    return conds
+
+
+def _latest_versions(
+    conn: sa.Connection, table: sa.Table, keys: list[str], values: list[str], df: pl.DataFrame
+) -> dict[tuple[Any, ...], dict[str, Any]]:
+    conds = _entity_conditions(table, keys, df)
     rn = (
         sa.func.row_number()
         .over(partition_by=[table.c[k] for k in keys], order_by=table.c.known_at.desc())
@@ -177,6 +191,86 @@ def load_bitemporal(
     if events:
         conn.execute(quality_event.insert(), events)
     return LoadResult(table_name, df.height, new, unchanged, corrections)
+
+
+def load_vintages(
+    conn: sa.Connection,
+    table_name: str,
+    df: pl.DataFrame,
+    *,
+    fetched_at: datetime,
+    raw_file_id: int | None,
+) -> LoadResult:
+    """Carga versiones con `known_at` propio (fuentes con vintages). Ver el docstring del módulo."""
+    spec = get_spec(table_name)
+    keys = list(spec.entity_keys)
+    values = [c for c in spec.value_columns if c not in keys]
+    fetched_at = ensure_utc(fetched_at)
+    if df.is_empty():
+        return LoadResult(table_name, 0, 0, 0, 0)
+    _validate(table_name, df, keys, values, vintages=True)
+    # Un vintage cuyo known_at (conservador) aún no ha llegado se deja para la próxima descarga:
+    # recortarlo al instante de descarga rompería la idempotencia (otro known_at al día siguiente).
+    received = df.height
+    df = df.filter(pl.col("known_at") <= pl.lit(fetched_at))
+    if df.is_empty():
+        return LoadResult(table_name, received, 0, 0, 0)
+    table = metadata.tables[table_name]
+    conn.execute(sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"load:{table_name}"))))
+    cols = list(dict.fromkeys([*keys, *values, "known_at"]))
+    stmt = sa.select(*[table.c[c] for c in cols]).where(*_entity_conditions(table, keys, df))
+    existing = {
+        (*(row[k] for k in keys), ensure_utc(row["known_at"])): dict(row)
+        for row in conn.execute(stmt).mappings()
+    }
+    optional = [
+        c
+        for c in ("valid_to", "source_record_id", "quality_flag", "quality_note")
+        if c in df.columns
+    ]
+    to_insert: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
+    new = unchanged = 0
+    for row in df.iter_rows(named=True):
+        known_at = ensure_utc(row["known_at"])
+        key = (*(row[k] for k in keys), known_at)
+        prev = existing.get(key)
+        if prev is not None:
+            unchanged += 1
+            if not all(_same(row[c], prev[c]) for c in values):
+                events.append(
+                    {
+                        "detected_at": fetched_at,
+                        "table_name": table_name,
+                        "check_name": "vintage_reescrito",
+                        "severity": "warning",
+                        "detail": {
+                            "entidad": {k: str(row[k]) for k in keys},
+                            "known_at": known_at.isoformat(),
+                            "guardado": {c: _jsonable(prev[c]) for c in values},
+                            "recibido": {c: _jsonable(row[c]) for c in values},
+                        },
+                        "raw_file_id": raw_file_id,
+                    }
+                )
+            continue
+        record = {c: row[c] for c in dict.fromkeys([*keys, "valid_from", *values, *optional])}
+        record.update(
+            known_at=known_at,
+            naturaleza=row["naturaleza"],
+            source=row["source"],
+            raw_file_id=raw_file_id,
+        )
+        to_insert.append(record)
+        new += 1
+    if to_insert:
+        stmt_ins = pg_insert(table).on_conflict_do_nothing(
+            constraint=f"uq_{table_name}_pit_version"
+        )
+        conn.execute(stmt_ins, to_insert)
+    if events:
+        conn.execute(quality_event.insert(), events)
+    return LoadResult(table_name, received, new, unchanged, 0)
 
 
 def _jsonable(value: Any) -> Any:

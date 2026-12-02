@@ -191,4 +191,7 @@ Cada paso termina con sus tests en verde y un commit.
 | 0.3b | Hecho (2026-12-02) | BCE: tipos de cambio, €STR, EONIA y curvas. Carga real completa e idempotente. Ver `docs/fuentes/ecb.md` |
 | 0.3c | Hecho (2026-12-02) | Dagster en Docker (`dagster-webserver` en `127.0.0.1:3000` y `dagster-daemon`), historial en la base `dagster`, un asset por dataset del BCE y dos programaciones. Materialización real comprobada desde el contenedor |
 | 0.3d | Hecho (2026-12-02) | Eurostat (IPCA, paro y PIB de la zona euro y España) e INE (IPC). Carga real completa e idempotente. Eurostat e INE cambiaron series en 2026: ver `docs/fuentes/eurostat.md` y `docs/fuentes/ine.md`. El `known_at` de un dato nuevo queda acotado por el instante de descarga |
-| 0.3e-h | Pendiente | |
+| 0.3e | Código listo; **pendiente de la clave de FRED** | Adaptador ALFRED con todos los vintages y cargador `load_vintages` (versiones con `known_at` propio, reescrituras como `quality_event`). Tests con fixtures en verde. Sin clave, se abstiene y su programación queda en pausa. Ver `docs/fuentes/fred.md` |
+| 0.3f | Pendiente de la suscripción a EODHD | |
+| 0.3g | En curso | Ver §11 |
+| 0.3h | En parte | Informe de cobertura preliminar en `docs/calidad/2026-12-02_cobertura.md` |

@@ -5,19 +5,47 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from inversion.providers.base import DatasetAdapter
-from inversion.providers.config import ProvidersConfig, load_providers_config
+from inversion.providers.config import (
+    MissingApiKeyError,
+    ProviderConfig,
+    ProvidersConfig,
+    load_providers_config,
+)
 from inversion.providers.ecb import ecb_adapters
 from inversion.providers.eurostat import eurostat_adapters
+from inversion.providers.fred import fred_adapters
 from inversion.providers.ine import ine_adapters
 
-_BUILDERS: dict[str, Callable[[str], Sequence[DatasetAdapter]]] = {
-    "ecb": ecb_adapters,
-    "eurostat": eurostat_adapters,
-    "ine": ine_adapters,
+
+def _fred(cfg: ProviderConfig) -> Sequence[DatasetAdapter]:
+    try:
+        key: str | None = cfg.api_key()
+    except MissingApiKeyError:
+        key = None  # el reproceso desde raw no necesita clave; la ingesta la exige (missing_key)
+    return fred_adapters(cfg.base_url, api_key=key)
+
+
+_BUILDERS: dict[str, Callable[[ProviderConfig], Sequence[DatasetAdapter]]] = {
+    "ecb": lambda cfg: ecb_adapters(cfg.base_url),
+    "eurostat": lambda cfg: eurostat_adapters(cfg.base_url),
+    "ine": lambda cfg: ine_adapters(cfg.base_url),
+    "fred": _fred,
 }
 SOURCES: tuple[str, ...] = tuple(_BUILDERS)
 
 
 def adapters_for(source: str, providers: ProvidersConfig | None = None) -> list[DatasetAdapter]:
     providers = providers or load_providers_config()
-    return list(_BUILDERS[source](providers.get(source).base_url))
+    return list(_BUILDERS[source](providers.get(source)))
+
+
+def missing_key(source: str, providers: ProvidersConfig | None = None) -> str | None:
+    """Nombre de la variable de entorno que falta para descargar de `source`, o None."""
+    cfg = (providers or load_providers_config()).get(source)
+    if cfg.api_key_env is None:
+        return None
+    try:
+        cfg.api_key()
+    except MissingApiKeyError:
+        return cfg.api_key_env
+    return None
