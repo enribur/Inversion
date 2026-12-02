@@ -77,3 +77,16 @@ def test_system_managed_share_starts_at_zero() -> None:
     sleeves = load_risk_limits().discretionary
     assert sleeves.spain_stocks.system_managed_share == 0.0  # hasta la Fase 6
     assert sleeves.crypto.system_managed_share == 0.0  # hasta la Fase 8
+
+
+def test_spain_band_decided_2026_12_02() -> None:
+    limits = load_risk_limits()
+    assert (limits.spain_band_within_equity.min, limits.spain_band_within_equity.max) == (0.0, 0.15)
+    assert limits.spain_target_within_equity == pytest.approx(0.10)
+
+
+def test_spain_target_must_be_inside_band() -> None:
+    data = _base()
+    data["spain_target_within_equity"] = 0.5
+    with pytest.raises(ValidationError):
+        RiskLimits.model_validate(data)

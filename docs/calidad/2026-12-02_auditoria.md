@@ -67,7 +67,7 @@ cálculo) · **pendiente** (con la fase en la que hace falta).
 ### Antes de la Fase 1
 
 Afecta a la asignación entre clases.
-- **MLflow obligatorio, contador de intentos y Deflated Sharpe** (regla del proyecto). Primer hito de la Fase 1.
+- **MLflow obligatorio, contador de intentos y Deflated Sharpe** (regla del proyecto). Propuesto como hito 0.9, para cerrar la Fase 0.
 - **Naturaleza en la ingesta**: AQR TSMOM (un backtest) y las curvas Svensson figuran como `hecho`. Solo el empalme las reetiqueta.
 - **Impacto de mercado**: el plan de la Fase 0 decía "modelado", pero no existe. Con 100 € al mes es despreciable. Hay que corregir el plan o modelarlo.
 - **Historia larga sin costes**: aplicar como mínimo un coste proporcional a la rotación.

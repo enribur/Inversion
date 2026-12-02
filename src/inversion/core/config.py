@@ -87,6 +87,7 @@ class RiskLimits(FrozenModel):
     min_liquidity: float = Field(ge=0.0, le=1.0)
     outer_limits: dict[AssetClass, Band]
     spain_band_within_equity: Band
+    spain_target_within_equity: float | None = Field(default=None, ge=0.0, le=1.0)
     max_monthly_change_per_class: float = Field(gt=0.0, le=1.0)
     discretionary: DiscretionarySleeves
     provisional: bool = True
@@ -105,6 +106,9 @@ class RiskLimits(FrozenModel):
             raise ValueError(
                 "el bloque cripto discrecional supera el límite exterior de la clase cripto"
             )
+        target, band = self.spain_target_within_equity, self.spain_band_within_equity
+        if target is not None and not band.min <= target <= band.max:
+            raise ValueError("el objetivo de España está fuera de su banda")
         maxs = sum(b.max for b in self.outer_limits.values())
         if maxs < 1.0 - 1e-9:
             raise ValueError(f"los máximos de las bandas suman {maxs:.2f} < 1: cartera imposible")

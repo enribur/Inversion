@@ -4,7 +4,7 @@
 Sistema personal para hacer crecer mi patrimonio a largo plazo según un nivel de riesgo definido, maximizando la rentabilidad ajustada al riesgo y protegiendo el capital. Horizonte de meses a años. No es day trading.
 
 ## Universo
-EE. UU., España (mercado principal, banda configurable por defecto 25–40 %), Europa, Reino Unido, Japón y emergentes. Ampliar mercados sólo cuando haya datos fiables.
+EE. UU., España (banda configurable del 0–15 % de la renta variable, objetivo 10 %; el titular fija el peso a partir de una recomendación trimestral con criterios objetivos, docs/plan_fase1_borrador.md §2.7), Europa, Reino Unido, Japón y emergentes. Ampliar mercados sólo cuando haya datos fiables.
 Criptomonedas: bloque aparte con límite de riesgo propio, en una fase posterior al núcleo de acciones (docs/diseno.md §17).
 Bloques discrecionales del titular: valores españoles y criptomonedas (ETPs con respaldo físico), elegidos por el titular, con riesgo, costes y fiscalidad controlados por el sistema; el sistema no recomienda valores en ellos hasta validar sus motores (docs/diseno.md §19).
 Sistema multiactivo: una capa de asignación reparte el riesgo entre renta variable, bonos, oro, liquidez remunerada, seguimiento de tendencia y criptomonedas, con bandas por clase (docs/diseno.md §18).

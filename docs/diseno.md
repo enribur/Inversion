@@ -42,7 +42,7 @@ rentabilidad ajustada al riesgo y protegiendo el capital. Horizonte de meses a a
 de España) es igual o mejor que el sistema.* El sistema solo se usa con capital real si rechaza esa hipótesis con
 evidencia fuera de muestra, después de costes e impuestos, y tras corregir por el número de pruebas realizadas.
 
-**Universo.** EE. UU.; España como mercado principal (banda configurable, 25–40 % por defecto); Europa;
+**Universo.** EE. UU.; España (banda configurable del 0–15 % de la renta variable, objetivo 10 %; decisión del titular del 2026-12-02); Europa;
 Reino Unido; Japón; emergentes. Cada mercado se activa solo cuando sus datos superan los controles de calidad
 y point-in-time (sección 5).
 
@@ -324,7 +324,7 @@ Detallado en §6.3 y en §9. Resumen:
 ### H. Portfolio Construction
 
 - **Entrada**: alfa esperada por valor (con incertidumbre), modelo de riesgo factorial, costes, cartera actual, restricciones.
-- **Optimizador** (cvxpy): maximizar `α'w − λ·w'Σw − coste(Δw) − κ·‖Δw‖₁`, con restricciones: Σw ≤ 1 − liquidez mínima; banda de España [25 %, 40 %]; límites por valor, sector, país, divisa y exposición factorial; liquidez; sin cortos. Alfa contraída (Black-Litterman o shrinkage hacia cero proporcional a la incertidumbre) para evitar soluciones extremas.
+- **Optimizador** (cvxpy): maximizar `α'w − λ·w'Σw − coste(Δw) − κ·‖Δw‖₁`, con restricciones: Σw ≤ 1 − liquidez mínima; banda de España [0 %, 15 %] de la renta variable; límites por valor, sector, país, divisa y exposición factorial; liquidez; sin cortos. Alfa contraída (Black-Litterman o shrinkage hacia cero proporcional a la incertidumbre) para evitar soluciones extremas.
 - **Alternativa robusta de referencia**: pesos por rango de alfa dentro de presupuestos de riesgo iguales (risk parity entre los seleccionados). Si el optimizador no la bate fuera de muestra, se usa la alternativa.
 - **Rebalanceo**: mensual con bandas de no-operación (solo se opera si |Δw| supera un umbral o hay señal de venta/veto), lo que reduce la rotación, los costes y el ITF.
 - **Fiscalidad española**: los costes fiscales de realizar plusvalías y la regla de los dos meses (recompra de valores homogéneos tras vender con pérdidas) entran como restricción y como coste en la decisión de venta.
@@ -483,7 +483,7 @@ Los datos que fallan van a cuarentena con el motivo; nunca se descartan en silen
 | Límite | Valor inicial | Tipo |
 |--------|---------------|------|
 | Liquidez mínima | 5 % (configurable), invertida en letras del Tesoro o monetarios en euros, no en efectivo parado | Duro |
-| Banda de España | 25–40 % | Duro |
+| Banda de España | 0–15 % de la renta variable (objetivo 10 %) | Duro |
 | Peso máximo por valor | 6 % (España, por su concentración: 8 % para los valores más grandes y líquidos) | Duro |
 | Peso máximo por sector | 25 % global; 35 % dentro de la parte España | Duro |
 | Exposición a divisa no EUR sin cubrir | ≤ 60 % | Duro |
@@ -746,7 +746,7 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 1. **Alcance desproporcionado.** Nueve motores, seis mercados y ML para una persona. Es la causa más probable de fracaso: mucha complejidad, poca validación. *Mitigación*: fases con puertas y desactivar todo módulo que no aporte valor incremental medible. Es probable que el sistema final use solo una parte de lo diseñado, y eso sería un éxito, no un fracaso.
 2. **Grados de libertad = sobreajuste.** Cada motor, peso, régimen y umbral es un parámetro. Combinarlos multiplica el riesgo de encontrar patrones espurios. *Mitigación*: preregistro, recuento de ensayos, DSR/PBO, holdout bloqueado y preferencia por definiciones estándar de la literatura.
 3. **La ventaja es incierta y probablemente pequeña.** Los factores publicados han perdido parte de su rentabilidad; lo que queda está concentrado en small caps (menos líquidas) y sufre rachas largas negativas. Es honesto esperar que el resultado más probable sea "rentabilidad similar al índice con menos drawdown" o "no se demuestra ventaja". El sistema debe estar diseñado para aceptar ese resultado.
-4. **La banda de España (25–40 %) es una apuesta de concentración.** España pesa menos del 1 % del MSCI ACWI. La banda concentra sectores (bancos, utilities, construcción, textil), aumenta el tracking error frente a índices globales y depende de datos de peor calidad. Si es una preferencia personal (divisa, conocimiento, fiscalidad), es legítima, pero **el benchmark debe ser la mezcla con la misma banda**, o los resultados no serán comparables. También habría que evaluar por separado si la banda añade o resta valor.
+4. **La banda de España es una apuesta de concentración.** → **Decidido (2026-12-02)**: banda del 0–15 % de la renta variable (antes 25–40 %), objetivo del 10 %; el titular fija el peso a partir de una recomendación trimestral con criterios objetivos (`docs/plan_fase1_borrador.md` §2.7). Razonamiento original: España pesa menos del 1 % del MSCI ACWI. La banda concentra sectores (bancos, utilities, construcción, textil), aumenta el tracking error frente a índices globales y depende de datos de peor calidad. Si es una preferencia personal (divisa, conocimiento, fiscalidad), es legítima, pero **el benchmark debe ser la mezcla con la misma banda**, o los resultados no serán comparables. También habría que evaluar por separado si la banda añade o resta valor.
 5. **Datos españoles con survivorship y PIT aproximado.** Es el mayor riesgo técnico para el mercado principal. Si no se consigue reconstruir las deslistadas y la composición histórica, los backtests en España serán optimistas. *Mitigación*: documentar los huecos, usar EE. UU. como laboratorio principal de validación y tratar España como replicación con más exigencia.
 6. **Universo pequeño en España.** Unos 120-130 valores en el Mercado Continuo, muchos ilíquidos. Las estrategias de sección cruzada (quintiles) tienen poco poder estadístico ahí: quintiles de ~10-20 valores, con un ruido enorme.
 7. **"Dinero inteligente" con datos públicos es débil.** Los 13F llegan tarde y están incompletos. No hay que esperar mucho de este bloque.

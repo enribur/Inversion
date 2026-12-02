@@ -21,8 +21,11 @@ outer_limits:
   tendencia:       {min: 0.00, max: 0.20}
   cripto:          {min: 0.00, max: 0.10}   # decidido por el titular (2026-12-02); solo bloque discrecional hasta la Fase 8
 
-# Banda de España como fracción de la renta variable (CLAUDE.md: 25-40 %).
-spain_band_within_equity: {min: 0.25, max: 0.40}
+# Banda de España como fracción de la renta variable. Decidido por el titular (2026-12-02): 0-15 % con
+# objetivo del 10 %; el titular fija el peso a partir de la recomendación trimestral con criterios objetivos
+# (docs/plan_fase1_borrador.md §2.7). Antes: 25-40 %.
+spain_band_within_equity: {min: 0.00, max: 0.15}
+spain_target_within_equity: 0.10
 
 max_monthly_change_per_class: 0.10
 
