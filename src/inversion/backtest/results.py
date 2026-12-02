@@ -106,7 +106,10 @@ def git_dirty() -> tuple[bool, str]:
     que se ejecutó; sin esta marca no se distinguen versiones de código."""
     try:
         diff = subprocess.run(
-            ["git", "diff", "HEAD"], capture_output=True, text=True, check=True
+            ["git", "diff", "HEAD", "--", "src", "config"],
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         return True, "desconocido"
