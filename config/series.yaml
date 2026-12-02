@@ -72,5 +72,5 @@ eodhd:
     - {code: IBEX35, symbol: IBEX.INDX, exchange: MC, currency: EUR, return_type: precio}
     - {code: EUROSTOXX50, symbol: STOXX50E.INDX, exchange: XETRA, currency: EUR, return_type: precio}
     - {code: DAX, symbol: GDAXI.INDX, exchange: XETRA, currency: EUR, return_type: bruto}
-    - {code: FTSE100, symbol: FTSE.INDX, exchange: LSE, currency: GBP, return_type: precio}
+    # FTSE 100: EODHD no ofrece índices FTSE en este plan (lista INDX, 2026-12-02).
     - {code: SP500, symbol: GSPC.INDX, exchange: US, currency: USD, return_type: precio}

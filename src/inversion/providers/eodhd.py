@@ -11,7 +11,8 @@ Datasets:
 - **Niveles de índices** (`eod/<código>.INDX`).
 
 Reglas de `known_at` en `inversion.ingest.known_at` (cierre de la bolsa + 3 h; eventos: anuncio o
-inicio del día ex). Filas sin negociación (volumen 0 y O = H = L = C): `cuarentena`.
+inicio del día ex). Filas sin negociación (volumen 0 y O = H = L = C): `cuarentena`. Una sesión que
+no había terminado (cierre + margen) al descargar se descarta: su "cierre" es provisional.
 """
 
 from __future__ import annotations
@@ -214,6 +215,30 @@ def _num(value: Any) -> float | None:
         raise EodhdFormatError(f"valor no numérico: {value!r}") from exc
 
 
+EPOCH_DATES = frozenset({date(1969, 12, 31), date(1970, 1, 1)})
+EPOCH_GAP_DAYS = 365
+
+
+def _isolated_first(dates: list[date], day: date) -> bool:
+    """¿Es `day` la primera fecha de la serie y está a más de un año de la siguiente?
+
+    EODHD pone a veces una fila suelta fechada en la "fecha cero" de Unix (1969-12-31) delante de
+    la historia real de un instrumento. No se filtra toda fecha de 1969-1970: hay índices con
+    historia real de esos años.
+    """
+    later = [d for d in dates if d > day]
+    return bool(dates) and dates[0] == day and (not later or (later[0] - day).days > EPOCH_GAP_DAYS)
+
+
+def session_closed(day: date, exchange: Exchange, ctx: RawContext) -> bool:
+    """¿Había terminado la sesión (cierre + margen) cuando se descargó el fichero?
+
+    EODHD devuelve la sesión en curso con un "cierre" provisional. Esa fila se descarta y llega en
+    la descarga siguiente; recortar su `known_at` a la descarga daría por cierre un valor parcial.
+    """
+    return price_known_at(day, exchange) <= ctx.downloaded_at
+
+
 def is_no_trade(
     o: float | None, h: float | None, low: float | None, c: float, v: float | None
 ) -> bool:
@@ -246,15 +271,20 @@ class EodhdPriceAdapter:
         )
 
     def transform(self, content: bytes, ctx: RawContext) -> pl.DataFrame:
-        del ctx
         rows = []
-        for r in _json_list(content, self.dataset):
+        records = _json_list(content, self.dataset)
+        content_dates = sorted(date.fromisoformat(r["date"]) for r in records)
+        for r in records:
             close = _num(r.get("close"))
             if close is None or close <= 0:
                 continue  # sin cierre válido no hay dato (no se inventa)
             day = date.fromisoformat(r["date"])
+            if not session_closed(day, self.exchange, ctx):
+                continue  # sesión en curso: el "cierre" aún es provisional
             o, h, low, v = (_num(r.get(k)) for k in ("open", "high", "low", "volume"))
             no_trade = is_no_trade(o, h, low, close, v)
+            if day in EPOCH_DATES and _isolated_first(content_dates, day):
+                continue  # fecha "cero" de Unix: error del proveedor, no un precio
             rows.append(
                 {
                     "instrument_id": self.instrument_id,
@@ -491,7 +521,6 @@ class EodhdIndexAdapter:
         )
 
     def transform(self, content: bytes, ctx: RawContext) -> pl.DataFrame:
-        del ctx
         exchange = EXCHANGES[self.spec.exchange]
         rows = []
         for r in _json_list(content, self.dataset):
@@ -499,6 +528,8 @@ class EodhdIndexAdapter:
             if level is None or level <= 0:
                 continue
             day = date.fromisoformat(r["date"])
+            if not session_closed(day, exchange, ctx):
+                continue  # sesión en curso: el nivel aún es provisional
             rows.append(
                 {
                     "index_code": self.spec.code,

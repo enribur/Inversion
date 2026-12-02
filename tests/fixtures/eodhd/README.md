@@ -10,3 +10,4 @@ respuestas reales el 2026-12-02. **Valores sintéticos**: solo para tests.
 - `div.json`: un dividendo con fecha de anuncio, otro sin ella y dos pagos con el mismo día ex.
 - `splits.json`: split, ampliación liberada (scrip), contrasplit y ratio 1.
 - `warning.json`: respuesta recortada por el plan gratuito (aviso en cada fila).
+- `eod_epoch.json`: fila suelta fechada el 1969-12-31 (fecha cero de Unix) delante de la historia real.

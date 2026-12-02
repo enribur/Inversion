@@ -25,7 +25,8 @@ uv run python -m inversion.ingest.cli eodhd --replay --full          # reproceso
 - **Precios diarios, dividendos y splits de todos esos instrumentos**, también los deslistados. Descargar todo, y no
   una lista de candidatos elegida hoy, es lo que evita el sesgo de supervivencia: el universo se filtrará en cada
   fecha con criterios aplicados entonces (hito 0.8).
-- **Niveles de índices**: IBEX 35, EURO STOXX 50, DAX (índice de rentabilidad bruta), FTSE 100 y S&P 500.
+- **Niveles de índices**: IBEX 35, EURO STOXX 50, DAX (índice de rentabilidad bruta) y S&P 500. **EODHD no ofrece
+  índices FTSE** en este plan (lista `INDX` comprobada).
 
 ## Lo comprobado con datos reales (2026-12-02)
 
@@ -65,6 +66,12 @@ uv run python -m inversion.ingest.cli eodhd --replay --full          # reproceso
 - **Splits** (`corporate_action`): `ratio` = acciones nuevas por antigua. Ratio < 1 → `contrasplit`; entre 1 y 1,25 →
   `scrip` (ampliación liberada); mayor → `split`. `known_at` = inicio del día ex.
 - **Índices** (`index_level_daily`): nivel de cierre, tipo de rentabilidad (`precio` o `bruto`) y moneda.
+- **Sesión sin cerrar**: EODHD devuelve la sesión en curso con un "cierre" provisional. Si al descargar no había
+  pasado el cierre + 3 h, la fila se descarta y llega en la descarga siguiente. (Error detectado en la carga
+  inicial: 3 niveles de índices provisionales, retirados con evento `borrado_sesion_provisional`.)
+- **Fecha cero de Unix**: una primera fila suelta fechada el 1969-12-31 (o 1970-01-01) y separada más de un año de
+  la siguiente es un error del proveedor y se descarta. Se encontraron 77 (SIX), retiradas con evento
+  `borrado_fecha_epoch`. No se filtran todas las fechas de esos años: el S&P 500 tiene historia real.
 
 ## Ingesta diaria
 
@@ -82,3 +89,18 @@ ya tienen precios no se vuelven a pedir. Si fallan más del 5 % de los datasets,
 - **Atributos históricos**: el nombre o el ISIN de hoy se aplican desde la primera cotización (`pit_aproximado`).
 - **Composición histórica de índices**: no disponible en este plan; sin ella, el universo de acciones fuera de
   Madrid no está libre de supervivencia (Fase 6).
+
+## Estado
+
+Carga inicial del 2026-12-02 (unas 40.000 llamadas, 6 hilos, ~70 min, 0 fallos):
+
+| Tabla | Filas |
+|---|---:|
+| Instrumentos | 13.459 (9.666 activos y 3.793 deslistados) |
+| `price_daily` | 22,2 millones |
+| `distribution` | 80.666 |
+| `corporate_action` | 755 |
+| `index_level_daily` | 55.899 (4 índices) |
+
+Segunda pasada: 0 filas nuevas. Raw verificado. Cobertura por bolsa, tipo y estado en
+`docs/calidad/2026-12-02_cobertura.md`.

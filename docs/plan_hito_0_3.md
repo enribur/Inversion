@@ -161,7 +161,7 @@ Primero se construye todo lo que no necesita claves, para validar la cadena comp
 | 0.3e | FRED/ALFRED con vintages | Clave FRED (gratuita) |
 | 0.3f | EODHD: símbolos (con deslistados), precios, dividendos, splits e índices; comprobación del ajuste por splits | Suscripción y clave de EODHD |
 | 0.3g | Tesoro (o Banco de España) | Revisión de las condiciones de uso |
-| 0.3h | Informe de cobertura preliminar, `docs/fuentes/*.md`, ADR 0002 y actualización de la guía de instalación | — |
+| 0.3h | **Hecho** (2026-12-02) | Informe de cobertura completo con FRED y EODHD (`docs/calidad/2026-12-02_cobertura.md`), `docs/fuentes/*.md`, ADR 0002 con adendas y guía de instalación |
 
 Cada paso termina con sus tests en verde y un commit.
 
@@ -192,11 +192,11 @@ Cada paso termina con sus tests en verde y un commit.
 | 0.3c | Hecho (2026-12-02) | Dagster en Docker (`dagster-webserver` en `127.0.0.1:3000` y `dagster-daemon`), historial en la base `dagster`, un asset por dataset del BCE y dos programaciones. Materialización real comprobada desde el contenedor |
 | 0.3d | Hecho (2026-12-02) | Eurostat (IPCA, paro y PIB de la zona euro y España) e INE (IPC). Carga real completa e idempotente. Eurostat e INE cambiaron series en 2026: ver `docs/fuentes/eurostat.md` y `docs/fuentes/ine.md`. El `known_at` de un dato nuevo queda acotado por el instante de descarga |
 | 0.3e | **Hecho** (2026-12-02) | ALFRED con todos los vintages para mensuales y trimestrales (`load_vintages`). **Desviación**: las diarias (DTB3, DGS10) superan el límite de 2.000 vintages por petición de la API y se cargan sin vintages en modo histórico (+4 días hábiles, `pit_aproximado`; después, hora de descarga). Medido: no se revisan en la práctica. Unas 99.000 filas, idempotente. Ver `docs/fuentes/fred.md` |
-| 0.3f | Pendiente de la suscripción a EODHD | |
+| 0.3f | **Hecho** (2026-12-02) | 13.459 instrumentos (ETFs/ETCs de 8 bolsas europeas y acciones de Madrid, activos y deslistados), 22,2 millones de precios sin ajustar, 80.666 dividendos, 755 splits y 4 índices. 0 fallos; idempotente; raw verificado (40.576 ficheros). Errores del proveedor tratados (sesiones sin cerrar, fecha cero de Unix). Ver `docs/fuentes/eodhd.md` |
 | 0.3g | Hecho (2026-12-02) | Letras del Tesoro desde el **Banco de España** (tipo marginal por plazo, 1987-2026), la alternativa que preveía el plan: el Excel del Tesoro tiene años erróneos y no incluye 2026. Ver `docs/fuentes/bde.md` |
 | 0.3h | En parte | Informe de cobertura preliminar (`docs/calidad/2026-12-02_cobertura.md`), `docs/fuentes/*.md`, ADR 0002 y guía de instalación. Falta completar con FRED y EODHD |
 
-## 11. Diseño detallado del paso 0.3f (EODHD), propuesta pendiente de aprobación
+## 11. Diseño detallado del paso 0.3f (EODHD), aprobado el 2026-12-02 (decisiones A y B: las propuestas)
 
 ### 11.1 Lo comprobado con la suscripción (2026-12-02)
 
@@ -272,3 +272,17 @@ del §4.2: el universo se filtrará en cada fecha con criterios aplicados entonc
 5. Test en vivo: el split de Apple de 2020 y el de un ETF europeo, y comparación de un cierre con un dato oficial.
 6. Carga inicial completa, verificación del raw e informe de cobertura con la sección de deslistados.
 7. Programación en Dagster a las 23:00 (hora de Madrid), días hábiles.
+
+### Estado del cierre del hito 0.3 (2026-12-02)
+
+| Criterio (§0) | Estado |
+|---|---|
+| 1. Carga histórica completa | Hecho en todas las fuentes. El Tesoro se sustituyó por el Banco de España (0.3g) |
+| 2. Idempotencia | Hecho: segunda pasada sin filas nuevas en todas las fuentes |
+| 3. Incremental | BCE, Eurostat, INE y BdE comprobados con la ingesta diaria; **FRED y EODHD se comprueban con su primera ejecución programada** (EODHD hoy a las 23:00, FRED mañana a las 07:00) |
+| 4. Reproceso desde raw | Hecho: tests de integración por fuente; la base de datos coincide con un reproceso con el código actual (las filas erróneas retiradas también se filtran al reprocesar) |
+| 5. Regla de `known_at` documentada y testeada | Hecho: `docs/fuentes/*.md` y `tests/lookahead/` |
+| 6. Informe de cobertura | Hecho |
+| 7. CI en verde sin internet | Hecho |
+
+**Pendiente para cerrar el hito**: revisar mañana el resultado de las primeras ejecuciones programadas de EODHD y FRED.

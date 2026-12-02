@@ -127,3 +127,30 @@ def test_index_transform() -> None:
 def test_safe_dataset_names() -> None:
     assert safe_dataset("eod", "BRK-B.US") == "eod_BRK-B.US"
     assert safe_dataset("eod", "A&B/C.LSE") == "eod_A_B_C.LSE"
+
+
+def test_open_session_is_not_loaded() -> None:
+    # Descarga a las 14:00 UTC del 01-12: la sesión de Xetra cierra a las 16:30 UTC (+ 3 h de
+    # margen). La fila del día es provisional y no se carga; la del 30-06 sí.
+    midday = RawContext(datetime(2026, 12, 1, 14, 0, tzinfo=UTC), raw_file_id=1)
+    df = EodhdPriceAdapter("AAAA.XETRA", 11, XETRA, "EUR", BASE).transform(
+        _read("eod_split.json"), midday
+    )
+    assert date(2026, 12, 1) not in df["valid_from"].to_list()
+    assert df.height == 3
+    spec = EodhdIndexSpec(
+        code="IBEX35", symbol="IBEX.INDX", exchange="MC", currency="EUR", return_type="precio"
+    )
+    idx = EodhdIndexAdapter(spec, BASE).transform(_read("eod_split.json"), midday)
+    assert date(2026, 12, 1) not in idx["valid_from"].to_list()
+
+
+def test_unix_epoch_row_is_dropped_but_real_1969_history_is_kept() -> None:
+    a = EodhdPriceAdapter("X.SW", 3, EXCHANGES["SW"], "CHF", BASE)
+    df = a.transform(_read("eod_epoch.json"), CTX)
+    assert df["valid_from"].to_list() == [date(2003, 12, 1), date(2003, 12, 2)]
+    real = (
+        b'[{"date":"1969-12-30","close":92.0,"volume":1},{"date":"1969-12-31","close":92.1,'
+        b'"volume":1},{"date":"1970-01-02","close":93.0,"volume":1}]'
+    )
+    assert a.transform(real, CTX).height == 3  # historia continua: no es un error

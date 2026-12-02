@@ -1,6 +1,6 @@
 # ADR 0002 — Ingesta de datos (hito 0.3)
 
-Fecha: 2026-12-02. Estado: aceptada (pendiente de completar EODHD; FRED validado con datos reales el 2026-12-02).
+Fecha: 2026-12-02. Estado: aceptada. Todas las fuentes cargadas y validadas con datos reales el 2026-12-02.
 
 ## Decisiones
 

@@ -66,6 +66,12 @@ def _expected_periods(dates: list[date]) -> list[date]:
     return out
 
 
+def is_daily(dates: list[date]) -> bool:
+    """Más de dos fechas por mes de media: serie diaria (no se miden huecos por periodos)."""
+    months = {(d.year, d.month) for d in dates}
+    return len(dates) > 2 * len(months)
+
+
 def collect(conn: sa.Connection) -> list[SeriesCoverage]:
     result: list[SeriesCoverage] = []
     for table, col, freq in SERIES_TABLES:
@@ -91,6 +97,8 @@ def collect(conn: sa.Connection) -> list[SeriesCoverage]:
                 expected = dates
             elif freq == "target":
                 expected = list(_expected_target_days(dates[0], dates[-1]))
+            elif is_daily(dates):
+                expected = dates  # serie diaria en una tabla de estadísticas (p. ej., FRED)
             else:
                 expected = _expected_periods(dates)
             present = set(dates)

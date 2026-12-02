@@ -61,3 +61,10 @@ def test_render_listings_section() -> None:
     assert "| MC | accion | deslistado | 4 | 3 | 75 |" in text
     assert "| 5.0 |" in text
     assert render_listings([]) == []
+
+
+def test_is_daily() -> None:
+    from inversion.quality.coverage import is_daily
+
+    assert is_daily([date(2026, 1, d) for d in range(1, 20)])
+    assert not is_daily([date(2026, m, 1) for m in range(1, 13)])
