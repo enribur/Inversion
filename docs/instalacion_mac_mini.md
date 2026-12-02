@@ -36,14 +36,21 @@ Recomendado: `INVERSION_DATA_DIR` apuntando a un directorio fuera del repositori
 ## 4. Servicios
 
 ```bash
-docker compose up -d      # PostgreSQL + TimescaleDB y MLflow (imágenes arm64)
+docker compose up -d db mlflow   # PostgreSQL + TimescaleDB y MLflow (imágenes arm64)
 set -a; source .env; set +a
 docker compose exec -T db psql -U inversion -d inversion -c "CREATE DATABASE inversion_test;"  # una vez
+docker compose exec -T db psql -U inversion -d inversion -c "CREATE DATABASE dagster;"         # una vez
 uv run alembic upgrade head
+docker compose up -d --build      # construye la imagen de Dagster y arranca todos los servicios
+uv run python -m inversion.ingest.cli ecb --full   # primera carga completa del BCE (después, Dagster)
 uv run pytest -q          # con INVERSION_TEST_DATABASE_URL apuntando a la base de pruebas
 ```
 
 - MLflow se publica en `127.0.0.1:5050` (`MLFLOW_PORT`): el puerto 5000 lo ocupa el Receptor AirPlay de macOS.
+- Dagster se publica en `127.0.0.1:3000`. Las programaciones arrancan activas (hora de Madrid, días laborables).
+  Tras cambiar el código, hay que reconstruir la imagen: `docker compose up -d --build dagster-webserver dagster-daemon`.
+- El almacén raw vive en `$INVERSION_DATA_DIR/raw` (solo lectura, verificable con
+  `uv run python -m inversion.ingest.cli verify-raw`) y entra en la copia de seguridad.
 - La base de pruebas debe ser distinta de la de producción: los tests de integración la vacían.
 - En Apple Silicon, Homebrew debe estar en `/opt/homebrew`. Un Homebrew de Intel en `/usr/local` no funciona
   sin Rosetta, y sus binarios (p. ej., `openssl`) pueden tapar los del sistema en el `PATH`.
@@ -64,5 +71,4 @@ al iniciar sesión (Docker Desktop/OrbStack lo permiten en sus ajustes; con Coli
 
 ## 7. Pendiente para fases posteriores
 
-- Dagster (orquestación) en el hito 0.3.
 - IB Gateway y vigilancia externa (heartbeat) en la Fase 2.

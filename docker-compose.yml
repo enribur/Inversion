@@ -32,3 +32,34 @@ services:
       - "127.0.0.1:${MLFLOW_PORT:-5050}:5000"
     volumes:
       - ${INVERSION_DATA_DIR:-./data}/mlflow:/mlflow
+
+  # Orquestación (hito 0.3c). Imagen propia construida desde uv.lock; historial en la base `dagster`.
+  dagster-webserver: &dagster
+    build:
+      context: .
+      dockerfile: docker/dagster/Dockerfile
+    image: inversion-dagster:local
+    restart: unless-stopped
+    command: dagster-webserver -h 0.0.0.0 -p 3000 -w workspace.yaml
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inversion}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+      # Dentro de la red de Docker la base de datos se llama `db`, no `localhost`.
+      INVERSION_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-inversion}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-inversion}
+      FRED_API_KEY: ${FRED_API_KEY:-}
+      EODHD_API_KEY: ${EODHD_API_KEY:-}
+      TZ: Europe/Madrid
+    volumes:
+      - ./config:/app/config:ro
+      - ${INVERSION_DATA_DIR:-./data}/raw:/data/raw
+    ports:
+      - "127.0.0.1:3000:3000"   # solo accesible desde la propia máquina
+    depends_on:
+      db:
+        condition: service_healthy
+
+  dagster-daemon:
+    <<: *dagster
+    command: dagster-daemon run -w workspace.yaml
+    ports: []
+

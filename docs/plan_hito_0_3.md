@@ -186,4 +186,5 @@ Cada paso termina con sus tests en verde y un commit.
 |---|---|---|
 | 0.3a | Hecho (2026-12-02) | Almacén raw, manifiesto, `verify_raw`, cliente HTTP, cargador bitemporal con correcciones, migración 0003 y línea de comandos (`python -m inversion.ingest.cli`) |
 | 0.3b | Hecho (2026-12-02) | BCE: tipos de cambio, €STR, EONIA y curvas. Carga real completa e idempotente. Ver `docs/fuentes/ecb.md` |
-| 0.3c-h | Pendiente | |
+| 0.3c | Hecho (2026-12-02) | Dagster en Docker (`dagster-webserver` en `127.0.0.1:3000` y `dagster-daemon`), historial en la base `dagster`, un asset por dataset del BCE y dos programaciones. Materialización real comprobada desde el contenedor |
+| 0.3d-h | Pendiente | |

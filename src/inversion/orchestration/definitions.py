@@ -1,0 +1,120 @@
+"""Definiciones de Dagster: un asset por dataset de cada fuente y sus programaciones.
+
+Cada asset ejecuta la ingesta incremental de su dataset (`inversion.ingest.runner`). Los assets
+son independientes: si uno falla, los demás se materializan igual (docs/diseno.md §11.3).
+
+Arranque local (fuera de Docker):
+    uv run dagster dev -m inversion.orchestration.definitions
+
+Sin `from __future__ import annotations`: Dagster lee las anotaciones en tiempo de ejecución.
+"""
+
+import os
+from collections.abc import Sequence
+from functools import cache
+
+import dagster as dg
+import sqlalchemy as sa
+
+from inversion.core.config import data_dir
+from inversion.ingest.runner import ingest_dataset
+from inversion.providers.base import DatasetAdapter
+from inversion.providers.config import load_providers_config
+from inversion.providers.ecb import EcbAdapter, ecb_adapters
+from inversion.providers.http import HttpClient
+from inversion.raw.store import RawStore
+
+TZ = "Europe/Madrid"
+
+
+class IngestResources(dg.ConfigurableResource):  # type: ignore[type-arg]
+    """Conexión a la base de datos y raíz del almacén raw, resueltas desde el entorno."""
+
+    database_url_env: str = "INVERSION_DATABASE_URL"
+
+    def engine(self) -> sa.Engine:
+        return _engine(self.database_url_env)
+
+    def store(self) -> RawStore:
+        return RawStore(data_dir() / "raw")
+
+
+@cache
+def _engine(env_var: str) -> sa.Engine:
+    url = os.environ.get(env_var)
+    if not url:
+        raise RuntimeError(f"Define {env_var}")
+    return sa.create_engine(url, pool_pre_ping=True)
+
+
+def _asset_for(adapter: DatasetAdapter, group: str) -> dg.AssetsDefinition:
+    @dg.asset(
+        name=adapter.dataset,
+        key_prefix=[adapter.provider],
+        group_name=group,
+        description=f"{adapter.provider}/{adapter.dataset} → {adapter.table}",
+        kinds={"postgres"},
+    )
+    def _ingest(context: dg.AssetExecutionContext, ingest: IngestResources) -> dg.MaterializeResult:  # type: ignore[type-arg]
+        providers = load_providers_config()
+        cfg = providers.get(adapter.provider)
+        with HttpClient(cfg, user_agent=providers.user_agent) as client:
+            result = ingest_dataset(
+                adapter,
+                engine=ingest.engine(),
+                store=ingest.store(),
+                client=client,
+                correction_window_days=cfg.correction_window_days,
+                license=cfg.license,
+            )
+        if result.corrections:
+            context.log.warning(f"{result.corrections} correcciones de la fuente registradas")
+        return dg.MaterializeResult(
+            metadata={
+                "tabla": adapter.table,
+                "recibidas": result.received,
+                "nuevas": result.inserted_new,
+                "sin_cambios": result.unchanged,
+                "correcciones": result.corrections,
+            }
+        )
+
+    return _ingest
+
+
+def _ecb_group(adapter: EcbAdapter) -> str:
+    return "ecb_fx" if adapter.kind == "fx" else "ecb_tipos_y_curvas"
+
+
+def build_assets() -> list[dg.AssetsDefinition]:
+    ecb_base = load_providers_config().get("ecb").base_url
+    return [_asset_for(a, _ecb_group(a)) for a in ecb_adapters(ecb_base)]
+
+
+def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDefinition]:
+    """Horarios en días laborables, tras la hora de publicación de cada fuente (con margen)."""
+    del assets  # las selecciones van por grupo
+    plan = [
+        # Tipos de cambio del BCE: publicados hacia las 16:00 CET.
+        ("ecb_fx_diario", "ecb_fx", "30 17 * * 1-5"),
+        # €STR (08:00 CET) y curvas (12:00 CET) del día hábil anterior.
+        ("ecb_tipos_y_curvas_diario", "ecb_tipos_y_curvas", "30 13 * * 1-5"),
+    ]
+    return [
+        dg.ScheduleDefinition(
+            name=name,
+            target=dg.AssetSelection.groups(group),
+            cron_schedule=cron,
+            execution_timezone=TZ,
+            default_status=dg.DefaultScheduleStatus.RUNNING,
+        )
+        for name, group, cron in plan
+    ]
+
+
+_assets = build_assets()
+defs = dg.Definitions(
+    assets=_assets,
+    schedules=build_schedules(_assets),
+    resources={"ingest": IngestResources()},
+)

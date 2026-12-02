@@ -1,0 +1,20 @@
+# Historial de ejecuciones, eventos y programaciones en PostgreSQL (base de datos `dagster`).
+storage:
+  postgres:
+    postgres_db:
+      hostname: db
+      port: 5432
+      db_name: dagster
+      username:
+        env: POSTGRES_USER
+      password:
+        env: POSTGRES_PASSWORD
+
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 2
+
+telemetry:
+  enabled: false
