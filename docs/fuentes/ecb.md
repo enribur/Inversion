@@ -32,6 +32,7 @@ como `estimacion`, con el estado en `quality_note`.
 
 ## Supuestos y límites
 
+- El `known_at` de un dato nuevo nunca es posterior a su descarga: `known_at = min(regla, descarga)`.
 - Las horas de publicación vienen de la documentación pública del BCE. El margen de 1 h cubre retrasos normales.
   Una republicación posterior queda registrada como corrección, con su propio `known_at`.
 - La ingesta incremental vuelve a pedir los últimos 15 días (`correction_window_days`) para detectar revisiones.

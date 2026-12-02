@@ -83,10 +83,13 @@ valores iniciales propuestos.
 |---|---|---|---|
 | **BCE** (Data Portal, API SDMX en CSV, sin clave) | Tipos de cambio de referencia EUR/USD, GBP, JPY y CHF; €STR (desde 2019) y su serie previa (pre-€STR) para empalmar con la EONIA; curva cupón cero del área euro (AAA y todos los emisores) a 3M, 6M, 1A, 2A, 3A, 5A, 7A, 10A, 20A y 30A (desde 2004) | Tipos de cambio: día T a las 16:00 de Fráncfort más 1 h. €STR del día T: T+1 hábil a las 08:00 de Fráncfort más 1 h. Curvas: T+1 hábil a las 12:00 de Fráncfort | `hecho` |
 | **FRED/ALFRED** (clave gratuita) | IPC de EE. UU., producción industrial, paro, PIB, tipo de los fondos federales, T-bill a 3 meses y bono a 10 años de EE. UU. Para las series revisables se descargan **todos los vintages** | Inicio del vintage (`realtime_start`) más una hora de publicación conservadora por serie (por defecto, el final del día en Nueva York) | `hecho` |
-| **Eurostat** (API JSON/SDMX, sin clave) | IPCA mensual (índice) de la zona euro y de España, tasa de paro mensual y PIB trimestral | Eurostat no ofrece vintages completos. En la carga histórica: fin del periodo + retraso conservador por serie (IPCA: fin de mes + 20 días; PIB: fin del trimestre + 75 días). Desde el primer día de ingesta diaria: el instante real de la descarga | Histórico: `pit_aproximado` |
-| **INE** (API JSON Tempus3, sin clave) | IPC general e IPCA de España (índice y tasa anual) | Igual que Eurostat: retraso conservador en el histórico (fin de mes + 15 días) e instante real de descarga en adelante | Histórico: `pit_aproximado` |
+| **Eurostat** (API SDMX, sin clave) | IPCA mensual (índice) de la zona euro y de España, tasa de paro mensual y PIB trimestral | Eurostat no ofrece vintages completos. En la carga histórica: fin del periodo + retraso conservador por serie (IPCA: + 25 días; paro: + 40; PIB: + 75). Desde el primer día de ingesta diaria: el instante real de la descarga | Histórico: `pit_aproximado` |
+| **INE** (API JSON Tempus3, sin clave) | IPC general de España (índice y tasa anual). El IPCA de España ya llega por Eurostat | Igual que Eurostat: retraso conservador en el histórico (fin de mes + 17 días) e instante real de descarga en adelante | Histórico: `pit_aproximado` |
 | **Tesoro Público** | Rendimientos de las subastas de Letras a 3, 6, 9 y 12 meses | Fecha de la subasta a las 14:00 de Madrid (se publica tras la resolución). **Condicionado**: hay que revisar las condiciones de uso y el formato de los ficheros históricos. Si no son aceptables, se usan las series del Banco de España | `hecho` |
 | **EODHD** (de pago) | Lista de símbolos por bolsa (Xetra, LSE, Euronext, SIX, Borsa Italiana, BME), **incluidos los deslistados**; precios diarios OHLCV de los candidatos; dividendos y distribuciones; splits; niveles de índices disponibles (IBEX 35 y otros que cubra la licencia) | Precios: cierre de la bolsa (calendario y hora local) más un margen configurable (por defecto, 3 h). Dividendos: fecha de anuncio si existe; si no, la fecha ex menos 0 días, que es conservador porque no permite actuar antes. Splits: fecha ex | `hecho` |
+
+**Cota de la descarga**: un dato nuevo nunca recibe un `known_at` posterior al instante en que lo descargamos, porque
+en ese momento ya estaba publicado: `known_at = min(regla, descarga)`.
 
 **Por qué el margen se aplica igual en el histórico que en la ingesta diaria**: si el histórico usara "cierre +
 3 h" y la ingesta diaria usara "instante de descarga", el backtest y la operativa real verían el mercado con
@@ -187,4 +190,5 @@ Cada paso termina con sus tests en verde y un commit.
 | 0.3a | Hecho (2026-12-02) | Almacén raw, manifiesto, `verify_raw`, cliente HTTP, cargador bitemporal con correcciones, migración 0003 y línea de comandos (`python -m inversion.ingest.cli`) |
 | 0.3b | Hecho (2026-12-02) | BCE: tipos de cambio, €STR, EONIA y curvas. Carga real completa e idempotente. Ver `docs/fuentes/ecb.md` |
 | 0.3c | Hecho (2026-12-02) | Dagster en Docker (`dagster-webserver` en `127.0.0.1:3000` y `dagster-daemon`), historial en la base `dagster`, un asset por dataset del BCE y dos programaciones. Materialización real comprobada desde el contenedor |
-| 0.3d-h | Pendiente | |
+| 0.3d | Hecho (2026-12-02) | Eurostat (IPCA, paro y PIB de la zona euro y España) e INE (IPC). Carga real completa e idempotente. Eurostat e INE cambiaron series en 2026: ver `docs/fuentes/eurostat.md` y `docs/fuentes/ine.md`. El `known_at` de un dato nuevo queda acotado por el instante de descarga |
+| 0.3e-h | Pendiente | |

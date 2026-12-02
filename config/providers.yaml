@@ -34,3 +34,21 @@ providers:
     max_retries: 5
     backoff_s: 2.0
     correction_window_days: 15
+
+  eurostat:
+    base_url: "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data"
+    license: "Eurostat: reutilización libre citando la fuente (política de copyright de la Comisión Europea)"
+    min_interval_s: 1.0
+    timeout_s: 120
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 800
+
+  ine:
+    base_url: "https://servicios.ine.es/wstempus/js/ES"
+    license: "INE: reutilización libre citando la fuente (aviso legal del INE)"
+    min_interval_s: 1.0
+    timeout_s: 60
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 800

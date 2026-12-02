@@ -18,3 +18,19 @@ ecb:
     - {code: EA_AAA, key: "YC/B.U2.EUR.4F.G_N_A.SV_C_YM", start: "2004-09-06"}
     - {code: EA_ALL, key: "YC/B.U2.EUR.4F.G_N_C.SV_C_YM", start: "2004-09-06"}
   curve_tenors: [SR_3M, SR_6M, SR_1Y, SR_2Y, SR_3Y, SR_5Y, SR_7Y, SR_10Y, SR_20Y, SR_30Y]
+
+# Eurostat (SDMX 2.1, SDMX-CSV). Sin vintages: histórico `pit_aproximado` (docs/fuentes/eurostat.md).
+# Desde 2026: IPCA con COICOP 2018 (prc_hicp_minr, base 2025 = 100); zona euro de composición
+# cambiante (EA) en el IPCA y EA21 (composición fija actual) en paro y PIB.
+eurostat:
+  - {code: HICP_EA, dataset: prc_hicp_minr, key: "M.I25.TOTAL.EA", start: "1996-01", unit: "indice_2025", rule: eurostat_hicp}
+  - {code: HICP_ES, dataset: prc_hicp_minr, key: "M.I25.TOTAL.ES", start: "1996-01", unit: "indice_2025", rule: eurostat_hicp}
+  - {code: UNEMP_EA, dataset: une_rt_m, key: "M.SA.TOTAL.PC_ACT.T.EA21", start: "1998-01", unit: "pct_activos", rule: eurostat_unemployment}
+  - {code: UNEMP_ES, dataset: une_rt_m, key: "M.SA.TOTAL.PC_ACT.T.ES", start: "1998-01", unit: "pct_activos", rule: eurostat_unemployment}
+  - {code: GDP_QOQ_EA, dataset: namq_10_gdp, key: "Q.CLV_PCH_PRE.SCA.B1GQ.EA21", start: "1995-Q1", unit: "pct_trimestral", rule: eurostat_gdp}
+  - {code: GDP_QOQ_ES, dataset: namq_10_gdp, key: "Q.CLV_PCH_PRE.SCA.B1GQ.ES", start: "1995-Q1", unit: "pct_trimestral", rule: eurostat_gdp}
+
+# INE (API Tempus3, JSON). Series de la base 2025 / ECOICOP v2 (las de base 2021 terminan en 12-2025).
+ine:
+  - {code: CPI_ES, ine_code: IPC290751, start: "2002-01", unit: "indice_2025", rule: ine_cpi}
+  - {code: CPI_YOY_ES, ine_code: IPC290750, start: "1962-01", unit: "pct_anual", rule: ine_cpi}

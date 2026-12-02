@@ -69,3 +69,56 @@ ECB_YIELD_CURVE = PublicationRule(
     business_days_after=1,
     description="curvas del área euro del día T: publicadas a las 12:00 CET del día hábil sig.",
 )
+
+
+@dataclass(frozen=True)
+class PeriodLagRule:
+    """Estadísticas sin vintages: fin del periodo + `lag_days`, a una hora local.
+
+    Solo se usa para la **carga histórica** (marcada `pit_aproximado`): el retraso es una cota
+    conservadora de la fecha de publicación. En la ingesta diaria, el `known_at` de un dato
+    nuevo es el instante en que se descargó por primera vez (ver `ingest.runner`).
+    """
+
+    lag_days: int
+    local_time: time
+    tz: str
+    description: str = ""
+
+    def known_at(self, period_end: date) -> datetime:
+        return market_close_utc(
+            period_end + timedelta(days=self.lag_days), self.local_time, self.tz
+        )
+
+
+MADRID = "Europe/Madrid"
+EUROSTAT_HICP = PeriodLagRule(
+    25,
+    time(23, 0),
+    FRANKFURT,
+    description="IPCA definitivo: hacia el día 17-22 del mes siguiente; cota: fin de mes + 25 días",
+)
+EUROSTAT_UNEMPLOYMENT = PeriodLagRule(
+    40,
+    time(23, 0),
+    FRANKFURT,
+    description="paro mensual: hacia fin de mes + 30-35 días; cota: + 40 días",
+)
+EUROSTAT_GDP = PeriodLagRule(
+    75,
+    time(23, 0),
+    FRANKFURT,
+    description="PIB trimestral (namq_10_gdp): hacia fin de trimestre + 60-65 días; cota: + 75",
+)
+INE_CPI = PeriodLagRule(
+    17,
+    time(23, 0),
+    MADRID,
+    description="IPC definitivo: hacia el día 12-15 del mes siguiente; cota: fin de mes + 17 días",
+)
+PERIOD_LAG_RULES: dict[str, PeriodLagRule] = {
+    "eurostat_hicp": EUROSTAT_HICP,
+    "eurostat_unemployment": EUROSTAT_UNEMPLOYMENT,
+    "eurostat_gdp": EUROSTAT_GDP,
+    "ine_cpi": INE_CPI,
+}

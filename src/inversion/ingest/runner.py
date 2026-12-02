@@ -6,17 +6,25 @@ carga falle después, para poder reprocesar.
 
 Reproceso: recorre el manifiesto del dataset en orden de llegada y vuelve a transformar y cargar.
 Sobre una base vacía reconstruye exactamente las mismas versiones (criterio de cierre 4).
+
+Fuentes sin vintages (`approximate_history = True`, p. ej., Eurostat o INE): mientras la serie
+está vacía, la primera carga usa la regla conservadora del adaptador y queda `pit_aproximado`.
+Después, un dato nuevo o corregido se conoce, como muy tarde, cuando se descarga: su `known_at`
+es el instante de descarga (cota superior exacta) y la marca es `ok`.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
+import polars as pl
 import sqlalchemy as sa
 
+from inversion.core.enums import QualityFlag
 from inversion.core.logging import get_logger
 from inversion.db.schema import metadata
 from inversion.ingest.load import LoadResult, load_bitemporal
+from inversion.ingest.periods import HISTORY_NOTE
 from inversion.providers.base import DatasetAdapter, RawContext
 from inversion.providers.http import HttpClient
 from inversion.raw.manifest import iter_raw_files, register_raw_file
@@ -32,6 +40,33 @@ def last_valid_from(conn: sa.Connection, adapter: DatasetAdapter) -> date | None
     )
     result = conn.execute(stmt).scalar_one_or_none()
     return result if isinstance(result, date) else None
+
+
+def apply_history_mode(
+    conn: sa.Connection, adapter: DatasetAdapter, df: pl.DataFrame, fetched_at: datetime
+) -> pl.DataFrame:
+    """Ajusta known_at y calidad en fuentes sin vintages cuando la serie ya tiene datos."""
+    if df.is_empty() or not getattr(adapter, "approximate_history", False):
+        return df
+    if last_valid_from(conn, adapter) is None:
+        return df  # carga histórica: regla conservadora y `pit_aproximado`
+    approx = pl.col("quality_flag") == QualityFlag.PIT_APROXIMADO.value
+    note = (
+        pl.col("quality_note")
+        .str.replace(f"; {HISTORY_NOTE}", "", literal=True)
+        .str.replace(HISTORY_NOTE, "", literal=True)
+    )
+    return df.with_columns(
+        pl.lit(fetched_at).cast(pl.Datetime("us", "UTC")).alias("known_at"),
+        pl.when(approx)
+        .then(pl.lit(QualityFlag.OK.value))
+        .otherwise(pl.col("quality_flag"))
+        .alias("quality_flag"),
+        pl.when(note == "")
+        .then(pl.lit(None, dtype=pl.String))
+        .otherwise(note)
+        .alias("quality_note"),
+    )
 
 
 def ingest_dataset(
@@ -69,6 +104,7 @@ def ingest_dataset(
         ref = register_raw_file(conn, ref)
     with engine.begin() as conn:
         df = adapter.transform(resp.content, RawContext(ref.downloaded_at, ref.raw_file_id))
+        df = apply_history_mode(conn, adapter, df, ref.downloaded_at)
         result = load_bitemporal(
             conn, adapter.table, df, fetched_at=ref.downloaded_at, raw_file_id=ref.raw_file_id
         )
@@ -94,6 +130,7 @@ def replay_dataset(adapter: DatasetAdapter, *, engine: sa.Engine, store: RawStor
         content = store.read(ref)
         with engine.begin() as conn:
             df = adapter.transform(content, RawContext(ref.downloaded_at, ref.raw_file_id))
+            df = apply_history_mode(conn, adapter, df, ref.downloaded_at)
             total = total + load_bitemporal(
                 conn, adapter.table, df, fetched_at=ref.downloaded_at, raw_file_id=ref.raw_file_id
             )

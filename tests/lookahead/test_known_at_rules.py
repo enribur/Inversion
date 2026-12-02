@@ -15,6 +15,8 @@ from inversion.ingest.known_at import (
     ECB_ESTR,
     ECB_FX,
     ECB_YIELD_CURVE,
+    PERIOD_LAG_RULES,
+    PeriodLagRule,
     PublicationRule,
 )
 
@@ -53,3 +55,13 @@ def test_estr_examples_across_easter_and_dst() -> None:
 def test_fx_example() -> None:
     # 16:00 CET + 1 h = 16:00 UTC en invierno.
     assert ECB_FX.known_at(date(1999, 1, 4)) == datetime(1999, 1, 4, 16, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("rule", list(PERIOD_LAG_RULES.values()))
+@given(day=DAYS)
+def test_period_lag_rules_after_period_end(rule: PeriodLagRule, day: date) -> None:
+    # Ninguna estadística se conoce antes de que termine su periodo (y del retraso mínimo).
+    k = rule.known_at(day)
+    assert k.tzinfo == UTC
+    assert k.date() > day
+    assert (k.date() - day).days >= rule.lag_days - 1

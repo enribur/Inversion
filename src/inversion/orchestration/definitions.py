@@ -20,8 +20,9 @@ from inversion.core.config import data_dir
 from inversion.ingest.runner import ingest_dataset
 from inversion.providers.base import DatasetAdapter
 from inversion.providers.config import load_providers_config
-from inversion.providers.ecb import EcbAdapter, ecb_adapters
+from inversion.providers.ecb import EcbAdapter
 from inversion.providers.http import HttpClient
+from inversion.providers.registry import SOURCES, adapters_for
 from inversion.raw.store import RawStore
 
 TZ = "Europe/Madrid"
@@ -82,13 +83,15 @@ def _asset_for(adapter: DatasetAdapter, group: str) -> dg.AssetsDefinition:
     return _ingest
 
 
-def _ecb_group(adapter: EcbAdapter) -> str:
-    return "ecb_fx" if adapter.kind == "fx" else "ecb_tipos_y_curvas"
+def _group(adapter: DatasetAdapter) -> str:
+    if isinstance(adapter, EcbAdapter):
+        return "ecb_fx" if adapter.kind == "fx" else "ecb_tipos_y_curvas"
+    return "macro"
 
 
 def build_assets() -> list[dg.AssetsDefinition]:
-    ecb_base = load_providers_config().get("ecb").base_url
-    return [_asset_for(a, _ecb_group(a)) for a in ecb_adapters(ecb_base)]
+    providers = load_providers_config()
+    return [_asset_for(a, _group(a)) for s in SOURCES for a in adapters_for(s, providers)]
 
 
 def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDefinition]:
@@ -99,6 +102,8 @@ def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDe
         ("ecb_fx_diario", "ecb_fx", "30 17 * * 1-5"),
         # €STR (08:00 CET) y curvas (12:00 CET) del día hábil anterior.
         ("ecb_tipos_y_curvas_diario", "ecb_tipos_y_curvas", "30 13 * * 1-5"),
+        # Eurostat (11:00 CET) e INE (09:00): estadísticas publicadas esa mañana.
+        ("macro_diario", "macro", "30 12 * * 1-5"),
     ]
     return [
         dg.ScheduleDefinition(

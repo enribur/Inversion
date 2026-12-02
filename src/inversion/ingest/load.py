@@ -1,10 +1,12 @@
 """Carga bitemporal idempotente con detección de correcciones (docs/plan_hito_0_3.md §2).
 
 Para cada hecho del lote (entidad según `pit.specs`):
-- **nuevo** (no existe ninguna versión): se inserta con el `known_at` de la regla de la fuente;
+- **nuevo** (no existe ninguna versión): se inserta con `known_at = min(regla, descarga)`. La
+  regla de la fuente es una cota conservadora de la publicación y el instante de descarga es una
+  cota exacta (el dato ya estaba publicado cuando llegó); se queda la más temprana de las dos;
 - **igual** a la última versión cargada: no se hace nada (idempotencia);
 - **distinto**: la fuente lo ha corregido. Se inserta una versión nueva con
-  `known_at = max(regla, instante de descarga)`, posterior a la anterior, y se registra un
+  `known_at` = instante de descarga (posterior a la versión anterior), y se registra un
   `quality_event`. Nunca se hace `UPDATE` ni `DELETE`.
 
 Un bloqueo consultivo por tabla evita que dos cargas simultáneas clasifiquen el mismo hecho.
@@ -143,14 +145,14 @@ def load_bitemporal(
         rule_known_at = ensure_utc(row["known_at"])
         prev = existing.get(key)
         if prev is None:
-            record["known_at"] = rule_known_at
+            record["known_at"] = min(rule_known_at, fetched_at)
             new += 1
         elif all(_same(row[c], prev[c]) for c in values):
             unchanged += 1
             continue
         else:
             prev_known_at = ensure_utc(prev["known_at"])
-            record["known_at"] = max(rule_known_at, fetched_at, prev_known_at + EPSILON)
+            record["known_at"] = max(fetched_at, prev_known_at + EPSILON)
             corrections += 1
             events.append(
                 {

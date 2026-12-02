@@ -1,6 +1,6 @@
 """Ingesta manual por línea de comandos (Dagster la programa a partir del hito 0.3c).
 
-uv run python -m inversion.ingest.cli ecb            # incremental
+uv run python -m inversion.ingest.cli ecb            # incremental (ecb, eurostat, ine o all)
 uv run python -m inversion.ingest.cli ecb --full     # carga completa desde el inicio
 uv run python -m inversion.ingest.cli ecb --replay   # reproceso desde raw
 uv run python -m inversion.ingest.cli verify-raw     # comprueba los hashes del raw
@@ -17,9 +17,9 @@ import sqlalchemy as sa
 from inversion.core.config import data_dir
 from inversion.core.logging import configure_logging
 from inversion.ingest.runner import ingest_dataset, replay_dataset
-from inversion.providers.config import load_providers_config
-from inversion.providers.ecb import ecb_adapters
+from inversion.providers.config import ProvidersConfig, load_providers_config
 from inversion.providers.http import HttpClient, ProviderHTTPError
+from inversion.providers.registry import SOURCES, adapters_for
 from inversion.raw.manifest import verify_raw
 from inversion.raw.store import RawStore
 
@@ -33,7 +33,7 @@ def _engine() -> sa.Engine:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="inversion.ingest.cli")
-    parser.add_argument("source", choices=["ecb", "verify-raw"])
+    parser.add_argument("source", choices=[*SOURCES, "all", "verify-raw"])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true")
     mode.add_argument("--replay", action="store_true")
@@ -51,12 +51,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report.ok else 1
 
     providers = load_providers_config()
-    cfg = providers.get("ecb")
+    failures = 0
+    for source in SOURCES if args.source == "all" else (args.source,):
+        failures += _run_source(
+            source, providers, engine, store, full=args.full, replay=args.replay
+        )
+    return 1 if failures else 0
+
+
+def _run_source(
+    source: str,
+    providers: ProvidersConfig,
+    engine: sa.Engine,
+    store: RawStore,
+    *,
+    full: bool,
+    replay: bool,
+) -> int:
+    cfg = providers.get(source)
     failures = 0
     with HttpClient(cfg, user_agent=providers.user_agent) as client:
-        for adapter in ecb_adapters(cfg.base_url):
+        for adapter in adapters_for(source, providers):
             try:
-                if args.replay:
+                if replay:
                     result = replay_dataset(adapter, engine=engine, store=store)
                 else:
                     result = ingest_dataset(
@@ -66,19 +83,19 @@ def main(argv: list[str] | None = None) -> int:
                         client=client,
                         correction_window_days=cfg.correction_window_days,
                         license=cfg.license,
-                        full=args.full,
+                        full=full,
                     )
-            except ProviderHTTPError as exc:
+            except (ProviderHTTPError, ValueError) as exc:
                 # Un dataset que falla no detiene los demás (docs/diseno.md §11.3).
                 failures += 1
                 print(f"ERROR {adapter.dataset}: {exc}", file=sys.stderr)
                 continue
             print(
-                f"{adapter.dataset:>14}: recibidas {result.received:>6}"
+                f"{source:>8} {adapter.dataset:>14}: recibidas {result.received:>6}"
                 f"  nuevas {result.inserted_new:>6}  sin cambios {result.unchanged:>6}"
                 f"  correcciones {result.corrections:>4}"
             )
-    return 1 if failures else 0
+    return failures
 
 
 if __name__ == "__main__":
