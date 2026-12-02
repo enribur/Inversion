@@ -24,8 +24,8 @@ Límites:
 
 | Ejercicio | Sociedades | Cruzan por ISIN con Madrid | Sin cruce |
 |---|---:|---:|---|
-| 2021 | — | — | **lista no disponible en la sede** |
-| 2022 | — | — | **lista no disponible en la sede** |
+| 2021 | 57 | — | recuperada de la Wayback Machine (añadida después del informe) |
+| 2022 | 56 | — | recuperada de la Wayback Machine (añadida después del informe) |
 | 2023 | 53 | 50 | Aena (ISIN antiguo), Ferrovial (española hasta 06-2023), EDP Renováveis (Lisboa) |
 | 2024 | 52 | 50 | Aena, EDP Renováveis |
 | 2025 | 59 | 56 | Aena, EDP Renováveis, Inmocemento |

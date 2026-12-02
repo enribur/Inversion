@@ -6,7 +6,7 @@ de la fase 0"); el alcance es el de `plan_fase0.md` §2 (ampliación por los blo
 | Dato | Fuente | Resultado |
 |---|---|---|
 | Acciones españolas, con deslistadas, precios, dividendos y splits | EODHD (Madrid), ya en el 0.3f | 235 activas y 131 deslistadas |
-| Lista anual del ITF | AEAT (PDF por ejercicio) | 2023-2026 cargadas; **2021 y 2022 no disponibles** |
+| Lista anual del ITF | AEAT (PDF por ejercicio) | 2021-2026 (2021 y 2022 desde la Wayback Machine, añadidas en el 0.6) |
 | ISIN históricos para cruzar el ITF | Manual con prueba (`config/isin_historico.yaml`) | Aena (split 2025), Ferrovial (traslado 2023) |
 | ETPs de cripto, activos y deslistados | EODHD (ya en el 0.3f) | ≈ 170 cotizaciones en 5 bolsas |
 | Precio de referencia de BTC y ETH | EODHD (`BTC-USD.CC`, `ETH-USD.CC`) | BTC desde 2010, ETH desde 2015 |

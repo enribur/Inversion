@@ -67,6 +67,10 @@ bundesbank:
 # AEAT: lista anual de sociedades sujetas al ITF (0,2 % en compras). Las de 2021 y 2022 ya no están
 # publicadas en la sede (2026-12-02): sin ellas, el ITF de esos años no se puede aplicar con datos.
 aeat_itf:
+  # 2021 y 2022 ya no están en la sede: copias de la Wayback Machine (id_ = fichero original sin modificar).
+  # archived_at = primera captura; para 2021 es posterior a la regla general (31-12-2020) y se usa como known_at.
+  - {year: 2021, url: "https://web.archive.org/web/20210115094900id_/https://www.agenciatributaria.es/static_files/Sede/Procedimiento_ayuda/GC44/Relacion_Sociedades_web.pdf", archived_at: "2021-01-15T09:49:00Z"}
+  - {year: 2022, url: "https://web.archive.org/web/20211216170232id_/https://sede.agenciatributaria.gob.es/static_files/Sede/Procedimiento_ayuda/GC44/castellano/Relacion_Sociedades_web-01-12-21.pdf", archived_at: "2021-12-16T17:02:32Z"}
   - {year: 2023, url: "https://sede.agenciatributaria.gob.es/static_files/Sede/Procedimiento_ayuda/GC44/castellano/Relacion_Sociedades_web-01-12-22.pdf"}
   - {year: 2024, url: "https://sede.agenciatributaria.gob.es/static_files/Sede/Tema/Declaraciones_informativas/I_Transacciones_Financieras/RELACION_SOCIEDADES_EJER_2024.pdf"}
   - {year: 2025, url: "https://sede.agenciatributaria.gob.es/static_files/Sede/Tema/Declaraciones_informativas/I_Transacciones_Financieras/RELACION_SOCIEDADES_EJER_2025.pdf"}

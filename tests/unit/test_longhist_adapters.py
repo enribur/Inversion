@@ -244,3 +244,15 @@ def test_aeat_itf_rows_and_known_at() -> None:
     # Conocida antes de entrar en vigor (1 de enero) y nunca antes de diciembre del año anterior.
     k = list_known_at(2026)
     assert datetime(2025, 12, 1, tzinfo=UTC) < k < datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_aeat_archived_list_known_at_never_before_capture() -> None:
+    from inversion.providers.aeat import AeatList, effective_known_at, list_known_at
+
+    late = datetime(2021, 1, 15, 9, 49, tzinfo=UTC)  # posterior a la regla (31-12-2020)
+    early = datetime(2021, 12, 16, 17, 2, tzinfo=UTC)  # anterior a la regla (31-12-2021)
+    assert effective_known_at(AeatList(year=2021, url="u", archived_at=late)) == late
+    assert effective_known_at(AeatList(year=2022, url="u", archived_at=early)) == list_known_at(
+        2022
+    )
+    assert effective_known_at(AeatList(year=2024, url="u")) == list_known_at(2024)

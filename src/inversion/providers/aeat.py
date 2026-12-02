@@ -46,6 +46,9 @@ class AeatFormatError(ValueError):
 class AeatList(FrozenModel):
     year: int = Field(ge=2021)
     url: str
+    # Copia de la Wayback Machine (listas retiradas de la sede): la fecha de la primera captura
+    # demuestra que la lista ya estaba publicada; se usa si es posterior a la regla general.
+    archived_at: datetime | None = None
 
 
 def load_aeat_lists(path: Path | None = None) -> tuple[AeatList, ...]:
@@ -57,6 +60,14 @@ def load_aeat_lists(path: Path | None = None) -> tuple[AeatList, ...]:
 
 def list_known_at(year: int) -> datetime:
     return datetime.combine(date(year - 1, 12, 31), time(12, 0), MADRID).astimezone(ZoneInfo("UTC"))
+
+
+def effective_known_at(spec: AeatList) -> datetime:
+    """Regla general o, si es posterior, la primera captura de la Wayback Machine."""
+    rule = list_known_at(spec.year)
+    if spec.archived_at is None:
+        return rule
+    return max(rule, spec.archived_at.astimezone(ZoneInfo("UTC")))
 
 
 _ISIN = re.compile(r"\bES0[A-Z0-9]{9}\b")
@@ -135,6 +146,7 @@ class AeatItfAdapter:
             # La lista real tiene 50-60 sociedades: menos indica un cambio de formato.
             raise AeatFormatError(f"solo {len(parsed)} sociedades en la lista de {self.spec.year}")
         y = self.spec.year
+        known_at = effective_known_at(self.spec)
         return pl.DataFrame(
             [
                 {
@@ -144,7 +156,7 @@ class AeatItfAdapter:
                     "company_name": r["name"],
                     "valid_from": date(y, 1, 1),
                     "valid_to": date(y, 12, 31),
-                    "known_at": list_known_at(y),
+                    "known_at": known_at,
                     "naturaleza": Naturaleza.HECHO.value,
                     "quality_flag": QualityFlag.PIT_APROXIMADO.value,
                     "quality_note": NOTE,
