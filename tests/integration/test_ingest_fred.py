@@ -142,3 +142,45 @@ def test_alfred_vintages(engine: sa.Engine, tmp_path: Path) -> None:
         conn.execute(sa.text("DELETE FROM quality_event"))
     replay_dataset(ADAPTER, engine=engine, store=store)
     assert_frame_equal(_rows(engine), original)
+
+
+def test_daily_series_history_then_download_time(engine: sa.Engine, tmp_path: Path) -> None:
+    daily = FredAdapter(
+        FredSeries(code="UST10Y_US", fred_id="DGS10", frequency="d", unit="pct"),
+        CFG.base_url,
+        api_key="CLAVE-DE-PRUEBA",
+    )
+    store = RawStore(tmp_path / "raw")
+
+    def ingest(fixture: str, at: datetime) -> LoadResult:
+        transport = httpx.MockTransport(
+            lambda req: httpx.Response(200, content=(FIX / fixture).read_bytes())
+        )
+        with HttpClient(
+            CFG, user_agent="t", transport=transport, sleep=lambda s: None, now=lambda: at
+        ) as client:
+            return ingest_dataset(
+                daily,
+                engine=engine,
+                store=store,
+                client=client,
+                correction_window_days=730,
+                license="test",
+            )
+
+    t1 = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    assert ingest("dgs10.json", t1).inserted_new == 3
+    assert ingest("dgs10.json", t1).inserted_new == 0
+    rows = _rows(engine).filter(pl.col("series_code") == "UST10Y_US")
+    assert set(rows["quality_flag"]) == {"pit_aproximado"}
+    # known_at = min(regla, descarga): ningún dato se conoce después de haberse descargado.
+    assert (rows["known_at"] <= t1).all()
+
+    second = ingest("dgs10_next.json", t2)
+    assert (second.inserted_new, second.corrections) == (1, 1)
+    latest = _rows(engine).filter(
+        (pl.col("series_code") == "UST10Y_US") & (pl.col("known_at") == t2)
+    )
+    assert sorted(latest["valid_from"].to_list()) == [date(2026, 11, 27), date(2026, 12, 1)]
+    assert set(latest["quality_flag"]) == {"ok"}

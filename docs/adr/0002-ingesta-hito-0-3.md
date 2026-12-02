@@ -1,6 +1,6 @@
 # ADR 0002 — Ingesta de datos (hito 0.3)
 
-Fecha: 2026-12-02. Estado: aceptada (pendiente de completar EODHD y validar FRED con datos reales).
+Fecha: 2026-12-02. Estado: aceptada (pendiente de completar EODHD; FRED validado con datos reales el 2026-12-02).
 
 ## Decisiones
 
@@ -36,3 +36,11 @@ Fecha: 2026-12-02. Estado: aceptada (pendiente de completar EODHD y validar FRED
 - Los cambios de series de las fuentes (COICOP 2018, base 2025, EA21) hacen fallar el adaptador de forma visible, sin
   cargar nada; hay que actualizar `config/series.yaml`.
 - Cada cambio de código exige reconstruir la imagen de Dagster.
+
+## Adenda (2026-12-02): series diarias de FRED sin vintages
+
+La API de ALFRED limita a 2.000 las fechas de vintage por petición. DTB3 y DGS10 tienen más de 5.000. Se descartó
+trocear la ventana de tiempo real (ALFRED recorta `realtime_start` al inicio de cada ventana y generaría versiones
+falsas). Las series diarias se cargan sin vintages, en el modo histórico ya usado por Eurostat e INE: regla
+conservadora (+4 días hábiles, medida sobre ALFRED) y `pit_aproximado` en la carga inicial; hora de descarga
+después. Coste: se pierden 3 revisiones de 0,01 puntos en 2.000 datos, irrelevante para el horizonte del sistema.

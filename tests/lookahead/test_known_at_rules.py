@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -20,6 +20,7 @@ from inversion.ingest.known_at import (
     PeriodLagRule,
     PublicationRule,
 )
+from inversion.providers.fred import daily_known_at
 
 FRA = ZoneInfo("Europe/Berlin")
 DAYS = st.dates(min_value=date(2002, 1, 1), max_value=date(2040, 12, 31))
@@ -74,3 +75,17 @@ def test_bde_letras_known_at_end_of_issue_day(day: date) -> None:
     # La subasta es anterior a la emisión: el final del día de emisión es una cota segura.
     local = BDE_LETRAS_ISSUE.known_at(day).astimezone(MADRID)
     assert local.date() == day and local.time() == time(23, 59)
+
+
+@given(day=st.dates(min_value=date(1960, 1, 1), max_value=date(2040, 12, 31)))
+def test_fred_daily_known_at_after_observed_publication_lag(day: date) -> None:
+    # Medido en ALFRED (DGS10, 2019-2026): todo dato diario se publica en ≤ 4 días hábiles.
+    # La regla nunca adelanta un dato: known_at ≥ fin del 4.º día hábil, en St. Louis.
+    local = daily_known_at(day).astimezone(ZoneInfo("America/Chicago"))
+    weekdays = sum(
+        1
+        for i in range(1, (local.date() - day).days + 1)
+        if (day + timedelta(days=i)).weekday() < 5
+    )
+    assert weekdays == 4 and local.time() == time(23, 59)
+    assert local.date().weekday() < 5

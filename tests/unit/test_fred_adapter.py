@@ -11,6 +11,7 @@ from inversion.providers.fred import (
     FredAdapter,
     FredFormatError,
     FredSeries,
+    daily_known_at,
     load_fred_series,
     period_bounds,
     vintage_known_at,
@@ -78,3 +79,41 @@ def test_period_bounds() -> None:
     assert period_bounds(date(2026, 7, 3), "d") == (date(2026, 7, 3), date(2026, 7, 3))
     with pytest.raises(FredFormatError):
         period_bounds(date(2026, 8, 1), "q")
+
+
+DGS10 = FredSeries(code="UST10Y_US", fred_id="DGS10", frequency="d", unit="pct")
+
+
+def test_daily_series_request_without_vintages() -> None:
+    a = FredAdapter(DGS10, BASE)
+    assert (a.vintages, a.approximate_history) == (False, True)
+    req = a.request(None)
+    assert "realtime_start" not in req.params and "realtime_end" not in req.params
+    assert a.request(date(2024, 1, 1)).params["observation_start"] == "2024-01-01"
+    assert FredAdapter(CPI, BASE).vintages
+
+
+def test_daily_known_at_four_weekdays() -> None:
+    # Viernes 27-11-2026 + 4 días hábiles = jueves 03-12, 23:59 CST (UTC-6) = 05:59 UTC del 04-12.
+    assert daily_known_at(date(2026, 11, 27)) == datetime(2026, 12, 4, 5, 59, tzinfo=UTC)
+
+
+def test_daily_transform_is_approximate_history() -> None:
+    df = FredAdapter(DGS10, BASE).transform(_read("dgs10.json"), CTX)
+    assert df["valid_from"].to_list() == [
+        date(2026, 11, 25),
+        date(2026, 11, 27),
+        date(2026, 11, 30),
+    ]
+    assert set(df["quality_flag"]) == {"pit_aproximado"}
+    assert df["known_at"].to_list() == [daily_known_at(d) for d in df["valid_from"]]
+    assert (df["valid_from"] == df["valid_to"]).all()
+
+
+def test_daily_transform_rejects_duplicate_dates() -> None:
+    doc = (
+        b'{"count":2,"observations":[{"date":"2026-11-25","value":"1","realtime_start":"x"},'
+        b'{"date":"2026-11-25","value":"2","realtime_start":"x"}]}'
+    )
+    with pytest.raises(FredFormatError, match="varias versiones"):
+        FredAdapter(DGS10, BASE).transform(doc, CTX)

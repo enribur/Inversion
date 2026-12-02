@@ -8,6 +8,13 @@ fila de ALFRED (observación + periodo de validez en tiempo real) es una versió
 Observaciones cuya primera versión en ALFRED llega mucho después del periodo (series añadidas
 a ALFRED con historia anterior): su primera publicación real se desconoce. Esa primera versión
 se fecha con fin de periodo + retraso y se marca `pit_aproximado` (valor revisado de entonces).
+
+Series **diarias** (tipos de mercado): la API limita a 2.000 las fechas de vintage por petición y
+estas series tienen más de 5.000, así que se piden **sin vintages** (valores actuales) y se cargan
+en modo histórico (`approximate_history`), como Eurostat: la carga inicial fecha cada dato con
+observación + 4 días hábiles a las 23:59 de St. Louis y lo marca `pit_aproximado`; después,
+`known_at` = instante de descarga. Medido en ALFRED (DGS10, 2019-2026): 1.932 de 1.938 datos se
+publican en ≤ 2 días hábiles y todos en ≤ 4; solo 3 revisiones, de 0,01 puntos.
 """
 
 from __future__ import annotations
@@ -24,7 +31,7 @@ from pydantic import Field
 
 from inversion.core.config import FrozenModel, _load_yaml, config_dir
 from inversion.core.enums import Naturaleza, QualityFlag
-from inversion.ingest.periods import month_period
+from inversion.ingest.periods import HISTORY_NOTE, month_period
 from inversion.providers.base import RawContext, Request
 
 PROVIDER = "fred"
@@ -44,10 +51,12 @@ class FrequencyRule:
 
 
 FREQUENCY_RULES: dict[str, FrequencyRule] = {
-    "d": FrequencyRule(approx_lag_days=3, detect_after_days=10),
     "m": FrequencyRule(approx_lag_days=45, detect_after_days=120),
     "q": FrequencyRule(approx_lag_days=100, detect_after_days=200),
 }
+
+
+DAILY_PUBLICATION_WEEKDAYS = 4
 
 
 class FredFormatError(ValueError):
@@ -72,6 +81,16 @@ def vintage_known_at(realtime_start: date) -> datetime:
     return datetime.combine(realtime_start, END_OF_DAY, tzinfo=ST_LOUIS).astimezone(ZoneInfo("UTC"))
 
 
+def daily_known_at(obs_date: date) -> datetime:
+    """Regla conservadora para series diarias sin vintages: + 4 días hábiles, 23:59 St. Louis."""
+    day, left = obs_date, DAILY_PUBLICATION_WEEKDAYS
+    while left:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            left -= 1
+    return vintage_known_at(day)
+
+
 def period_bounds(obs_date: date, frequency: str) -> tuple[date, date]:
     if frequency == "d":
         return obs_date, obs_date
@@ -90,22 +109,28 @@ class FredAdapter:
     api_key: str | None = field(default=None, repr=False)
     provider: str = PROVIDER
     table: str = "macro_observation"
-    vintages: bool = True
 
     @property
     def dataset(self) -> str:
         return self.series.code
 
+    @property
+    def vintages(self) -> bool:
+        """Mensuales y trimestrales: todos los vintages (`load_vintages`)."""
+        return self.series.frequency != "d"
+
+    @property
+    def approximate_history(self) -> bool:
+        """Diarias: sin vintages (límite de la API), modo histórico del runner."""
+        return not self.vintages
+
     def watermark_filter(self) -> dict[str, object]:
         return {"series_code": self.series.code}
 
     def request(self, since: date | None) -> Request:
-        params = {
-            "series_id": self.series.fred_id,
-            "realtime_start": ALFRED_START,
-            "realtime_end": ALFRED_END,
-            "file_type": "json",
-        }
+        params = {"series_id": self.series.fred_id, "file_type": "json"}
+        if self.vintages:
+            params |= {"realtime_start": ALFRED_START, "realtime_end": ALFRED_END}
         if since is not None:
             # Filtra por fecha de observación (no de vintage): trae todas las versiones de las
             # observaciones recientes, que es donde se concentran las revisiones.
@@ -124,6 +149,8 @@ class FredAdapter:
         observations = doc["observations"]
         if int(doc.get("count", len(observations))) > len(observations):
             raise FredFormatError("respuesta truncada (count > observaciones): hace falta paginar")
+        if not self.vintages:
+            return self._transform_current(observations)
         rule = FREQUENCY_RULES[self.series.frequency]
         first_vintage: dict[date, date] = {}
         parsed: list[tuple[date, date, float]] = []
@@ -165,20 +192,56 @@ class FredAdapter:
                     "source_record_id": f"{self.series.fred_id}:{obs_date}:{start}",
                 }
             )
-        schema: dict[str, pl.DataType] = {
-            "series_code": pl.String(),
-            "valid_from": pl.Date(),
-            "valid_to": pl.Date(),
-            "value": pl.Float64(),
-            "unit": pl.String(),
-            "known_at": pl.Datetime("us", "UTC"),
-            "naturaleza": pl.String(),
-            "quality_flag": pl.String(),
-            "quality_note": pl.String(),
-            "source": pl.String(),
-            "source_record_id": pl.String(),
-        }
-        return pl.DataFrame(rows, schema=schema)
+        return pl.DataFrame(rows, schema=SCHEMA)
+
+    def _transform_current(self, observations: list[dict[str, object]]) -> pl.DataFrame:
+        rows = []
+        seen: set[date] = set()
+        for o in observations:
+            obs_date = date.fromisoformat(str(o["date"]))
+            if obs_date in seen:
+                raise FredFormatError(
+                    f"varias versiones de {obs_date} en una petición sin vintages"
+                )
+            seen.add(obs_date)
+            raw_value = str(o.get("value", "")).strip()
+            if raw_value in {"", "."}:
+                continue
+            try:
+                value = float(raw_value)
+            except ValueError as exc:
+                raise FredFormatError(f"valor no numérico: {raw_value!r}") from exc
+            rows.append(
+                {
+                    "series_code": self.series.code,
+                    "valid_from": obs_date,
+                    "valid_to": obs_date,
+                    "value": value,
+                    "unit": self.series.unit,
+                    "known_at": daily_known_at(obs_date),
+                    "naturaleza": Naturaleza.HECHO.value,
+                    "quality_flag": QualityFlag.PIT_APROXIMADO.value,
+                    "quality_note": HISTORY_NOTE,
+                    "source": PROVIDER,
+                    "source_record_id": f"{self.series.fred_id}:{obs_date}",
+                }
+            )
+        return pl.DataFrame(rows, schema=SCHEMA)
+
+
+SCHEMA: dict[str, pl.DataType] = {
+    "series_code": pl.String(),
+    "valid_from": pl.Date(),
+    "valid_to": pl.Date(),
+    "value": pl.Float64(),
+    "unit": pl.String(),
+    "known_at": pl.Datetime("us", "UTC"),
+    "naturaleza": pl.String(),
+    "quality_flag": pl.String(),
+    "quality_note": pl.String(),
+    "source": pl.String(),
+    "source_record_id": pl.String(),
+}
 
 
 def fred_adapters(
