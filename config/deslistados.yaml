@@ -1,0 +1,6 @@
+# Baja de un instrumento sin precios (hito 0.6). Se deduce de que dejan de llegar filas, nunca de la marca
+# "deslistado" de hoy (sería conocer el futuro en un backtest).
+dias_sin_precio: 30
+descuento_por_defecto: {etf: 0.0, accion: 0.30}   # acción: Shumway (1997), deslistados por malos resultados
+# Clasificación manual con prueba (Fase 6): instrument_id → valor final como fracción del último cierre.
+manual: {}

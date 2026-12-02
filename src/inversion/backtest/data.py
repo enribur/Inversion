@@ -1,0 +1,162 @@
+"""Carga del `Market` desde PostgreSQL (hito 0.6).
+
+Toma la ÚLTIMA versión de cada dato (para ejecutar y valorar) y excluye las sesiones bloqueadas
+por los controles de calidad. Las decisiones no usan esto: usan `SqlPitReader` con su fecha.
+El tipo de instrumento (acción o ETF) sale de `instrument.instrument_type`.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+
+import sqlalchemy as sa
+
+from inversion.backtest.market import Bar, InstrumentInfo, Market, build_bars, normalize_currency
+from inversion.core.config import _load_yaml, config_dir
+
+LATEST = """
+    SELECT DISTINCT ON ({keys}) * FROM {table}
+    WHERE {where}
+    ORDER BY {keys}, known_at DESC
+"""
+
+
+def _isin_aliases() -> dict[str, list[tuple[date, str]]]:
+    raw = _load_yaml(config_dir() / "isin_historico.yaml")
+    out: dict[str, list[tuple[date, str]]] = defaultdict(list)
+    if isinstance(raw, dict):
+        for a in raw.get("aliases", []):
+            out[str(a["symbol"])].append((date.fromisoformat(str(a["valid_to"])), str(a["isin"])))
+    return out
+
+
+def symbol_ids(engine: sa.Engine, symbols: list[str]) -> dict[str, int]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT provider_symbol, instrument_id FROM instrument_identifier_map"
+                " WHERE provider = 'eodhd' AND provider_symbol = ANY(:s)"
+            ),
+            {"s": symbols},
+        ).all()
+    found = {str(s): int(i) for s, i in rows}
+    missing = sorted(set(symbols) - set(found))
+    if missing:
+        raise KeyError(f"símbolos sin instrumento: {missing}")
+    return found
+
+
+def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Market:
+    aliases = _isin_aliases()
+    info: dict[int, InstrumentInfo] = {}
+    bars: dict[int, dict[date, Bar]] = {}
+    blocked: dict[int, set[date]] = defaultdict(set)
+    splits: dict[int, dict[date, float]] = defaultdict(dict)
+    dists: dict[int, dict[date, tuple[float, str]]] = defaultdict(dict)
+    with engine.connect() as conn:
+        meta = conn.execute(
+            sa.text(
+                """SELECT i.instrument_id, i.instrument_type, m.provider_symbol,
+                          (SELECT isin FROM instrument_attribute_history h
+                           WHERE h.instrument_id = i.instrument_id ORDER BY known_at DESC, id DESC
+                           LIMIT 1) AS isin
+                   FROM instrument i JOIN instrument_identifier_map m USING (instrument_id)
+                   WHERE m.provider = 'eodhd' AND i.instrument_id = ANY(:ids)"""
+            ),
+            {"ids": ids},
+        ).all()
+        for iid, itype, symbol, isin in meta:
+            prices = conn.execute(
+                sa.text(
+                    LATEST.format(
+                        keys="instrument_id, valid_from",
+                        table="price_daily",
+                        where="instrument_id = :i AND valid_from BETWEEN :a AND :b"
+                        " AND quality_flag <> 'cuarentena'",
+                    )
+                ),
+                {"i": iid, "a": start, "b": end},
+            ).mappings()
+            bars[iid], ccy = build_bars(prices)
+            exchange = str(symbol).rsplit(".", 1)[-1]
+            info[iid] = InstrumentInfo(
+                int(iid),
+                ccy,
+                "accion" if str(itype) == "accion" else "etf",  # etc (oro, cripto): como ETF
+                exchange,
+                isin,
+                tuple(aliases.get(str(symbol), [])),
+            )
+        for iid, day in conn.execute(
+            sa.text(
+                "SELECT entity::bigint, valid_from FROM quality_issue"
+                " WHERE table_name = 'price_daily' AND severity = 'bloqueo' AND entity = ANY(:ids)"
+            ),
+            {"ids": [str(i) for i in ids]},
+        ).all():
+            blocked[int(iid)].add(day)
+        for r in conn.execute(
+            sa.text(
+                LATEST.format(
+                    keys="instrument_id, action_type, ex_date",
+                    table="corporate_action",
+                    where="instrument_id = ANY(:ids)",
+                )
+            ),
+            {"ids": ids},
+        ).mappings():
+            if r["ratio"]:
+                splits[int(r["instrument_id"])][r["ex_date"]] = float(r["ratio"])
+        for r in conn.execute(
+            sa.text(
+                LATEST.format(
+                    keys="instrument_id, ex_date",
+                    table="distribution",
+                    where="instrument_id = ANY(:ids)",
+                )
+            ),
+            {"ids": ids},
+        ).mappings():
+            ccy, amount = normalize_currency(str(r["currency"]), float(r["amount"]))
+            dists[int(r["instrument_id"])][r["ex_date"]] = (amount, ccy)
+        fx: dict[str, dict[date, float]] = defaultdict(dict)
+        for pair, day, rate in conn.execute(
+            sa.text(
+                "SELECT pair, valid_from, rate FROM ("
+                + LATEST.format(
+                    keys="pair, valid_from", table="fx_rate_daily", where="pair LIKE 'EUR%'"
+                )
+                + ") x"
+            )
+        ).all():
+            fx[str(pair)[3:]][day] = float(rate)
+        rates = {
+            day: float(rate)
+            for day, rate in conn.execute(
+                sa.text(
+                    "SELECT valid_from, rate_pct FROM ("
+                    + LATEST.format(
+                        keys="rate_code, valid_from",
+                        table="risk_free_rate",
+                        where="rate_code IN ('ESTR', 'EONIA')",
+                    )
+                    + ") x ORDER BY valid_from"
+                )
+            ).all()
+        }
+        itf: dict[int, set[str]] = defaultdict(set)
+        for year, isin in conn.execute(
+            sa.text("SELECT DISTINCT year, isin FROM ftt_eligibility")
+        ).all():
+            itf[int(year)].add(str(isin))
+    return Market(
+        info=info,
+        bars=bars,
+        blocked=dict(blocked),
+        splits=dict(splits),
+        distributions=dict(dists),
+        fx=dict(fx),
+        cash_rate_pct=rates,
+        itf_lists={y: frozenset(v) for y, v in itf.items()},
+    )

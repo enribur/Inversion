@@ -1,0 +1,122 @@
+"""De pesos objetivo a órdenes, y Risk Engine básico con veto (docs/plan_hito_0_6.md §1-2).
+
+Política "aportaciones" (por defecto con poco capital): nunca vende; compra con la liquidez
+invertible el instrumento más por debajo de su peso, como máximo `max_orders_per_rebalance`
+órdenes y cada una de al menos `min_order_eur`. Si ninguna llega al mínimo, se acumula liquidez.
+
+Política "completo": vende lo que supera su peso en más de la banda y compra lo que falta.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import date
+
+from inversion.backtest.config import BacktestConfig, OrderPolicy
+
+
+@dataclass
+class Order:
+    iid: int
+    side: int  # +1 compra, −1 venta
+    qty: float
+    decided: date
+    reason: str = "rebalanceo"
+    sessions_waited: int = 0
+
+
+@dataclass(frozen=True)
+class Veto:
+    order: Order
+    reason: str
+
+
+def _units(amount: float, price: float, fractional: bool) -> float:
+    if price <= 0:
+        return 0.0
+    q = amount / price
+    return round(q, 6) if fractional else float(math.floor(q + 1e-9))
+
+
+def make_orders(
+    cfg: BacktestConfig,
+    day: date,
+    targets: dict[int, float],
+    values: dict[int, float],  # valor actual en EUR por instrumento
+    qty: dict[int, float],
+    prices_eur: dict[int, float],  # precio de referencia por título en EUR (conocido al decidir)
+    cash: float,
+    nav: float,
+    reserve: float,  # liquidez que no se invierte (impuestos pendientes)
+    cost_buffer: float,  # holgura por orden para comisión y spread
+) -> list[Order]:
+    orders: list[Order] = []
+    keep = cfg.min_liquidity * nav + reserve
+    investable = cash - keep
+    if cfg.order_policy is OrderPolicy.COMPLETO:
+        for iid in sorted(set(values) | set(targets)):
+            w = values.get(iid, 0.0) / nav if nav > 0 else 0.0
+            excess = w - targets.get(iid, 0.0)
+            if excess > cfg.rebalance_band and iid in prices_eur:
+                q = min(qty.get(iid, 0.0), _units(excess * nav, prices_eur[iid], cfg.fractional))
+                if q > 0:
+                    orders.append(Order(iid, -1, q, day))
+                    investable += q * prices_eur[iid]
+    deficits = sorted(
+        (
+            (targets[i] * nav - values.get(i, 0.0), i)
+            for i in targets
+            if i in prices_eur and targets[i] > 0
+        ),
+        reverse=True,
+    )
+    buys = 0
+    for deficit, iid in deficits:
+        if buys >= cfg.max_orders_per_rebalance or investable <= 0:
+            break
+        if cfg.order_policy is OrderPolicy.COMPLETO and deficit < cfg.rebalance_band * nav:
+            continue
+        if deficit <= 0:
+            continue
+        # Con una sola orden por aportación se compra el más rezagado con toda la liquidez
+        # invertible.
+        amount = investable if cfg.max_orders_per_rebalance == 1 else min(deficit, investable)
+        amount -= cost_buffer
+        if amount < cfg.min_order_eur or amount <= 0:
+            continue
+        q = _units(amount, prices_eur[iid], cfg.fractional)
+        if q <= 0:
+            continue
+        orders.append(Order(iid, +1, q, day))
+        investable -= q * prices_eur[iid] + cost_buffer
+        buys += 1
+    return orders
+
+
+def risk_check(
+    cfg: BacktestConfig,
+    orders: list[Order],
+    values: dict[int, float],
+    prices_eur: dict[int, float],
+    cash: float,
+    nav: float,
+) -> tuple[list[Order], list[Veto]]:
+    """Veto por liquidez mínima tras las compras y peso máximo por instrumento."""
+    approved: list[Order] = []
+    vetoes: list[Veto] = []
+    cash_after = cash + sum(o.qty * prices_eur[o.iid] for o in orders if o.side < 0)
+    for o in orders:
+        if o.side < 0:
+            approved.append(o)
+            continue
+        cost = o.qty * prices_eur[o.iid]
+        weight = (values.get(o.iid, 0.0) + cost) / nav if nav > 0 else 1.0
+        if cash_after - cost < cfg.min_liquidity * nav - 1e-9:
+            vetoes.append(Veto(o, "liquidez mínima"))
+        elif weight > cfg.max_weight_per_instrument + 1e-9:
+            vetoes.append(Veto(o, "peso máximo por instrumento"))
+        else:
+            approved.append(o)
+            cash_after -= cost
+    return approved, vetoes

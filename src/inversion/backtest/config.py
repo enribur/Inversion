@@ -1,0 +1,172 @@
+"""Parámetros del backtester (docs/plan_hito_0_6.md §2): costes, fiscalidad y deslistados."""
+
+from __future__ import annotations
+
+from datetime import date
+from enum import StrEnum
+from pathlib import Path
+
+from pydantic import Field
+
+from inversion.core.config import FrozenModel, _load_yaml, config_dir
+
+
+class Execution(StrEnum):
+    CIERRE_SIGUIENTE = "cierre_siguiente"  # subasta de cierre de la sesión siguiente (por defecto)
+    APERTURA_SIGUIENTE = "apertura_siguiente"  # prueba de sensibilidad
+
+
+class OrderPolicy(StrEnum):
+    APORTACIONES = "aportaciones"  # solo compra con la liquidez disponible; nunca vende
+    COMPLETO = "completo"  # vende y compra hasta los pesos objetivo, con banda
+
+
+class Tariff(StrEnum):
+    FIJA = "ibkr_fija"
+    ESCALONADA = "ibkr_escalonada"
+
+
+class BacktestConfig(FrozenModel):
+    start: date
+    end: date
+    initial_capital: float = Field(default=100.0, ge=0)
+    monthly_contribution: float = Field(default=250.0, ge=0)
+    execution: Execution = Execution.CIERRE_SIGUIENTE
+    order_policy: OrderPolicy = OrderPolicy.APORTACIONES
+    tariff: Tariff = Tariff.FIJA
+    min_order_eur: float = Field(default=0.0, ge=0)  # por debajo se acumula liquidez
+    max_orders_per_rebalance: int = Field(default=1, ge=1)
+    rebalance_band: float = Field(default=0.05, ge=0)  # solo política "completo"
+    fractional: bool = False  # IBKR no admite fracciones por API: solo como opción manual
+    min_liquidity: float = Field(default=0.0, ge=0, lt=1)
+    max_weight_per_instrument: float = Field(default=1.0, gt=0, le=1)
+    costs: bool = True
+    cost_multiplier: float = Field(default=1.0, ge=0)
+    taxes: bool = True
+    other_savings_income: float = Field(default=0.0, ge=0)  # otros ingresos del ahorro del titular
+    order_expiry_sessions: int = Field(default=5, ge=1)
+
+
+# --- Costes --------------------------------------------------------------------------------------
+
+
+class TariffSpec(FrozenModel):
+    rate: float
+    min_eur: float
+    sin_escalonada: tuple[str, ...] = ()
+    verificado: bool = False
+
+
+class FxCost(FrozenModel):
+    rate: float
+    min_eur: float
+    verificado: bool = False
+
+
+class SpreadTier(FrozenModel):
+    min_negociado_eur: float
+    bp: float
+
+
+class Band(FrozenModel):
+    min: float
+    max: float
+
+
+class ItfSpec(FrozenModel):
+    rate: float
+    desde: date
+
+
+class CashInterest(FrozenModel):
+    umbral_eur: float
+    patrimonio_completo_eur: float
+    diferencial: float
+    verificado: bool = False
+
+
+class CostConfig(FrozenModel):
+    consultado: date
+    tarifas: dict[str, TariffSpec]
+    cambio_divisa: FxCost
+    spread_bp_por_tramo: tuple[SpreadTier, ...]
+    spread_mult_volatilidad: Band
+    slippage_bp: float
+    itf: ItfSpec
+    interes_liquidez: CashInterest
+
+
+def load_costs(path: Path | None = None) -> CostConfig:
+    cfg = CostConfig.model_validate(_load_yaml(path or config_dir() / "costes.yaml"))
+    tiers = [t.min_negociado_eur for t in cfg.spread_bp_por_tramo]
+    if tiers != sorted(tiers, reverse=True) or tiers[-1] != 0:
+        raise ValueError("spread_bp_por_tramo: tramos de mayor a menor y el último con mínimo 0")
+    return cfg
+
+
+# --- Fiscalidad ----------------------------------------------------------------------------------
+
+
+class TaxConfig(FrozenModel):
+    verificado: bool
+    escalas: dict[int, tuple[tuple[float | None, float], ...]]
+    compensacion_cruzada: dict[int, float]
+    anos_arrastre: int
+    regla_recompra_meses: int
+    mes_pago: int
+    retencion_origen: dict[str, float]
+    retencion_por_defecto: float
+
+    def _latest(self, table: dict[int, object], year: int) -> tuple[int, bool]:
+        """Año de la tabla aplicable a `year` y si es un supuesto (año anterior al primero)."""
+        years = sorted(table)
+        usable = [y for y in years if y <= year]
+        return (usable[-1], False) if usable else (years[0], True)
+
+    def scale(self, year: int) -> tuple[tuple[tuple[float | None, float], ...], bool]:
+        y, assumed = self._latest(dict(self.escalas), year)
+        return self.escalas[y], assumed
+
+    def cross_offset(self, year: int) -> float:
+        y, _ = self._latest(dict(self.compensacion_cruzada), year)
+        return self.compensacion_cruzada[y]
+
+    def withholding(self, isin: str | None) -> float:
+        if not isin:
+            return self.retencion_por_defecto
+        return self.retencion_origen.get(isin[:2], self.retencion_por_defecto)
+
+
+def load_tax(path: Path | None = None) -> TaxConfig:
+    return TaxConfig.model_validate(_load_yaml(path or config_dir() / "tax.yaml"))
+
+
+def tax_on(base: float, scale: tuple[tuple[float | None, float], ...]) -> float:
+    """Cuota de la escala sobre una base (progresiva por tramos)."""
+    tax, lower = 0.0, 0.0
+    for upper, rate in scale:
+        top = base if upper is None else min(base, upper)
+        if top > lower:
+            tax += (top - lower) * rate
+        if upper is None or base <= upper:
+            break
+        lower = upper
+    return tax
+
+
+# --- Deslistados ---------------------------------------------------------------------------------
+
+
+class DelistingConfig(FrozenModel):
+    dias_sin_precio: int
+    descuento_por_defecto: dict[str, float]
+    manual: dict[int, float] = Field(default_factory=dict)
+
+    def final_fraction(self, instrument_id: int, kind: str) -> float:
+        if instrument_id in self.manual:
+            return self.manual[instrument_id]
+        return 1.0 - self.descuento_por_defecto.get(kind, 0.0)
+
+
+def load_delisting(path: Path | None = None) -> DelistingConfig:
+    return DelistingConfig.model_validate(_load_yaml(path or config_dir() / "deslistados.yaml"))

@@ -1,0 +1,19 @@
+# IRPF, base del ahorro (tributación individual). Hito 0.6.
+# PENDIENTE DE VERIFICAR POR EL TITULAR con el BOE (Ley 35/2006, art. 66 y 76, y sus reformas) antes de usar
+# resultados después de impuestos. Años anteriores al primero de la tabla: se aplican sus reglas, marcadas como supuesto.
+verificado: false
+escalas:                # tramos: hasta (EUR, null = sin límite) y tipo total (estatal + autonómico)
+  2015: [[6000, 0.195], [50000, 0.215], [null, 0.235]]
+  2016: [[6000, 0.19], [50000, 0.21], [null, 0.23]]
+  2021: [[6000, 0.19], [50000, 0.21], [200000, 0.23], [null, 0.26]]
+  2023: [[6000, 0.19], [50000, 0.21], [200000, 0.23], [300000, 0.27], [null, 0.28]]
+  2025: [[6000, 0.19], [50000, 0.21], [200000, 0.23], [300000, 0.27], [null, 0.30]]
+# Compensación cruzada entre rendimientos del capital mobiliario y ganancias patrimoniales (art. 49).
+compensacion_cruzada: {2015: 0.10, 2016: 0.15, 2017: 0.20, 2018: 0.25}
+anos_arrastre: 4
+regla_recompra_meses: 2  # valores cotizados homogéneos (art. 33.5.f)
+mes_pago: 6              # se paga el 30 de junio del año siguiente
+# Retención en origen sobre distribuciones por país del ISIN del instrumento. ES es un pago a cuenta (se descuenta
+# en la declaración); las demás son impuesto extranjero (deducción por doble imposición, con límite).
+retencion_origen: {ES: 0.19, IE: 0.0, LU: 0.0, FR: 0.0, DE: 0.0, NL: 0.0}
+retencion_por_defecto: 0.0

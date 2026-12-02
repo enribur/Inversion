@@ -1,0 +1,35 @@
+# Costes del backtester (hito 0.6, docs/plan_hito_0_6.md §2). Fijos y declarados: no se ajustan a resultados.
+# Se aplica la tarifa de HOY a todo el histórico (supuesto declarado: las tarifas pasadas no están publicadas).
+# verificado: false = pendiente de comprobar en la web de IBKR al abrir la cuenta.
+consultado: "2026-12-02"
+tarifas:
+  ibkr_fija:            # IBKR Ireland, bolsas europeas: 0,05 % con mínimo de 3 € (hasta 6.000 € pagan 3 €)
+    rate: 0.0005
+    min_eur: 3.0
+    verificado: true    # página de ETFs de IBKR Ireland (2026-12-02)
+  ibkr_escalonada:      # 0,05 % más tasas de bolsa (≈ 0,055 %), mínimo ≈ 1,25 €; no existe en la bolsa española
+    rate: 0.00055
+    min_eur: 1.25
+    sin_escalonada: [MC]  # en estas bolsas se aplica la tarifa fija
+    verificado: false   # fuentes de terceros, en conflicto
+cambio_divisa:          # conversión automática de IBKR: 0,002 % con mínimo de 2 USD (≈ 2 € por prudencia)
+  rate: 0.00002
+  min_eur: 2.0
+  verificado: false
+# Spread completo (se paga la mitad) por tramo de negociado diario en EUR (mediana de 60 sesiones anteriores).
+spread_bp_por_tramo:
+  - {min_negociado_eur: 5000000, bp: 5}
+  - {min_negociado_eur: 1000000, bp: 10}
+  - {min_negociado_eur: 100000, bp: 20}
+  - {min_negociado_eur: 0, bp: 40}
+# Multiplicador por volatilidad: vol(20 sesiones) / vol(250 sesiones), acotado. En crisis el spread se ensancha.
+spread_mult_volatilidad: {min: 1.0, max: 4.0}
+slippage_bp: 2          # subasta de cierre: poco deslizamiento
+itf:
+  rate: 0.002
+  desde: "2021-01-16"
+interes_liquidez:       # IBKR: no remunera los primeros 10.000 €; prorrata si el patrimonio < 100.000 €
+  umbral_eur: 10000
+  patrimonio_completo_eur: 100000
+  diferencial: 0.005    # interés = máx(€STR − 0,5 %, 0)
+  verificado: false
