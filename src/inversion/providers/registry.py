@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from inversion.providers.aeat import aeat_adapters
 from inversion.providers.base import DatasetAdapter
 from inversion.providers.bde import bde_adapters
 from inversion.providers.bundesbank import bundesbank_adapters
@@ -40,6 +41,7 @@ _BUILDERS: dict[str, Callable[[ProviderConfig], Sequence[DatasetAdapter]]] = {
     "fred": _fred,
     "bde": lambda cfg: bde_adapters(cfg.base_url),
     "bundesbank": lambda cfg: bundesbank_adapters(cfg.base_url),
+    "aeat": lambda cfg: aeat_adapters(),
     "french": lambda cfg: french_adapters(cfg.base_url),
     "aqr": lambda cfg: [AqrTsmomAdapter(cfg.base_url)],
     "shiller": lambda cfg: [ShillerAdapter(cfg.base_url)],

@@ -25,7 +25,9 @@ uv run python -m inversion.ingest.cli eodhd --replay --full          # reproceso
 - **Precios diarios, dividendos y splits de todos esos instrumentos**, también los deslistados. Descargar todo, y no
   una lista de candidatos elegida hoy, es lo que evita el sesgo de supervivencia: el universo se filtrará en cada
   fecha con criterios aplicados entonces (hito 0.8).
-- **Niveles de índices**: IBEX 35, EURO STOXX 50, DAX (índice de rentabilidad bruta) y S&P 500. **EODHD no ofrece
+- **Niveles de índices**: IBEX 35, EURO STOXX 50, DAX (índice de rentabilidad bruta) y S&P 500; con dividendos
+  (hito 0.4): S&P 500 TR, EURO STOXX 50 neto, STOXX 600 neto e IBEX TR; oro (`ORO_USD`), `BTC_USD` y `ETH_USD`
+  (barra diaria UTC, bolsa `FX`). **EODHD no ofrece
   índices FTSE** en este plan (lista `INDX` comprobada).
 
 ## Lo comprobado con datos reales (2026-12-02)

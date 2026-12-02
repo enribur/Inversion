@@ -109,3 +109,12 @@ providers:
     max_retries: 5
     backoff_s: 2.0
     correction_window_days: 62
+
+  aeat:
+    base_url: "https://sede.agenciatributaria.gob.es"
+    license: "AEAT: información pública de la sede electrónica; reutilización citando la fuente"
+    min_interval_s: 2.0
+    timeout_s: 60
+    max_retries: 3
+    backoff_s: 5.0
+    correction_window_days: 0

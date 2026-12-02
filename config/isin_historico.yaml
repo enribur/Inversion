@@ -1,0 +1,14 @@
+# ISIN históricos que EODHD no conserva (aplica el ISIN de hoy a toda la historia del símbolo).
+# Los usa el backtester (hito 0.6) para cruzar la lista del ITF de la AEAT con las cotizaciones.
+# Cada entrada necesita una prueba verificable; no se añaden por intuición.
+aliases:
+  - symbol: AENA.MC
+    isin: ES0105046009
+    valid_to: "2025-06-18"
+    evidence: "Split 10:1 con ex 19-06-2025 (corporate_action) y cambio de ISIN a ES0105046017; listas ITF 2023-2025 con el antiguo y 2026 con el nuevo"
+  - symbol: FER.MC
+    isin: ES0118900010
+    valid_to: "2023-06-15"
+    evidence: "Ferrovial S.A. española hasta su traslado a Países Bajos en junio de 2023 (NL0015001FS8); lista ITF 2023 con el ISIN español"
+# Sin cotización en los datos: Inmocemento (ES0105836003, escisión de FCC en 2025) no aparece en la
+# lista de EODHD de Madrid; EDP Renováveis (ES0127797019) cotiza en Lisboa (no descargado: solo ETFs).

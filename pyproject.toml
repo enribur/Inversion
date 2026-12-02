@@ -24,6 +24,7 @@ dependencies = [
     "dagster-postgres>=0.29.31",
     "openpyxl>=3.1.5",
     "xlrd>=2.0.2",
+    "pypdf>=7.2.0",
 ]
 
 [dependency-groups]

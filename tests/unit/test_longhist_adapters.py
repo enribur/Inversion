@@ -215,3 +215,32 @@ def test_bundesbank_month_end_curve() -> None:
     # Fin de mes + 5 días, 23:59 en Fráncfort (CET: 22:59 UTC).
     assert df["known_at"].to_list()[-1] == datetime(2026, 12, 5, 22, 59, tzinfo=UTC)
     assert set(df["tenor_months"]) == {24}
+
+
+ITF_TEXT = """EJERCICIO NIF DENOMINACIÓN O RAZÓN SOCIAL ISIN VALOR DE CAPITALIZACIÓN
+2026 A15075062  INDUSTRIA DE DISEÑO TEXTIL, S.A. "INDITEX"  ES0148396007 153.619.777.080,00   AEAT
+2026 A39000013  BANCO SANTANDER S.A. ES0113900J37 138.359.099.332,74                           AEAT
+2026 A58389123 ES0171996087
+2026 A80871031 LINEA DIRECTA ASEGURADORA, S.A., COMPAÑIA DE SEGUROS
+Y REASEGUROS ES0105546008 1.240.795.197,60                                AEAT
+"""
+
+
+def test_aeat_itf_rows_and_known_at() -> None:
+    from inversion.providers.aeat import AeatFormatError, list_known_at, parse_itf_text
+
+    rows = parse_itf_text(ITF_TEXT, 2026)
+    assert [r["isin"] for r in rows] == [
+        "ES0148396007",
+        "ES0113900J37",
+        "ES0171996087",
+        "ES0105546008",
+    ]
+    assert rows[2]["name"] is None  # Grifols: fila sin nombre, no se inventa
+    assert rows[3]["name"] == "LINEA DIRECTA ASEGURADORA, S.A., COMPAÑIA DE SEGUROS Y REASEGUROS"
+    assert rows[0]["name"] == 'INDUSTRIA DE DISEÑO TEXTIL, S.A. "INDITEX"'
+    with pytest.raises(AeatFormatError):
+        parse_itf_text(ITF_TEXT, 2025)  # filas de otro ejercicio
+    # Conocida antes de entrar en vigor (1 de enero) y nunca antes de diciembre del año anterior.
+    k = list_known_at(2026)
+    assert datetime(2025, 12, 1, tzinfo=UTC) < k < datetime(2026, 1, 1, tzinfo=UTC)
