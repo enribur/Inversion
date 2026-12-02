@@ -39,6 +39,9 @@ YEAR = timedelta(days=365)
 MAX_BASE_GAP = timedelta(days=60)
 MIN_OBS = 20
 EXPIRY_SESSIONS = 5
+# Operación material para comparar fechas de ejecución: > 0,5 % del patrimonio. Fijado tras ver
+# los datos (auditoría 2026-12-02): el motor invierte restos de liquidez de pocos euros.
+MATERIAL = 0.005
 
 
 def load_closes(
@@ -174,8 +177,8 @@ def run(
         for delta, k in sorted(ready):
             if delta > 0:
                 delta = min(delta, max(cash, 0.0) / last[k])
-            if current is not None and abs(delta) * last[k] > 0.01:
-                executed.setdefault(current, d)  # solo operaciones reales, no de cantidad cero
+            if current is not None and abs(delta) * last[k] > MATERIAL * nav:
+                executed.setdefault(current, d)  # operaciones materiales, no restos de liquidez
             cash -= delta * last[k]
             qty[k] += delta
         nav_out[d] = cash + sum(q * last.get(k, 0.0) for k, q in qty.items())

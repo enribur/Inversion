@@ -166,9 +166,14 @@ def run_daily(
         eng_nav = pd.Series({r.day: r.nav for r in res.records})
         eng_w = engine_weights(strat, reader, ids, sorted(ind_w))
         eng_x: dict[date, date] = {}
+        nav_on = {r.day: r.nav for r in res.records}
         decisions = sorted(ind_w)
         for d, nxt in zip(decisions, [*decisions[1:], date.max], strict=True):
-            after = [t.day for t in res.trades if d < t.day <= nxt]  # solo lo de esta decisión
+            after = [
+                t.day
+                for t in res.trades
+                if d < t.day <= nxt and t.value_eur > independent.MATERIAL * nav_on[t.day]
+            ]  # solo lo de esta decisión, y operaciones materiales
             if after:
                 eng_x[d] = min(after)
         max_pp, differ, n = independent.compare(eng_nav, eng_w, ind_nav, ind_w, eng_x, ind_x)
