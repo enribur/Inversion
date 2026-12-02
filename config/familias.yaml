@@ -11,3 +11,9 @@ familias:
     hito: "0.9"
     descripcion: Reconciliaciones del motor (vectorbt con datos reales); comprueban cálculo, no eligen
     seleccion: false
+  fase1_diagnostico:
+    hito: "1.0"
+    descripcion: >-
+      Diagnósticos previos al preregistro de la Fase 1 sobre el 60/40 ya visto en la Fase 0 (caída en euros
+      frente a TWR con aportaciones; deriva de pesos sin ventas). No calculan mezclas nuevas ni eligen nada
+    seleccion: false
