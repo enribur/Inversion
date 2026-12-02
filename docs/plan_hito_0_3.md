@@ -195,3 +195,80 @@ Cada paso termina con sus tests en verde y un commit.
 | 0.3f | Pendiente de la suscripción a EODHD | |
 | 0.3g | Hecho (2026-12-02) | Letras del Tesoro desde el **Banco de España** (tipo marginal por plazo, 1987-2026), la alternativa que preveía el plan: el Excel del Tesoro tiene años erróneos y no incluye 2026. Ver `docs/fuentes/bde.md` |
 | 0.3h | En parte | Informe de cobertura preliminar (`docs/calidad/2026-12-02_cobertura.md`), `docs/fuentes/*.md`, ADR 0002 y guía de instalación. Falta completar con FRED y EODHD |
+
+## 11. Diseño detallado del paso 0.3f (EODHD), propuesta pendiente de aprobación
+
+### 11.1 Lo comprobado con la suscripción (2026-12-02)
+
+| Pregunta | Respuesta |
+|---|---|
+| ¿El `close` viene ajustado por splits? | **No.** Apple: 499,23 el 28-08-2020 y 129,04 el 31-08-2020 (split 4:1). El ajustado va aparte (`adjusted_close`), que no se guarda como hecho: se recalcula con splits y dividendos. Riesgo §4.1 resuelto |
+| ¿Hay deslistados? | Sí. Acciones de Madrid: 131 (Popular, Abengoa, Bankia, Abertis…). ETFs: 880 en Xetra y 1.157 en Londres |
+| ¿Hay precios de deslistados? | Sí, pero **Popular termina en 0,317 € y se repite con volumen 0** hasta el 13-06-2017. En la realidad se amortizó a 0 €. También hay filas de relleno con volumen 0 en festivos (01-01) |
+| ¿Dividendos y splits? | Sí. Los dividendos traen a veces la fecha de anuncio. Las ampliaciones liberadas (scrip) aparecen como splits pequeños (Santander 66/65 en 2011) |
+| ¿Índices? | Niveles de precio, p. ej. IBEX 35 desde 1991 |
+| ¿Composición histórica de índices? | **No**: la API devuelve 403. Requiere el plan de Fundamentales (59,99 €/mes) |
+| ¿Borsa Italiana? | No aparece en la lista de bolsas con el código MI; se comprobará al cargar |
+
+### 11.2 Qué se descarga
+
+1. **Listas de símbolos** (activos y deslistados) de Xetra, Londres, Madrid, París, Ámsterdam, Bruselas, Lisboa y
+   SIX. Una petición por bolsa y estado; raw tal cual.
+2. **Precios diarios, dividendos y splits** de: todos los **ETFs y ETCs** (activos y deslistados) de esas bolsas,
+   unos 12.000, y todas las **acciones de Madrid** (activas y deslistadas), unas 370. Son unas 37.000 llamadas en
+   la carga inicial (3 por instrumento), un día del límite diario de 100.000. Después, una llamada masiva por bolsa
+   y día (`eod-bulk-last-day`). Las acciones de EE. UU. y del resto de Europa quedan para el hito del universo de
+   acciones.
+3. **Niveles de índices**: IBEX 35 y los índices de referencia de los ETFs que cubra el plan.
+
+Descargar **todos** los ETFs, y no una lista de candidatos elegida hoy, es lo que evita el sesgo de supervivencia
+del §4.2: el universo se filtrará en cada fecha con criterios aplicados entonces (hito 0.8).
+
+### 11.3 Cómo se guarda
+
+- **Instrumento = cotización** (símbolo en una bolsa): una fila en `instrument`, su símbolo EODHD en
+  `instrument_identifier_map` y su ISIN, bolsa, nombre, tipo y moneda en `instrument_attribute_history`. El mismo
+  ISIN en dos bolsas son dos instrumentos, enlazados por el ISIN. Los datos del KID (TER, UCITS, etc.) siguen
+  pendientes de verificar a mano (`naturaleza = estimacion` hasta entonces).
+- **Deslistado**: si un símbolo aparece en la lista de deslistados, se guarda una versión nueva de sus atributos con
+  `close_date` = último día con volumen > 0, y `known_at` = la descarga en la que lo vimos deslistado (en el
+  histórico, `close_date` + margen y `pit_aproximado`).
+- **Precios** (`price_daily`): `close` sin ajustar, en la moneda de cotización. `known_at` = cierre de la bolsa (hora
+  local) + 3 h. **Las filas de relleno** (volumen 0 y O = H = L = C) se guardan con la marca `sospechoso` y la nota
+  "sin negociación", para que nadie las use como precio negociable.
+- **Dividendos** (`distribution`): `known_at` = fecha de anuncio a las 23:59 si existe; si no, el día ex a las
+  00:00 (no permite actuar antes). Importe sin ajustar (`unadjustedValue`).
+- **Splits** (`corporate_action`, tipo `split`, `ratio` = acciones nuevas por antigua): `known_at` = día ex a las
+  00:00. Los splits pequeños (ratio < 1,25) se guardan como tipo `scrip` para no confundirlos.
+- **Calendario por bolsa**: en este paso solo se usa la hora de cierre de cada bolsa (Xetra 17:30, Londres 16:30,
+  Euronext y Madrid 17:30, SIX 17:30, hora local). Los festivos los marca el propio dato (no hay fila); el
+  calendario completo de cada bolsa se hace en el hito 0.8.
+
+### 11.4 Lo que NO resuelve este paso (sesgo, lo digo antes)
+
+- **Rentabilidad de deslistado**: EODHD no da el valor final real (Popular: 0 €). El backtest tendrá que aplicar una
+  regla de deslistado (p. ej., la última cotización con volumen y, si fue por quiebra o resolución, −100 %). Se
+  registrará en el hito del backtester. Aquí solo se marcan las colas de relleno.
+- **Composición histórica de índices**: sin ella no hay universo de **acciones** libre de supervivencia (ver la
+  decisión B).
+
+### 11.5 Decisiones que necesito
+
+- **A. Alcance de la descarga**: todos los ETFs/ETCs de las bolsas europeas citadas + acciones de Madrid
+  (propuesta), o solo una lista corta de candidatos (más rápido, pero con sesgo de supervivencia).
+- **B. Composición histórica de índices**: (1) no pagar ahora y dejar las acciones (salvo Madrid, que se cubre con
+  los deslistados) para cuando lleguemos a la Fase 6; (2) pasar un mes al plan Todo en uno (99,99 €), que incluye
+  precios y Fundamentales; o (3) buscar otra fuente. Propuesta: **(1)**, porque las primeras fases trabajan con
+  ETFs.
+
+### 11.6 Pasos y tests
+
+1. Migración 0004 si hace falta (índices de `instrument_identifier_map` por proveedor y símbolo).
+2. Adaptador de listas de símbolos y alta de instrumentos (tests con fixtures sintéticas: alta, deslistado,
+   idempotencia, mismo ISIN en dos bolsas).
+3. Adaptadores de precios, dividendos y splits (tests: `close` sin ajustar, filas de relleno `sospechoso`, scrip
+   frente a split, `known_at` por bolsa con cambio de hora).
+4. Test de no-lookahead para cada regla: precio, dividendo, split y deslistado.
+5. Test en vivo: el split de Apple de 2020 y el de un ETF europeo, y comparación de un cierre con un dato oficial.
+6. Carga inicial completa, verificación del raw e informe de cobertura con la sección de deslistados.
+7. Programación en Dagster a las 23:00 (hora de Madrid), días hábiles.
