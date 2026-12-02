@@ -1,0 +1,55 @@
+# Preregistro del hito 1.3 (docs/plan_hito_1_3.md, revisión 2, aprobado por el titular el 2026-12-02).
+# Se sube a git ANTES del primer ensayo de la familia fase1_asignacion. scripts/asignacion_fase1.py se niega a
+# ejecutar si este fichero no está en git o tiene cambios. Cambiarlo después exige declararlo; cuenta como ensayo.
+version: 1
+plan: "docs/plan_hito_1_3.md (revisión 2)"
+
+perfiles:              # límite de caída diaria del TWR y banda de renta variable total (global + España)
+  prudente: {limite_caida: 0.15, rv_min: 0.15, rv_max: 0.35}
+  moderado: {limite_caida: 0.25, rv_min: 0.30, rv_max: 0.50}
+  dinamico: {limite_caida: 0.35, rv_min: 0.45, rv_max: 0.70}
+# Unidad de ensayo = (mezcla, perfil): el techo del grupo de renta variable es el rv_max del perfil y cambia la
+# política de venta de las mezclas que están en dos bandas (30-35 % y 45-50 %).
+
+rejilla:
+  paso: 0.05
+  rv: [0.15, 0.70]
+  oro: [0.00, 0.15]
+  liquidez: [0.05, 0.25]
+  bonos: [0.00, 0.60]   # lo que queda
+espana_en_rv: 0.10
+sensibilidad_espana: [0.00, 0.15]
+
+primas: [0.02, 0.035, 0.05]
+prima_central: 0.035
+prima_prudente: 0.02
+bloques: ["12-24", "36"]
+submuestras:            # restricción (b): manda el peor de submuestra × bloque
+  completa: ["1972-10", "2026-11"]
+  desde_1999: ["1999-01", "2026-11"]
+mitades:                # fuera de muestra: prima central, peor de los dos bloques
+  A: ["1980-01", "2002-12"]
+  B: ["2003-01", "2026-11"]
+trayectorias: 10000
+meses: 120
+semillas: [20261202, 20261203]   # la segunda repite la elección; si cambia, la más prudente
+prob_maxima: 0.05
+patrimonio_crisis: 30000
+
+riesgo_sin_comision_minima: true  # restricciones con comisión proporcional; patrimonio con la tarifa real
+caida: diaria_con_recorridos      # validada en docs/calidad/2026-12-02_recorridos.md
+separacion_maxima_primas: 0.05     # un punto de la rejilla en alguna clase
+separacion_maxima_mitades_rv: 0.10
+umbral_alternativas: 0.013         # 0,25 pp/año en 10 años con 100 € + 250 €/mes: precisión validada
+
+alternativas:                      # compiten (rv total, bonos, oro, liquidez)
+  "40/55/0/5": [0.40, 0.55, 0.00, 0.05]
+  "50/35/10/5": [0.50, 0.35, 0.10, 0.05]
+  "perfil prudente 25/50/10/15": [0.25, 0.50, 0.10, 0.15]
+  "perfil moderado 40/40/10/10": [0.40, 0.40, 0.10, 0.10]
+  "perfil dinámico 60/25/10/5": [0.60, 0.25, 0.10, 0.05]
+  "paridad de riesgo": paridad     # inversa a la volatilidad histórica de rv, bonos y oro; 5 % de liquidez;
+                                   # sin pasar límites exteriores (el exceso, a liquidez)
+informativas:                      # no compiten
+  "cartera permanente 25/25/25/25": [0.25, 0.25, 0.25, 0.25]   # su oro pasa el límite exterior del 15 %
+  fondo_multiactivo: {gastos_extra: 0.0025}  # la elegida, reequilibrada cada mes, sin IRPF ni comisión de compra

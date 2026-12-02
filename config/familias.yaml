@@ -17,3 +17,9 @@ familias:
       Diagnósticos previos al preregistro de la Fase 1 sobre el 60/40 ya visto en la Fase 0 (caída en euros
       frente a TWR con aportaciones; deriva de pesos sin ventas). No calculan mezclas nuevas ni eligen nada
     seleccion: false
+  fase1_asignacion:
+    hito: "1.3"
+    descripcion: >-
+      Elección de la asignación estratégica de los tres perfiles: rejilla de 216 mezclas por perfil (295
+      unidades mezcla-perfil) más las alternativas de control, según config/preregistro_fase1.yaml
+    seleccion: true
