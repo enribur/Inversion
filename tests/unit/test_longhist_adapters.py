@@ -191,3 +191,27 @@ def test_jst_float32_values_keep_file_precision() -> None:
 
     assert _num(np.float32(-0.0981)) == -0.0981
     assert _num(float("nan")) is None and _num("x") is None and _num(True) is None
+
+
+BB_CSV = (
+    "\ufeffDATAFLOW;BBK_STD_FREQ;TIME_PERIOD;OBS_VALUE;TIME_FORMAT\n"
+    "BBK:BBSIS(1.0);M;1972-09;6.26;P1M\n"
+    "BBK:BBSIS(1.0);M;1972-10;.;P1M\n"
+    "BBK:BBSIS(1.0);M;2026-11;3.07;P1M\n"
+).encode()
+
+
+def test_bundesbank_month_end_curve() -> None:
+    from inversion.providers.bundesbank import BundesbankCurveAdapter, BundesbankSeries
+
+    spec = BundesbankSeries(code="DE_BUND_ZERO", key="BBSIS/M.X", tenor_months=24)
+    a = BundesbankCurveAdapter(spec, "https://api")
+    req = a.request(date(2026, 9, 15))
+    assert req.url == "https://api/BBSIS/M.X"
+    assert req.params == {"format": "sdmx_csv", "startPeriod": "2026-09"}
+    df = a.transform(BB_CSV, CTX)
+    assert df["valid_from"].to_list() == [date(1972, 9, 30), date(2026, 11, 30)]  # "." no se carga
+    assert df["yield_pct"].to_list() == [6.26, 3.07]
+    # Fin de mes + 5 días, 23:59 en Fráncfort (CET: 22:59 UTC).
+    assert df["known_at"].to_list()[-1] == datetime(2026, 12, 5, 22, 59, tzinfo=UTC)
+    assert set(df["tenor_months"]) == {24}

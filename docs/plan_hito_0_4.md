@@ -1,7 +1,6 @@
 # Plan del hito 0.4: series largas y empalmes índice → instrumento
 
-Estado: **propuesta pendiente de aprobación** (2026-12-02). No se escribe código hasta aprobarla. El hito 0.3 se
-cierra antes de empezar (pendiente solo de revisar las primeras ejecuciones programadas de EODHD y FRED).
+Estado: **aprobado el 2026-12-02** con las opciones recomendadas (A, B, C y D: la primera de cada una).
 
 ## 0. Objetivo y cierre
 
@@ -102,3 +101,23 @@ observada en el solape, solo como control.
 | 0.4g | Informe de empalmes (`docs/calidad/<fecha>_empalmes.md`) con y sin tramos empalmados; Dagster mensual para French/AQR/Shiller |
 
 Estimación: 2-3 semanas de trabajo en sesiones.
+
+## 7. Progreso (2026-12-02)
+
+| Paso | Estado | Notas |
+|---|---|---|
+| 0.4a | Hecho | Formatos y retrasos reales comprobados. Hallazgos: AQR publica con ≈ 6 meses de retraso y rehace la historia; el precio de Shiller es media mensual; JST R6 es un fichero Stata (aunque el enlace se llame .xlsx); la serie diaria del marco (DEXGEUS) ya no existe |
+| 0.4b' | Hecho | Migración 0005; S&P 500 TR, EURO STOXX 50 neto, STOXX 600 neto, IBEX TR y oro. Nueva bolsa `FX` (el test de no-lookahead detectó que el cierre de Nueva York adelantaba la barra del oro) |
+| 0.4c-d | Hecho | French (4 ficheros), AQR, Shiller (estimaciones y notas al pie), JST: ≈ 36.000 observaciones |
+| 0.4e | Hecho | Marco alemán mensual (EXGEUS); USD → EUR desde 1971 |
+| 0.4f | Hecho | `src/inversion/splice/`: tramos, conversión a EUR, lastre fijo, huecos del instrumento marcados, lector PIT (test de no-lookahead) |
+| 0.4g | Hecho | `docs/calidad/2026-12-02_empalmes.md`, con lectura crítica |
+
+**Desviaciones del plan**: (1) España antes de 2011 usa un dividendo fijo del 3 % en vez de JST (JST se conoce en
+2024: usarlo en una simulación anterior sería lookahead). (2) Los empalmes se definen en `config/empalmes.yaml`
+(versionado en git); `splice_rule` se rellenará al elegir instrumentos en el hito 0.8. (3) Bonos: Bund alemán
+(Bundesbank, 1972-2004) en lugar de una curva de la zona euro, que no existe antes de 2004.
+
+| 0.4h | Hecho | Bundesbank: curva cupón cero del Bund (2 y 5 años, fin de mes) desde 1972-09: los bonos cubren la inflación de los setenta |
+
+**Hito 0.4 cerrado** (2026-12-02): criterios 1-5 cumplidos. Informe: `docs/calidad/2026-12-02_empalmes.md`.

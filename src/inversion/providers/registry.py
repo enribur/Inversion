@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 
 from inversion.providers.base import DatasetAdapter
 from inversion.providers.bde import bde_adapters
+from inversion.providers.bundesbank import bundesbank_adapters
 from inversion.providers.config import (
     MissingApiKeyError,
     ProviderConfig,
@@ -38,6 +39,7 @@ _BUILDERS: dict[str, Callable[[ProviderConfig], Sequence[DatasetAdapter]]] = {
     "ine": lambda cfg: ine_adapters(cfg.base_url),
     "fred": _fred,
     "bde": lambda cfg: bde_adapters(cfg.base_url),
+    "bundesbank": lambda cfg: bundesbank_adapters(cfg.base_url),
     "french": lambda cfg: french_adapters(cfg.base_url),
     "aqr": lambda cfg: [AqrTsmomAdapter(cfg.base_url)],
     "shiller": lambda cfg: [ShillerAdapter(cfg.base_url)],

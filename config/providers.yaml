@@ -100,3 +100,12 @@ providers:
     max_retries: 3
     backoff_s: 5.0
     correction_window_days: 0
+
+  bundesbank:
+    base_url: "https://api.statistiken.bundesbank.de/rest/data"
+    license: "Deutsche Bundesbank: uso libre citando la fuente (condiciones de uso de la API)"
+    min_interval_s: 1.0
+    timeout_s: 60
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 62

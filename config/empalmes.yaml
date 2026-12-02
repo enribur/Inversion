@@ -1,0 +1,60 @@
+# Empalmes índice → instrumento por clase de activo (hito 0.4, docs/plan_hito_0_4.md §2).
+# Tramos de la referencia en orden cronológico: en cada mes manda el último tramo con dato.
+# `annual_drag`: lastre FIJO y declarado (TER + diferencia de seguimiento supuesta). No se estima con
+# el solape (sería lookahead): el informe compara el supuesto con lo observado, solo como control.
+# El instrumento es el candidato usado para el informe; la elección real es del hito 0.8.
+classes:
+  renta_variable_global:
+    segments:
+      - {kind: french, prefix: FF_US}     # EE. UU. 1926-1990 (sesgo: el mercado ganador del siglo XX)
+      - {kind: french, prefix: FF_DEV}    # mercados desarrollados desde 1990-07
+    usd_to_eur: true                      # en EUR desde 1971 (marco alemán antes de 1999)
+    instrument: EUNL.XETRA                # iShares Core MSCI World (Acc), TER 0,20 %
+    annual_drag: 0.0035
+    rationale: "TER 0,20 % + 0,15 % de diferencia frente a un mercado bruto de French (MSCI neto, retenciones)"
+
+  renta_variable_espana:
+    segments:
+      - {kind: index_plus_yield, index: IBEX35, annual_yield: 0.03}  # ESTIMACIÓN: dividendo supuesto
+      - {kind: index, index: IBEX35_TR}                              # IBEX con dividendos desde 2011-10
+    usd_to_eur: false
+    # Lyxor IBEX 35 (DR), distribución; TER 0,30 %. EODHD: sin precios de 08 a 11-2011 y sin
+    # distribuciones antes de 2013 (rentabilidad total infravalorada 2007-2012). BBVAI.MC no sirve:
+    # todos sus precios tienen volumen 0 (cuarentena).
+    instrument: LYXIB.MC
+    annual_drag: 0.005
+    rationale: "TER 0,30 % + 0,20 %; antes de 2011 el dividendo del IBEX es un supuesto fijo del 3 % anual"
+
+  bonos_gobierno_1_3:
+    segments:
+      - {kind: zero_bond, curve: DE_BUND_ZERO, tenor_months: 24}  # Bund alemán 1972-2004 (ESTIMACIÓN)
+      - {kind: zero_bond, curve: EA_ALL, tenor_months: 24}        # zona euro, curva del BCE desde 2004-09
+    usd_to_eur: false
+    instrument: IBGS.AS                   # iShares € Govt Bond 1-3yr (Dist), TER 0,15 %
+    annual_drag: 0.0025
+    rationale: "TER 0,15 % + 0,10 %; bono cupón cero a 2 años como aproximación del índice 1-3 años"
+
+  bonos_gobierno_3_7:
+    segments:
+      - {kind: zero_bond, curve: DE_BUND_ZERO, tenor_months: 60}
+      - {kind: zero_bond, curve: EA_ALL, tenor_months: 60}
+    usd_to_eur: false
+    instrument: SXRP.XETRA                # iShares € Govt Bond 3-7yr (Acc), TER 0,15 %
+    annual_drag: 0.0025
+    rationale: "TER 0,15 % + 0,10 %; bono cupón cero a 5 años como aproximación del índice 3-7 años"
+
+  oro:
+    segments:
+      - {kind: index, index: ORO_USD}     # oro al contado en USD desde 1979-12
+    usd_to_eur: true
+    instrument: 4GLD.XETRA                # Xetra-Gold (EUR), custodia ≈ 0,30 % anual
+    annual_drag: 0.003
+    rationale: "Coste de custodia y diferencia de precio ≈ 0,30 % anual"
+
+  seguimiento_de_tendencia:
+    segments:
+      - {kind: aqr_trend}                 # AQR TSMOM (exceso, bruto) + liquidez en EUR
+    usd_to_eur: false                     # se supone cubierto a EUR: exceso + liquidez en EUR
+    instrument: null                      # sin candidato UCITS en los datos: solo la referencia
+    annual_drag: 0.03
+    rationale: "Serie de investigación bruta: comisión de gestión ≈ 1-1,5 % + costes de negociación y de cartera ≈ 1,5 %"

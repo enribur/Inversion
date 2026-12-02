@@ -58,6 +58,12 @@ bde:
     curve_code: ES_LETRAS_MARGINAL
     tenors: {D_DTED0C0G: 3, D_DTED0E0G: 6, D_DTED0I0G: 9, D_DTED0G0G: 12, D_DTED0H0G: 18}
 
+# Bundesbank: curva cupón cero de la deuda federal alemana (Svensson), fin de mes, desde 1972-09.
+# Primer tramo de los empalmes de bonos (hito 0.4): cubre la inflación de los setenta y ochenta.
+bundesbank:
+  - {code: DE_BUND_ZERO, key: "BBSIS/M.I.ZST.ZI.EUR.S1311.B.A604.R02XX.R.A.A._Z._Z.A", tenor_months: 24}
+  - {code: DE_BUND_ZERO, key: "BBSIS/M.I.ZST.ZI.EUR.S1311.B.A604.R05XX.R.A.A._Z._Z.A", tenor_months: 60}
+
 # EODHD (hito 0.3f, docs/fuentes/eodhd.md). Tipos según la lista de símbolos de EODHD.
 # Se descargan TODOS los ETFs/ETCs (activos y deslistados) de cada bolsa, no una lista de
 # candidatos elegida hoy: es lo que evita el sesgo de supervivencia (plan 0.3 §4.2 y §11).
