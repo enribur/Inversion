@@ -14,9 +14,11 @@ from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from inversion.backtest.config import load_costs, load_tax
 from inversion.simulation.bootstrap import block_indices, demeaned, paths
+from inversion.simulation.daily import Shapes
 from inversion.simulation.inputs import CLASSES, History
 from inversion.simulation.policy import (
     Array,
@@ -157,7 +159,8 @@ def _pct(x: Array) -> dict[str, float]:
 def summarize(
     res: SimResult, mix: Mix, block: str, margin: Margin, limit: float, months: int
 ) -> MixOutcome:
-    dd = max_drawdown(res.twr) - margin(mix.equity)
+    # Con recorridos diarios, la caída diaria medida; si no, la mensual más el margen (hito 1.2).
+    dd = res.daily_dd if res.daily_dd is not None else max_drawdown(res.twr) - margin(mix.equity)
     deflator = (1 + INFLATION) ** (months / 12)
     return MixOutcome(
         mix=mix,
@@ -188,14 +191,30 @@ def simulate_mix(
     seed: int = SEED,
     demean: bool = True,
     start_month: int = 1,
+    shapes: Shapes | None = None,
 ) -> SimResult:
     """Trayectorias bootstrap de la mezcla. Con la misma semilla y bloque, los mismos meses
-    históricos para todas las mezclas (números aleatorios comunes)."""
+    históricos para todas las mezclas (números aleatorios comunes). Con `shapes` (alineadas con
+    `history`), cada mes remuestreado lleva su recorrido diario y se mide la caída diaria."""
     del mix
     hist = demeaned(history.returns[list(CLASSES)].to_numpy(), annual, demean=demean)
     lo, hi = BLOCKS[block]
     idx = block_indices(len(hist), n_paths, months, lo, hi, seed)
-    return simulate(paths(hist, idx), spec, cash_rate, start_month=start_month)
+    sh = None if shapes is None else (shapes.dev, shapes.frac, idx)
+    return simulate(paths(hist, idx), spec, cash_rate, start_month=start_month, shapes=sh)
+
+
+def subset(
+    history: History, shapes: Shapes | None, start: str, end: str
+) -> tuple[History, Shapes | None]:
+    """Submuestra de la historia (y sus recorridos diarios), p. ej. 1999-2026 o las mitades."""
+    sel = (history.returns.index >= pd.Timestamp(start)) & (
+        history.returns.index <= pd.Timestamp(end)
+    )
+    h = replace(history, returns=history.returns[sel], cash_rate=history.cash_rate[sel])
+    if shapes is None:
+        return h, None
+    return h, Shapes(shapes.dev[sel], shapes.frac[sel], shapes.source[sel])
 
 
 # --- Escenarios de crisis (plan §5) ---------------------------------------------------------------
@@ -264,21 +283,46 @@ class StressOutcome:
     euro_drawdown: float  # información
 
 
+SYNTHETIC_SHAPES = ("2007-10", "2009-03")  # recorridos diarios prestados al sintético (18 meses)
+
+
+def _scenario_shapes(
+    history: History, shapes: Shapes, start: str, end: str, gold_as_cash: bool
+) -> tuple[Array, Array, NDArray[np.intp]]:
+    sel = np.where((history.returns.index >= pd.Timestamp(start))
+                   & (history.returns.index <= pd.Timestamp(end)))[0]  # fmt: skip
+    dev, frac = shapes.dev.copy(), shapes.frac.copy()
+    if gold_as_cash:  # el oro rinde como la liquidez: sin recorrido propio
+        dev[:, :, CLASSES.index("oro")] = 0.0
+    return dev, frac, sel[None, :].astype(np.intp)
+
+
 def run_stress(
-    history: History, mix: Mix, spec: PolicySpec, margin: Margin, cash_rate_now: float
+    history: History,
+    mix: Mix,
+    spec: PolicySpec,
+    margin: Margin,
+    cash_rate_now: float,
+    shapes: Shapes | None = None,
 ) -> list[StressOutcome]:
+    """Crisis deterministas. Con `shapes`, caída diaria con los recorridos reales de cada crisis
+    (el sintético usa los de 2007-10 a 2009-03); sin ellos, la mensual más el margen."""
     spec = replace(spec, initial=spec.monthly)  # en plena crisis se sigue aportando lo de cada mes
     v0, c0 = stress_start(mix, spec)
-    cases = [(sc.name, *scenario_returns(history, sc), int(sc.start[5:])) for sc in SCENARIOS]
-    cases.append((SYNTHETIC[0], *synthetic_returns(cash_rate_now), 1))
+    cases = [
+        (sc.name, *scenario_returns(history, sc), int(sc.start[5:]), sc.start, sc.end,
+         sc.gold_as_cash)
+        for sc in SCENARIOS
+    ]  # fmt: skip
+    cases.append((SYNTHETIC[0], *synthetic_returns(cash_rate_now), 1, *SYNTHETIC_SHAPES, True))
     out = []
-    for name, rets, rate, month in cases:
+    for name, rets, rate, month, start, end, gold_cash in cases:
+        sh = None if shapes is None else _scenario_shapes(history, shapes, start, end, gold_cash)
         res = simulate(rets[None], spec, rate, start_month=month, initial_values=v0,
-                       initial_cash=c0)  # fmt: skip
+                       initial_cash=c0, shapes=sh)  # fmt: skip
         raw = float(max_drawdown(res.twr)[0])
-        out.append(
-            StressOutcome(name, raw - margin(mix.equity), raw, float(euro_drawdown(res.nav)[0]))
-        )
+        dd = float(res.daily_dd[0]) if res.daily_dd is not None else raw - margin(mix.equity)
+        out.append(StressOutcome(name, dd, raw, float(euro_drawdown(res.nav)[0])))
     return out
 
 

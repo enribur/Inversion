@@ -35,6 +35,7 @@ from inversion.backtest.costs import spread_bp
 from inversion.backtest.engine import BacktestResult, FixedWeights, run_backtest
 from inversion.backtest.market import Market
 from inversion.pit.api import PitReader
+from inversion.simulation.daily import Parts, Shapes
 from inversion.simulation.inputs import CLASSES, History
 from inversion.simulation.policy import max_drawdown, simulate
 from inversion.simulation.run import Margin, Mix, base_spec, simulate_mix
@@ -280,3 +281,63 @@ def calibrate(
 
 def params_of(mix: Mix) -> dict[str, Any]:
     return {"pesos": dict(mix.weights), "banda": BAND, "liquidez_minima": MIN_LIQUIDITY}
+
+
+# --- Caída diaria con recorridos (plan 1.3 §3) ----------------------------------------------------
+
+DAILY_TOL_PP = 2.0
+ETF_SOURCES = ("EUNL", "SXRP", "4GLD")
+
+
+@dataclass(frozen=True)
+class DailyCheck:
+    mix: str
+    shapes: str  # "ETFs" o "sustitutos"
+    engine_daily: float
+    sim_daily: float
+    sim_monthly: float
+
+    @property
+    def diff_pp(self) -> float:
+        return (self.sim_daily - self.engine_daily) * 100
+
+    @property
+    def passes(self) -> bool:
+        return abs(self.diff_pp) < DAILY_TOL_PP
+
+
+def daily_check(
+    history: History,
+    shapes: Shapes,
+    mix: Mix,
+    half_spread_bp: Mapping[str, float],
+    engine_res: BacktestResult,
+    label: str,
+) -> DailyCheck:
+    """Caída diaria reconstruida por el simulador con la historia real (100.000 €, sin
+    aportaciones, como la medida del margen) frente a la del motor diario."""
+    months = pd.DatetimeIndex(history.returns.index)
+    sel = np.where((months >= pd.Timestamp(START)) & (months <= pd.Timestamp(END)))[0]
+    rets = history.returns.iloc[sel][list(CLASSES)].to_numpy()
+    rate = history.cash_rate.iloc[sel].to_numpy()
+    spec = base_spec(
+        mix, half_spread_bp, 2016, caps=None, group_caps=(), distribution_yield=None,
+        min_liquidity=MIN_LIQUIDITY, band=BAND, initial=100_000.0, monthly=0.0,
+    )  # fmt: skip
+    res = simulate(rets[None], spec, rate, start_month=START.month,
+                   shapes=(shapes.dev, shapes.frac, sel[None, :].astype(np.intp)))  # fmt: skip
+    assert res.daily_dd is not None
+    return DailyCheck(
+        mix.name,
+        label,
+        drawdown_of(twr_series(engine_res)),
+        float(res.daily_dd[0]),
+        float(max_drawdown(res.twr)[0]),
+    )
+
+
+def without_etfs(
+    sources: Mapping[str, list[tuple[str, pd.Timestamp, Parts]]],
+) -> dict[str, list[tuple[str, pd.Timestamp, Parts]]]:
+    """Las mismas fuentes sin los ETFs: mide en 2010-2026 cuánto se equivocan los sustitutos."""
+    return {k: [x for x in v if x[0] not in ETF_SOURCES] for k, v in sources.items()}

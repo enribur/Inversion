@@ -68,6 +68,8 @@ class SimResult:
     costs: Array  # (P,)
     final_net: Array  # (P,) patrimonio tras vender todo y pagar el IRPF pendiente y latente
     negative_cash_months: Array  # (P,) meses con liquidez negativa tras pagar el IRPF
+    # (P,) caída máxima del TWR con los recorridos diarios de cada mes (plan 1.3 §3); None sin ellos
+    daily_dd: Array | None = None
 
 
 def tax_on(base: Array, scale: tuple[tuple[float | None, float], ...]) -> Array:
@@ -97,7 +99,11 @@ def simulate(
     start_month: int = 1,  # mes natural del primer mes simulado (para el pago de junio)
     initial_values: Array | None = None,  # (K,) estado inicial (escenarios de crisis)
     initial_cash: float = 0.0,
+    shapes: tuple[Array, Array, NDArray[np.intp]] | None = None,
 ) -> SimResult:
+    """`shapes` = (dev (T, D, K), frac (T, D, K), filas (P, M)): forma diaria de cada mes histórico
+    y qué mes histórico usa cada trayectoria en cada mes (ver `simulation.daily`). Dentro del mes
+    no se opera: la cartera es de comprar y mantener y su valor diario es exacto."""
     p, m, k = returns.shape
     tg = np.asarray(spec.targets, dtype=float)
     cash_target = 1.0 - tg.sum()
@@ -135,6 +141,9 @@ def simulate(
     twr = np.zeros((p, m))
     contributed = np.zeros((p, m + 1))
     rows = np.arange(p)
+    level = np.ones(p)  # índice TWR a fin del mes anterior
+    peak = np.ones(p)
+    daily_dd = np.zeros(p)
 
     def commission(amount: Array) -> Array:
         return np.where(
@@ -219,6 +228,18 @@ def simulate(
         v = values()
         # 5. Rentabilidad, distribuciones e intereses.
         nav_before = v.sum(1) + cash
+        if shapes is not None:
+            dev_all, frac_all, which = shapes
+            hist = which[:, t]
+            logrel = frac_all[hist] * np.log1p(returns[:, t, :])[:, None, :] + dev_all[hist]
+            value = np.einsum("pk,pdk->pd", v, np.exp(logrel)) + cash[:, None]
+            base_nav = nav[:, t] + flow
+            ratio = np.divide(value, base_nav[:, None], out=np.ones_like(value),
+                              where=base_nav[:, None] > 0)  # fmt: skip
+            days = level[:, None] * ratio
+            running = np.maximum(peak[:, None], np.maximum.accumulate(days, axis=1))
+            daily_dd = np.minimum(daily_dd, (days / running - 1.0).min(axis=1))
+            peak = running[:, -1]
         price *= 1.0 + returns[:, t, :]
         v = values()
         dist = v * dy / 12.0
@@ -234,6 +255,9 @@ def simulate(
         year_income += income
         nav[:, t + 1] = v.sum(1) + cash
         twr[:, t] = np.divide(nav[:, t + 1], start_nav, out=np.ones(p), where=start_nav > 0) - 1.0
+        level = level * (1.0 + twr[:, t])
+        peak = np.maximum(peak, level)
+        daily_dd = np.minimum(daily_dd, level / peak - 1.0)
         # Cierre del año: la base se convierte en IRPF a pagar en junio.
         if month == 12:
             if spec.taxes:
@@ -246,7 +270,10 @@ def simulate(
     unrealized = year_gain + v.sum(1) - basis
     latent = tax_on(base(unrealized, year_income), spec.scale) if spec.taxes else np.zeros(p)
     final_net = nav[:, -1] - due - latent
-    return SimResult(nav, twr, contributed, taxes_paid, costs, final_net, negative)
+    return SimResult(
+        nav, twr, contributed, taxes_paid, costs, final_net, negative,
+        daily_dd if shapes is not None else None,
+    )  # fmt: skip
 
 
 def max_drawdown(twr: Array) -> Array:

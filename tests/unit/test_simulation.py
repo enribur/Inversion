@@ -13,6 +13,7 @@ import pytest
 from inversion.backtest.config import load_tax, tax_on
 from inversion.pit.api import FramePitReader
 from inversion.simulation.bootstrap import block_indices, demeaned, paths
+from inversion.simulation.daily import DAYS, Shapes, month_shape
 from inversion.simulation.inputs import CLASSES, Expectations, History, latest_rates
 from inversion.simulation.policy import PolicySpec, max_drawdown, simulate
 from inversion.simulation.policy import tax_on as tax_on_vec
@@ -333,3 +334,101 @@ def test_same_paths_for_every_mix() -> None:
     # Con los mismos meses, la mezcla con más renta variable gana más donde la renta variable
     # supera a los bonos: la diferencia sale de la mezcla, no del azar.
     assert np.corrcoef(ra.nav[:, -1], rb.nav[:, -1])[0, 1] > 0.5
+
+
+# --- Recorridos diarios dentro del mes (plan 1.3 §3) ---------------------------------------------
+
+
+def _daily(start: str, values: list[float]) -> pd.Series:
+    return pd.Series(values, index=pd.bdate_range(start, periods=len(values)))
+
+
+def test_bridge_ends_exactly_at_month_return() -> None:
+    level = _daily("2020-02-03", [100.0] * 20 + [100, 90, 70, 80, 95, 85] + [86.0] * 16)
+    got = month_shape([(1.0, level)], pd.Timestamp("2020-03-01"))
+    assert got is not None
+    dev, frac = got
+    n = int((frac < 1).sum()) + 1
+    assert dev[n - 1] == pytest.approx(0.0) and frac[n - 1] == pytest.approx(1.0)
+    assert (dev[n:] == 0).all() and (frac[n:] == 1).all()
+    # Con la rentabilidad real del mes, el puente reproduce el recorrido.
+    inside = level["2020-03-01":"2020-03-31"]
+    r = inside.iloc[-1] / 100.0 - 1
+    path = np.exp(frac[:n] * np.log1p(r) + dev[:n])
+    assert np.allclose(path, inside.to_numpy() / 100.0)
+
+
+def test_month_without_enough_sessions_is_none() -> None:
+    level = _daily("2020-03-02", [100.0] * 5)
+    assert month_shape([(1.0, level)], pd.Timestamp("2020-03-01")) is None
+
+
+def test_later_data_does_not_change_earlier_month() -> None:
+    a = _daily("2020-02-03", list(np.linspace(100, 120, 45)))
+    b = pd.concat([a, _daily("2020-04-06", [500.0] * 30)])
+    m = pd.Timestamp("2020-03-01")
+    sa, sb = month_shape([(1.0, a)], m), month_shape([(1.0, b)], m)
+    assert sa is not None and sb is not None
+    assert np.allclose(sa[0], sb[0]) and np.allclose(sa[1], sb[1])
+
+
+def test_weighted_parts_rebalance_at_month_start() -> None:
+    m = pd.Timestamp("2020-03-01")
+    up = _daily("2020-02-03", [100.0] * 20 + [110.0] * 22)  # +10 % el primer día de marzo
+    flat = _daily("2020-02-03", [50.0] * 42)
+    got = month_shape([(0.6, up), (0.4, flat)], m)
+    assert got is not None
+    dev, frac = got
+    n = int((frac < 1).sum()) + 1
+    path = np.exp(frac[:n] * np.log(1.06) + dev[:n])
+    assert np.allclose(path, 1.06)  # 0,6 × 1,10 + 0,4 × 1 desde la primera sesión
+
+
+def test_linear_shapes_give_monthly_drawdown() -> None:
+    rng = np.random.default_rng(2)
+    one = rng.normal(0.005, 0.04, (20, 36, 1))
+    spec1 = PolicySpec(targets=np.array([0.95]), **NO_COST)
+    lin1 = Shapes.linear(36, 1)
+    idx = np.tile(np.arange(36), (20, 1))
+    res1 = simulate(one, spec1, 0.0, shapes=(lin1.dev, lin1.frac, idx))
+    assert res1.daily_dd is not None
+    # Una clase con recorrido lineal: el mínimo de cada mes está en sus extremos.
+    assert np.allclose(res1.daily_dd, max_drawdown(res1.twr))
+    # Dos clases en sentidos contrarios pueden tener un mínimo a mitad de mes (suma de
+    # exponenciales): la diaria nunca es menor caída que la mensual, y aquí apenas difiere.
+    two = rng.normal(0.005, 0.04, (20, 36, 2))
+    spec2 = PolicySpec(targets=np.array([0.6, 0.4]), **NO_COST)
+    lin2 = Shapes.linear(36, 2)
+    res2 = simulate(two, spec2, 0.0, shapes=(lin2.dev, lin2.frac, idx))
+    assert res2.daily_dd is not None
+    monthly = max_drawdown(res2.twr)
+    assert (res2.daily_dd <= monthly + 1e-12).all()
+    assert np.allclose(res2.daily_dd, monthly, atol=0.002)
+
+
+def test_intramonth_crash_is_seen_by_buy_and_hold_portfolio() -> None:
+    # 1000 € en cada clase. La 0 cae un 40 % a mitad de mes y termina plana; la 1, plana:
+    # el valor diario mínimo es 600 + 1000 = 1600 de 2000 → caída diaria −20 %, mensual 0.
+    dev = np.zeros((1, DAYS, 2))
+    dev[0, 10, 0] = np.log(0.6)
+    frac = np.broadcast_to(np.linspace(1 / DAYS, 1, DAYS)[None, :, None], (1, DAYS, 2)).copy()
+    spec = PolicySpec(targets=np.array([0.5, 0.5]), initial=0.0, monthly=0.0, **NO_COST)
+    res = simulate(np.zeros((1, 1, 2)), spec, 0.0, initial_values=np.array([1000.0, 1000.0]),
+                   shapes=(dev, frac, np.zeros((1, 1), dtype=np.intp)))  # fmt: skip
+    assert res.daily_dd is not None
+    assert res.daily_dd[0] == pytest.approx(-0.2)
+    assert max_drawdown(res.twr)[0] == pytest.approx(0.0)
+
+
+def test_etf_levels_are_split_adjusted_and_cut_at_as_of() -> None:
+    from inversion.backtest.market import Bar, InstrumentInfo, Market
+    from inversion.simulation.daily import _etf
+
+    days = list(pd.bdate_range("2020-01-01", periods=30).date)
+    bars = {d: Bar(open=None, close=100.0 if i < 10 else 50.0, volume=1e6) for i, d in
+            enumerate(days)}  # fmt: skip
+    m = Market(info={1: InstrumentInfo(1, "EUR", "etf", "XETRA")}, bars={1: bars},
+               splits={1: {days[10]: 2.0}})  # fmt: skip
+    s = _etf(m, 1, datetime(2020, 1, 25, tzinfo=UTC))
+    assert (s == 50.0).all()  # el split 2:1 no es una caída
+    assert s.index.max() < pd.Timestamp("2020-01-25")  # nada conocido después de as_of
