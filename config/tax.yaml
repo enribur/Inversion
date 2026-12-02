@@ -2,6 +2,8 @@
 # PENDIENTE DE VERIFICAR POR EL TITULAR con el BOE (Ley 35/2006, art. 66 y 76, y sus reformas) antes de usar
 # resultados después de impuestos. Años anteriores al primero de la tabla: se aplican sus reglas, marcadas como supuesto.
 verificado: false
+# Contraste con fuentes secundarias (2026-12-02): 2021 (26 % > 200.000, guía IRPF 2021 de la AEAT), 2023 (27 % y
+# 28 % > 300.000) y 2025 (30 % > 300.000, Ley 7/2024) coinciden. 2015 (19,5/21,5/23,5) sin confirmar.
 escalas:                # tramos: hasta (EUR, null = sin límite) y tipo total (estatal + autonómico)
   2015: [[6000, 0.195], [50000, 0.215], [null, 0.235]]
   2016: [[6000, 0.19], [50000, 0.21], [null, 0.23]]
