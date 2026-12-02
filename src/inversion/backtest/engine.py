@@ -19,9 +19,10 @@ PIT.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 from typing import Protocol
 
 from inversion.backtest.config import (
@@ -168,6 +169,32 @@ def pit_prices_eur(
     return out
 
 
+FRACTION_STEP = 1e-6
+
+
+def affordable_qty(
+    qty: float, cash: float, cost_of: Callable[[float], float], fractional: bool
+) -> float:
+    """Mayor cantidad ≤ `qty` cuyo coste total cabe en `cash`; 0 si ninguna.
+
+    Cada intento baja la cantidad estrictamente (en fracciones, al menos un paso de 1e-6), para
+    que el bucle termine siempre aunque el redondeo devuelva la misma cantidad.
+    """
+    q = qty
+    while q > 0:
+        need = cost_of(q)
+        if need <= cash + 1e-9:
+            return q
+        if not fractional:
+            q -= 1
+            continue
+        scaled = math.floor(q * max(cash, 0.0) / need * 0.999 / FRACTION_STEP) * FRACTION_STEP
+        q = min(scaled, q - FRACTION_STEP)
+        if q < FRACTION_STEP:
+            return 0.0
+    return 0.0
+
+
 def run_backtest(
     cfg: BacktestConfig,
     strategy: Strategy,
@@ -216,6 +243,10 @@ def run_backtest(
         st.cash += amount
         if policy is IncomePolicy.LIQUIDEZ:
             st.set_aside += amount
+
+    def buy_cost(iid: int, day: date, ref: float, ccy: str, q: float) -> float:
+        c = costs_for(iid, day, +1, q, ref)
+        return market.to_eur(q * c.fill_price, ccy, day) + c.explicit
 
     def nav_now(day: date) -> float:
         total = st.cash
@@ -335,15 +366,9 @@ def run_backtest(
                 if q > 0:
                     sell(o.iid, day, q, ref, o.reason, costs_for(o.iid, day, -1, q, ref))
                 continue
-            q = o.qty
-            while q > 0:
-                c = costs_for(o.iid, day, +1, q, ref)
-                need = market.to_eur(q * c.fill_price, ccy, day) + c.explicit
-                if need <= st.cash + 1e-9:
-                    break
-                q = q - 1 if not cfg.fractional else round(q * st.cash / need * 0.999, 6)
-                if cfg.fractional and q * ref < 1e-6:
-                    q = 0
+            q = affordable_qty(
+                o.qty, st.cash, partial(buy_cost, o.iid, day, ref, ccy), cfg.fractional
+            )
             if q <= 0:
                 warnings.append(f"{day}: compra cancelada por liquidez insuficiente: {o}")
                 continue

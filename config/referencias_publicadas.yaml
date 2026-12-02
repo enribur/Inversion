@@ -1,0 +1,20 @@
+# Rentabilidades anuales publicadas por los proveedores, para contrastar las clases empalmadas
+# (docs/plan_hito_0_8.md §3.2). Copiadas a mano de los documentos oficiales el 2026-12-02; solo cifras
+# leídas en el documento (nada estimado). Comparación: año natural, en %.
+renta_variable_global:
+  fuente: "MSCI World Index (EUR), factsheet de 30-10-2026, ANNUAL PERFORMANCE, net returns"
+  url: "https://www.msci.com/documents/10199/255599/msci-world-index-eur-net.pdf"
+  nota: "Índice neto; nuestra serie es el ETF EUNL (TER 0,20 %) desde 2009-10: diferencia esperada ≈ −0,2 a −0,4 pp/año"
+  anual: {2012: 14.05, 2013: 21.20, 2014: 19.50, 2015: 10.42, 2016: 10.73, 2017: 7.51, 2018: -4.11,
+          2019: 30.02, 2020: 6.33, 2021: 31.07, 2022: -12.78, 2023: 19.60, 2024: 26.60, 2025: 6.77}
+bonos_gobierno_3_7:
+  fuente: "iShares € Govt Bond 3-7yr UCITS ETF (SXRP), factsheet, CALENDAR YEAR PERFORMANCE, clase de participación (valor liquidativo)"
+  url: "https://www.ishares.com/gls-download/literature/fact-sheet/csbge7-ishares-govt-bond-3-7yr-ucits-etf-fund-fact-sheet-en-gb.pdf"
+  nota: "Mismo fondo: nuestra serie usa el cierre en Xetra y la ficha el valor liquidativo; diferencia esperada pequeña (horario de cierre)"
+  anual: {2016: 1.71, 2017: 0.20, 2018: 0.11, 2019: 2.84, 2020: 1.85, 2021: -1.66, 2022: -12.22,
+          2023: 6.09, 2024: 2.20, 2025: 2.37}
+oro:
+  fuente: "World Gold Council, Gold Market Commentary diciembre 2025, Table 1 (Y-t-d return, EUR)"
+  url: "https://www.gold.org/goldhub/research/gold-market-commentary-december-2025"
+  nota: "Precio LBMA PM; nuestra serie es Xetra-Gold (custodia ≈ 0,30 %). Solo 2025: no se encontró una tabla anual en EUR accesible"
+  anual: {2025: 47.6}

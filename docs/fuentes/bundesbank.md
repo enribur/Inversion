@@ -15,3 +15,11 @@
 ```
 uv run python -m inversion.ingest.cli bundesbank
 ```
+
+## Dinero a un día en Fráncfort (SU0101), desde el hito 0.8
+
+`BBIG1/M.D0.EUR.MMKT.GMFFM.ON.AVE.MA`: media mensual no ponderada del tipo del dinero a un día entre bancos de
+Fráncfort, 1959-12 a 2012-05. Se carga hasta 1998-12 como `risk_free_rate` (`DE_TAGESGELD`), una fila por mes con
+`valid_from` = fin de mes y `known_at` = fin de mes + 5 días (`pit_aproximado`). Es la liquidez en DEM/EUR antes
+del EONIA (enero de 1999: 3,14 % en las dos). No es un tipo oficial ni invertible por un particular: supuesto.
+Convención de días: 360/360 hasta 06-1990 y real/360 después (según el Bundesbank); no se corrige.

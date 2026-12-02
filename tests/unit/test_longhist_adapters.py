@@ -256,3 +256,34 @@ def test_aeat_archived_list_known_at_never_before_capture() -> None:
         2022
     )
     assert effective_known_at(AeatList(year=2024, url="u")) == list_known_at(2024)
+
+
+TAGESGELD_CSV = (
+    b"DATAFLOW;BBK_STD_FREQ;TIME_PERIOD;OBS_VALUE\n"
+    b"BBK:BBIG1(1.0);M;1972-10;6.07\n"
+    b"BBK:BBIG1(1.0);M;1972-11;.\n"
+    b"BBK:BBIG1(1.0);M;1998-12;3.14\n"
+    b"BBK:BBIG1(1.0);M;1999-01;3.14\n"
+)
+
+
+def test_bundesbank_money_market_rate_until_end() -> None:
+    from inversion.providers.bundesbank import (
+        BundesbankRateAdapter,
+        BundesbankSeries,
+        bundesbank_adapters,
+    )
+
+    spec = BundesbankSeries(code="DE_TAGESGELD", key="BBIG1/M.X", kind="rate", end="1998-12")
+    a = BundesbankRateAdapter(spec, "https://api")
+    assert a.table == "risk_free_rate"
+    assert a.request(None).params == {"format": "sdmx_csv", "endPeriod": "1998-12"}
+    df = a.transform(TAGESGELD_CSV, CTX)
+    # Sin el mes vacío ni los posteriores a `end` (los cubre el EONIA).
+    assert df["valid_from"].to_list() == [date(1972, 10, 31), date(1998, 12, 31)]
+    assert df["rate_pct"].to_list() == [6.07, 3.14]
+    assert set(df["rate_code"]) == {"DE_TAGESGELD"}
+    # Conocido a fin de mes + 5 días: nunca antes de que acabe el mes que promedia.
+    assert all(k.date() > v for k, v in zip(df["known_at"], df["valid_from"], strict=True))
+    kinds = {type(x).__name__ for x in bundesbank_adapters("https://api")}
+    assert kinds == {"BundesbankCurveAdapter", "BundesbankRateAdapter"}

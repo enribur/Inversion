@@ -444,3 +444,18 @@ def test_split_rescales_pending_loss() -> None:
     book.apply_split(1, 2.0)  # 10 títulos vendidos equivalen ahora a 20
     book.buy(1, date(2023, 6, 1), 10, 400)  # recompra la mitad (10 de 20 títulos nuevos)
     assert rec.deferred == pytest.approx(-100)
+
+
+def test_affordable_qty_always_terminates() -> None:
+    """Regresión: con fracciones diminutas el redondeo repetía la cantidad (bucle infinito)."""
+    from inversion.backtest.engine import affordable_qty
+
+    def cost(q: float) -> float:
+        return (
+            q * 50.0 + 1e-7
+        )  # coste fijo minúsculo: nunca cabe la cantidad pedida con la liquidez justa
+
+    assert affordable_qty(0.000003, 0.00015, cost, fractional=True) == pytest.approx(0.000002)
+    assert affordable_qty(0.000001, 0.00001, cost, fractional=True) == 0.0
+    assert affordable_qty(10, 260.0, lambda q: q * 50.0 + 3, fractional=False) == 5
+    assert affordable_qty(10.5, -1.0, cost, fractional=True) == 0.0  # liquidez negativa

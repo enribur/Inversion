@@ -121,9 +121,10 @@ def zero_bond_returns(
 
 
 def eur_cash_monthly(reader: PitReader, as_of: datetime) -> pl.DataFrame:
-    """Liquidez en EUR: media mensual de EONIA (hasta 09-2019) y €STR, /12."""
+    """Liquidez en EUR: media mensual del dinero a un día en Fráncfort (hasta 1998, supuesto),
+    EONIA (hasta 09-2019) y €STR, /12."""
     frames = []
-    for code in ("EONIA", "ESTR"):
+    for code in ("DE_TAGESGELD", "EONIA", "ESTR"):
         df = reader.read("risk_free_rate", as_of, filters={"rate_code": code})
         if not df.is_empty():
             frames.append(df.select("valid_from", pl.col("rate_pct").cast(pl.Float64)))

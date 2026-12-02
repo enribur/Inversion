@@ -1,4 +1,6 @@
-"""Bundesbank: curva cupón cero de la deuda federal alemana (Svensson), mensual desde 1972-09.
+"""Bundesbank: curva cupón cero de la deuda federal alemana (Svensson), mensual desde 1972-09, y
+tipo del dinero a un día en Fráncfort (SU0101, media mensual 1959-12 a 2012-05), que es la liquidez
+en DEM/EUR antes del EONIA (1999).
 
 API SDMX (`format=sdmx_csv`): separador ";", columnas `TIME_PERIOD` ("1972-09") y `OBS_VALUE` (%).
 El valor mensual es el de **fin de mes** (comprobado: coincide con el último día hábil de la serie
@@ -15,6 +17,7 @@ import io
 from dataclasses import dataclass
 from datetime import date, time
 from pathlib import Path
+from typing import Literal
 
 import polars as pl
 from pydantic import Field
@@ -37,7 +40,11 @@ class BundesbankFormatError(ValueError):
 class BundesbankSeries(FrozenModel):
     code: str = Field(pattern=r"^[A-Z0-9_]+$")
     key: str  # p. ej., BBSIS/M.I.ZST.ZI.EUR.S1311.B.A604.R02XX.R.A.A._Z._Z.A
-    tenor_months: int = Field(gt=0)
+    tenor_months: int | None = Field(default=None, gt=0)  # solo curvas
+    kind: Literal["curve", "rate"] = "curve"
+    end: str | None = (
+        None  # "AAAA-MM": último mes que se carga (los posteriores los cubre otra fuente)
+    )
 
 
 def load_bundesbank_series(path: Path | None = None) -> tuple[BundesbankSeries, ...]:
@@ -71,6 +78,7 @@ class BundesbankCurveAdapter:
 
     @property
     def dataset(self) -> str:
+        assert self.spec.tenor_months is not None
         return f"{self.spec.code}_{self.spec.tenor_months}m"
 
     def watermark_filter(self) -> dict[str, object]:
@@ -115,7 +123,97 @@ class BundesbankCurveAdapter:
         return pl.DataFrame(rows, schema=SCHEMA)
 
 
+RATE_SCHEMA: dict[str, pl.DataType] = {
+    "rate_code": pl.String(),
+    "valid_from": pl.Date(),
+    "rate_pct": pl.Float64(),
+    "known_at": pl.Datetime("us", "UTC"),
+    "naturaleza": pl.String(),
+    "quality_flag": pl.String(),
+    "quality_note": pl.String(),
+    "source": pl.String(),
+    "source_record_id": pl.String(),
+}
+RATE_NOTE = (
+    "tipo del dinero a un día en Fráncfort, media mensual no ponderada (Bundesbank); no oficial "
+    "ni invertible por un particular: aproximación de la liquidez antes del EONIA"
+)
+
+
+@dataclass(frozen=True)
+class BundesbankRateAdapter:
+    """Tipo monetario mensual en `risk_free_rate`: una fila por mes, `valid_from` = fin de mes."""
+
+    spec: BundesbankSeries
+    base_url: str
+    provider: str = PROVIDER
+    table: str = "risk_free_rate"
+    approximate_history: bool = True
+
+    @property
+    def dataset(self) -> str:
+        return self.spec.code
+
+    def watermark_filter(self) -> dict[str, object]:
+        return {"rate_code": self.spec.code}
+
+    def request(self, since: date | None) -> Request:
+        params = {"format": "sdmx_csv"}
+        if since is not None:
+            params["startPeriod"] = f"{since.year:04d}-{since.month:02d}"
+        if self.spec.end:
+            params["endPeriod"] = self.spec.end
+        return Request(url=f"{self.base_url}/{self.spec.key}", params=params, ext="csv")
+
+    def transform(self, content: bytes, ctx: RawContext) -> pl.DataFrame:
+        del ctx
+        rows = []
+        for period, value in _observations(content):
+            if self.spec.end and period > self.spec.end:
+                continue
+            _, end = parse_period(period)
+            rows.append(
+                {
+                    "rate_code": self.spec.code,
+                    "valid_from": end,
+                    "rate_pct": value,
+                    "known_at": BUNDESBANK_RULE.known_at(end),
+                    "naturaleza": Naturaleza.HECHO.value,
+                    "quality_flag": QualityFlag.PIT_APROXIMADO.value,
+                    "quality_note": f"{RATE_NOTE}; {HISTORY_NOTE}",
+                    "source": PROVIDER,
+                    "source_record_id": f"{self.spec.key}:{period}",
+                }
+            )
+        return pl.DataFrame(rows, schema=RATE_SCHEMA)
+
+
+def _observations(content: bytes) -> list[tuple[str, float]]:
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")), delimiter=";")
+    if reader.fieldnames is None or not {"TIME_PERIOD", "OBS_VALUE"} <= set(reader.fieldnames):
+        raise BundesbankFormatError("CSV del Bundesbank sin TIME_PERIOD/OBS_VALUE")
+    out = []
+    for rec in reader:
+        raw = (rec["OBS_VALUE"] or "").strip()
+        if raw in {"", "."}:
+            continue  # sin dato (no se inventa)
+        period = rec["TIME_PERIOD"].strip()
+        try:
+            parse_period(period)
+            out.append((period, float(raw)))
+        except (PeriodFormatError, ValueError) as exc:
+            raise BundesbankFormatError(f"fila no reconocida: {rec}") from exc
+    return out
+
+
 def bundesbank_adapters(
     base_url: str, series: tuple[BundesbankSeries, ...] | None = None
-) -> list[BundesbankCurveAdapter]:
-    return [BundesbankCurveAdapter(s, base_url) for s in (series or load_bundesbank_series())]
+) -> list[BundesbankCurveAdapter | BundesbankRateAdapter]:
+    out: list[BundesbankCurveAdapter | BundesbankRateAdapter] = []
+    for s in series or load_bundesbank_series():
+        out.append(
+            BundesbankRateAdapter(s, base_url)
+            if s.kind == "rate"
+            else BundesbankCurveAdapter(s, base_url)
+        )
+    return out

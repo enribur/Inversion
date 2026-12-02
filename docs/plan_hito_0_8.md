@@ -1,6 +1,6 @@
 # Plan del hito 0.8: estrategias de referencia y revisión de la puerta de la Fase 0
 
-Estado: **aprobado** (2026-12-02, "Adelante", tras revisar sus fallos). Alcance: `plan_fase0.md`
+Estado: **ejecutado** (2026-12-02); pendiente de la revisión de la puerta por el titular. Aprobado con "Adelante". Alcance: `plan_fase0.md`
 §8 y puerta §0 punto 4. Estas estrategias **validan el instrumento, no buscan ventaja**: no se optimizan y un
 resultado excepcional se trata como sospecha de error.
 
@@ -62,3 +62,11 @@ Se informa también: con y sin periodos empalmados, costes ×1 y ×2, antes y de
 ## 6. Revisión de la puerta
 
 El informe final se presenta al titular, que decide si la Fase 0 está cerrada.
+
+## 7. Resultado
+
+Informe: `docs/calidad/2026-12-02_referencia.md`. Motor frente a cálculo independiente: las cuatro estrategias
+cumplen (diferencia máxima 0,062 pp/año). Las ocho comprobaciones de comportamiento cumplen. Bonos frente a la
+ficha oficial: ±0,17 pp; renta variable frente a MSCI: ±1,6 pp en años sueltos, explicado como desfase horario
+(sin comprobar con datos diarios); oro: un solo año publicado. Aclaración de la ventana diaria (un año natural y
+volatilidad realizada) hecha antes de ver rentabilidades, documentada en el informe.
