@@ -8,7 +8,7 @@ variables de entorno (`.env`).
 
 1. **Usuario dedicado** sin permisos de administrador para ejecutar el sistema.
 2. **FileVault** activado (Ajustes del Sistema → Privacidad y seguridad).
-3. **Sin reposo**: Ajustes del Sistema → Energía: impedir el reposo automático y activar *Arrancar automáticamente tras un corte de luz*.
+3. **Sin reposo**: Ajustes del Sistema → Energía: impedir el reposo automático. **Arranque tras un corte de luz**: `sudo pmset -a autorestart 1` (hecho el 2026-12-02; comprobar con `pmset -g | grep autorestart`).
 4. **SAI** recomendado.
 5. **Actualizaciones** de macOS en modo manual o programadas fuera del horario de mercado.
 6. **Acceso remoto** solo por VPN privada (p. ej., Tailscale). No abrir puertos del router.
