@@ -19,7 +19,7 @@ outer_limits:
   oro:             {min: 0.00, max: 0.15}
   liquidez:        {min: 0.05, max: 0.70}
   tendencia:       {min: 0.00, max: 0.20}
-  cripto:          {min: 0.00, max: 0.03}   # solo bloque discrecional del titular hasta la Fase 8
+  cripto:          {min: 0.00, max: 0.10}   # decidido por el titular (2026-12-02); solo bloque discrecional hasta la Fase 8
 
 # Banda de España como fracción de la renta variable (CLAUDE.md: 25-40 %).
 spain_band_within_equity: {min: 0.25, max: 0.40}
@@ -39,7 +39,7 @@ discretionary:
     system_managed_share: 0.0
   crypto:
     system_managed_share: 0.0         # 0 hasta la Fase 8
-    max_weight: 0.03                  # fracción del patrimonio del sistema
+    max_weight: 0.10                  # fracción del patrimonio del sistema (decisión del titular, 2026-12-02)
     allowed_underlyings: [BTC, ETH]
     require_physical_backing: true
     require_kid: true

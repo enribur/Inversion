@@ -1101,7 +1101,7 @@ Reviewer.
 ### 17.4 Señales, riesgo y cartera
 
 - **Señales candidatas** (con las mismas reglas de preregistro y validación de §7): seguimiento de tendencia en series temporales, momentum, ajuste del tamaño por volatilidad (*volatility targeting*), métricas on-chain (direcciones activas, flujos hacia plataformas) y, si hay datos fiables, el *funding rate* como indicador de sentimiento. La evidencia más sólida es la del seguimiento de tendencia con control de volatilidad; las demás se tratan como hipótesis.
-- **Límite de riesgo propio**: peso máximo configurable (p. ej., 0-5 % del patrimonio) **y** contribución máxima al riesgo de la cartera total (p. ej., ≤ 15 % del ES total). Con su volatilidad, un 5 % en Bitcoin aporta tanto riesgo como un 15-20 % en acciones.
+- **Límite de riesgo propio**: peso máximo configurable (decidido: hasta el 10 % del patrimonio, §19.3) **y** contribución máxima al riesgo de la cartera total (p. ej., ≤ 15 % del ES total). Con su volatilidad, un 5 % en Bitcoin aporta tanto riesgo como un 15-20 % en acciones.
 - **Correlación cambiante**: en las crisis, la correlación con las acciones ha subido. El Risk Engine la estima con ventanas cortas y aplica escenarios de estrés conjuntos.
 - **Benchmark propio**: comprar y mantener Bitcoin (y una mezcla Bitcoin/Ethereum por capitalización). Si la estrategia no lo bate tras costes e impuestos, se usa la exposición pasiva o ninguna.
 
@@ -1248,11 +1248,17 @@ el cálculo de riesgo total si se le informa de ellas).
 | Peso máximo por valor español | 3 % del patrimonio del sistema |
 | Peso máximo de un sector dentro del bloque español | 40 % del bloque |
 | Liquidez mínima del valor | Capitalización ≥ 300 M€ y volumen medio diario ≥ 0,5 M€ |
-| Bloque de criptomonedas | **Máximo 3 % del patrimonio** (perfil moderado) |
+| Bloque de criptomonedas | **Máximo 10 % del patrimonio** (decisión del titular, 2026-12-02) |
 | Productos cripto admitidos | Solo ETPs/ETNs con respaldo físico completo, con KID disponible |
 
-Con el límite del 3 %, una caída del 80 % de las criptomonedas restaría unos 2,4 puntos al patrimonio: encaja en la
-pérdida máxima del −25 %, pero consume parte de ella, y el Risk Engine lo tiene en cuenta.
+**Límite del 10 %: implicaciones aceptadas por el titular.** Una caída del 80 % de las criptomonedas restaría unos 8
+puntos al patrimonio (~un tercio del margen del −25 %). En un año como 2022, con caída simultánea de acciones,
+bonos y cripto, una cartera moderada con un 10 % en cripto rondaría el −21 % (estimación aproximada, a confirmar
+en la simulación de la Fase 1). Consecuencias de diseño:
+- El 10 % es un **máximo**, no un objetivo: el Risk Engine decide el peso efectivo según el riesgo total.
+- El Risk Engine mide el bloque cripto **por su contribución al riesgo** (ES y escenarios de estrés conjuntos) y, si el cripto consume demasiado margen, **reduce el riesgo del resto de la cartera** (o propone al titular reducir el cripto) para no superar la pérdida máxima.
+- Escenario de estrés obligatorio: caída simultánea de acciones, bonos y cripto (tipo 2022) y caída aislada del 80 % de cripto.
+- Por encima del 10 % haría falta cambiar al perfil dinámico (−35 %).
 
 ### 19.4 Traspaso de la selección al sistema
 

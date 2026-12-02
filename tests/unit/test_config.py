@@ -12,7 +12,7 @@ def test_default_risk_limits_load_moderate_profile() -> None:
     limits = load_risk_limits()
     assert limits.drawdown.profile == "moderado"
     assert limits.drawdown.max_drawdown == pytest.approx(0.25)
-    assert limits.outer_limits[AssetClass.CRIPTO].max == pytest.approx(0.03)
+    assert limits.outer_limits[AssetClass.CRIPTO].max == pytest.approx(0.10)
     assert limits.discretionary.crypto.max_weight <= limits.outer_limits[AssetClass.CRIPTO].max
     assert limits.outer_limits[AssetClass.LIQUIDEZ].min >= limits.min_liquidity
 
@@ -55,7 +55,7 @@ def test_config_dir_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_crypto_sleeve_above_class_limit_rejected() -> None:
     data = _base()
-    data["discretionary"]["crypto"]["max_weight"] = 0.10  # type: ignore[index]
+    data["discretionary"]["crypto"]["max_weight"] = 0.20  # type: ignore[index]
     with pytest.raises(ValidationError):
         RiskLimits.model_validate(data)
 
