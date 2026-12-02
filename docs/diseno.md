@@ -1270,6 +1270,13 @@ en la simulación de la Fase 1). Consecuencias de diseño:
 - Escenario de estrés obligatorio: caída simultánea de acciones, bonos y cripto (tipo 2022) y caída aislada del 80 % de cripto.
 - Por encima del 10 % haría falta cambiar al perfil dinámico (−35 %).
 
+**Informe de coherencia** (`inversion.core.coherence`, decisión del titular 2026-12-02): el sistema **informa**, sin
+decidir por el titular, de si los límites son coherentes con la pérdida máxima. Niveles: *información*, *aviso*
+(una caída del 80 % de cripto consumiría más de la mitad del margen, o el escenario conjunto tipo 2022 con pesos
+máximos supera la pérdida máxima) e *incoherente* (la caída aislada de cripto por sí sola superaría la pérdida
+máxima: p. ej., un 50 % en cripto con −25 %). Se ejecuta con `uv run python -m inversion.core.coherence` y se
+mostrará en el dashboard. Cómo reacciona el Risk Engine ante una configuración incoherente se decide en la Fase 2.
+
 ### 19.4 Traspaso de la selección al sistema
 
 Objetivo del titular (2026-12-02): **llegar a que el propio sistema elija los valores** de ambos bloques. Los bloques
