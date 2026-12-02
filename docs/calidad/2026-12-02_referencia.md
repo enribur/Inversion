@@ -27,18 +27,20 @@ errores sembrados (`tests/unit/test_independent_power.py`) muestran que detecta 
 | paridad_de_riesgo | 4,35 % | 4,35 % | -0.004 pp | 0.145 pp | 0 de 191 | cumple | 6 de 191 |
 | tendencia | 5,61 % | 5,60 % | +0.012 pp | 0.187 pp | 0 de 191 | cumple | 6 de 191 |
 
-## 2. Historia larga (mensual, cálculo vectorizado, sin costes de negociación ni impuestos)
+## 2. Historia larga (mensual, cálculo vectorizado, sin impuestos)
 
 Clases empalmadas (`config/empalmes.yaml`, netas del lastre anual del ETF) y liquidez en EUR
 (dinero a un día en Fráncfort hasta 1998, **supuesto**; EONIA y €STR después). Inicio de cada
 estrategia: primer mes con todos sus datos y la historia que piden sus reglas.
 
-| Estrategia | Periodo | CAGR | Volatilidad | Caída máxima | Sharpe | Peor año | Rotación anual |
-|---|---|---:|---:|---:|---:|---|---:|
-| 60_40 | 1972-10 a 2026-11 | 7,48 % | 9,79 % | -36,37 % | 0.40 | 2008 (-20,94 %) | 10,54 % |
-| cartera_permanente | 1980-01 a 2026-11 | 6,29 % | 6,27 % | -12,02 % | 0.46 | 1990 (-7,29 %) | 4,06 % |
-| paridad_de_riesgo | 1983-01 a 2026-11 | 5,95 % | 4,45 % | -9,51 % | 0.65 | 2022 (-9,51 %) | 12,20 % |
-| tendencia | 1981-01 a 2026-11 | 6,94 % | 5,87 % | -9,84 % | 0.61 | 2022 (-4,98 %) | 117,96 % |
+| Estrategia | Periodo | CAGR | CAGR neta de costes | Volatilidad | Caída máxima | Sharpe | Peor año | Rotación anual |
+|---|---|---:|---:|---:|---:|---:|---|---:|
+| 60_40 | 1972-10 a 2026-11 | 7,48 % | 7,45 % | 9,79 % | -36,37 % | 0.40 | 2008 (-20,94 %) | 10,54 % |
+| cartera_permanente | 1980-01 a 2026-11 | 6,29 % | 6,28 % | 6,27 % | -12,02 % | 0.46 | 1990 (-7,29 %) | 4,06 % |
+| paridad_de_riesgo | 1983-01 a 2026-11 | 5,95 % | 5,92 % | 4,45 % | -9,51 % | 0.65 | 2022 (-9,51 %) | 12,20 % |
+| tendencia | 1981-01 a 2026-11 | 6,94 % | 6,75 % | 5,87 % | -9,84 % | 0.61 | 2022 (-4,98 %) | 117,96 % |
+
+Costes de negociación de la historia larga (hito 0.9): rv 10 pb, bonos 10 pb, oro 20 pb por unidad negociada, compra inicial incluida; tarifas de hoy aplicadas a todo el histórico.
 
 **Desde el lanzamiento del último ETF** (2010-10). No está libre de empalmes: los
 meses en que el ETF no tiene rentabilidad fiable (huecos de precios, sesiones bloqueadas) se
@@ -107,26 +109,41 @@ la del dinero del titular tras el impuesto latente.
 
 | Estrategia | Prueba | TWR | TIR neta de impuestos | Caída máxima | Costes | Operaciones |
 |---|---|---:|---:|---:|---:|---:|
-| 60_40 | capital grande, costes ×1 | 7,92 % | 7,92 % | -21,66 % | 620 € | 18 |
-| 60_40 | capital grande, costes ×2 | 7,90 % | 7,90 % | -21,66 % | 1241 € | 18 |
-| 60_40 | titular, costes ×1, sin IRPF | 7,28 % | 7,79 % | -21,63 % | 639 € | 185 |
-| 60_40 | titular, costes ×1, con IRPF | 7,28 % | 6,59 % | -21,63 % | 639 € | 185 |
-| 60_40 | titular, costes ×2, con IRPF | 6,65 % | 6,47 % | -21,59 % | 1279 € | 185 |
-| cartera_permanente | capital grande, costes ×1 | 5,98 % | 5,98 % | -12,38 % | 291 € | 11 |
-| cartera_permanente | capital grande, costes ×2 | 5,97 % | 5,97 % | -12,37 % | 583 € | 11 |
-| cartera_permanente | titular, costes ×1, sin IRPF | 5,31 % | 6,89 % | -12,48 % | 98 € | 10 |
-| cartera_permanente | titular, costes ×1, con IRPF | 5,31 % | 5,80 % | -12,48 % | 98 € | 10 |
-| cartera_permanente | titular, costes ×2, con IRPF | 5,04 % | 5,77 % | -12,50 % | 197 € | 10 |
-| paridad_de_riesgo | capital grande, costes ×1 | 4,28 % | 4,28 % | -10,71 % | 980 € | 49 |
-| paridad_de_riesgo | capital grande, costes ×2 | 4,22 % | 4,22 % | -10,69 % | 1946 € | 48 |
-| paridad_de_riesgo | titular, costes ×1, sin IRPF | 4,68 % | 4,94 % | -10,24 % | 622 € | 180 |
-| paridad_de_riesgo | titular, costes ×1, con IRPF | 4,68 % | 4,10 % | -10,24 % | 622 € | 180 |
-| paridad_de_riesgo | titular, costes ×2, con IRPF | 4,23 % | 3,93 % | -10,11 % | 1241 € | 180 |
-| tendencia | capital grande, costes ×1 | 5,51 % | 5,51 % | -14,18 % | 5462 € | 72 |
-| tendencia | capital grande, costes ×2 | 5,26 % | 5,26 % | -14,15 % | 10712 € | 73 |
-| tendencia | titular, costes ×1, sin IRPF | 7,63 % | 8,17 % | -15,42 % | 447 € | 126 |
-| tendencia | titular, costes ×1, con IRPF | 7,63 % | 6,93 % | -15,42 % | 447 € | 126 |
-| tendencia | titular, costes ×2, con IRPF | 7,33 % | 7,14 % | -14,65 % | 859 € | 122 |
+| 60_40 | capital grande, costes ×1 | 7,84 % | 7,84 % | -21,67 % | 2285 € | 18 |
+| 60_40 | capital grande, costes ×2 | 7,63 % | 7,63 % | -22,19 % | 4269 € | 16 |
+| 60_40 | titular, costes ×1, sin IRPF | 7,29 % | 7,82 % | -21,54 % | 657 € | 185 |
+| 60_40 | titular, costes ×1, con IRPF | 7,29 % | 6,62 % | -21,54 % | 657 € | 185 |
+| 60_40 | titular, costes ×2, con IRPF | 6,61 % | 6,48 % | -21,66 % | 1310 € | 185 |
+| cartera_permanente | capital grande, costes ×1 | 5,95 % | 5,95 % | -12,38 % | 804 € | 11 |
+| cartera_permanente | capital grande, costes ×2 | 5,91 % | 5,91 % | -12,38 % | 1604 € | 11 |
+| cartera_permanente | titular, costes ×1, sin IRPF | 5,27 % | 6,87 % | -12,45 % | 149 € | 10 |
+| cartera_permanente | titular, costes ×1, con IRPF | 5,27 % | 5,78 % | -12,45 % | 149 € | 10 |
+| cartera_permanente | titular, costes ×2, con IRPF | 5,38 % | 6,25 % | -12,11 % | 280 € | 11 |
+| paridad_de_riesgo | capital grande, costes ×1 | 4,20 % | 4,20 % | -10,67 % | 2127 € | 48 |
+| paridad_de_riesgo | capital grande, costes ×2 | 4,04 % | 4,04 % | -10,73 % | 4012 € | 49 |
+| paridad_de_riesgo | titular, costes ×1, sin IRPF | 4,60 % | 4,89 % | -10,06 % | 640 € | 180 |
+| paridad_de_riesgo | titular, costes ×1, con IRPF | 4,60 % | 4,06 % | -10,06 % | 640 € | 180 |
+| paridad_de_riesgo | titular, costes ×2, con IRPF | 4,18 % | 3,93 % | -10,10 % | 1281 € | 180 |
+| tendencia | capital grande, costes ×1 | 5,07 % | 5,07 % | -14,11 % | 12836 € | 72 |
+| tendencia | capital grande, costes ×2 | 4,35 % | 4,35 % | -14,65 % | 24151 € | 71 |
+| tendencia | titular, costes ×1, sin IRPF | 7,90 % | 8,45 % | -14,71 % | 463 € | 127 |
+| tendencia | titular, costes ×1, con IRPF | 7,90 % | 7,18 % | -14,71 % | 463 € | 127 |
+| tendencia | titular, costes ×2, con IRPF | 7,29 % | 7,16 % | -14,85 % | 923 € | 126 |
+
+## 4b. Registro de ensayos y sobreajuste (hito 0.9)
+
+Familia `fase0_referencia`: **4 configuraciones distintas** en el registro de ensayos (solo altas; borradores incluidos; las variantes de sensibilidad y las repeticiones no suman). Coherencia con MLflow, contando runs borrados: 0 runs de MLflow fuera del registro y 0 del registro fuera de MLflow.
+
+Ninguna estrategia de esta familia se elige: estas cifras solo prueban que la cadena funciona. Serie: historia larga mensual neta de costes, en exceso sobre la liquidez, 1983-01 a 2026-11 (527 meses, periodo común a las cuatro).
+
+| Medida | Valor |
+|---|---:|
+| Mejor Sharpe mensual (de paridad_de_riesgo) | 0.186 (0.64 anualizado) |
+| Intentos: bruto / efectivo (agrupación por correlación) | 4 / 2 |
+| Sharpe probabilístico (frente a 0) | 1.000 |
+| Deflated Sharpe con N bruto | 1.000 |
+| Deflated Sharpe con N efectivo | 1.000 |
+| PBO (CSCV, 16 bloques) | 0.43 |
 
 ## 5. Notas
 
@@ -135,6 +152,14 @@ decisiones, diferencia de CAGR ≤ 0,016 pp/año y diferencia anual ≤ 0,19 pp 
 código con él. También valida los datos de bonos (±0,11 pp frente a la ficha oficial) y que el comportamiento en
 las crisis es el conocido. **No** valida ninguna estrategia para invertir: los resultados del periodo con ETFs
 (2010-2026) son de un mercado alcista largo y no se han usado para elegir nada.
+
+**Hito 0.9: cómo leer la sección 4b.** El Deflated Sharpe de 1,000 dice que un Sharpe anual de 0,64 durante 44
+años no se explica por haber probado cuatro estrategias. No dice que paridad de riesgo sea la mejor para el futuro.
+La PBO de 0,43 (cerca del 0,5 del azar) dice lo contrario: la que gana en una mitad de la historia suele quedar en
+la mitad baja en la otra. Las cuatro tienen una calidad parecida, y elegir entre ellas por su historia sería casi
+tirar una moneda. Además, la historia larga no es point-in-time (sección 2b y auditoría). Para la Fase 1 esto
+refuerza que la asignación se decida por el riesgo que tolera cada perfil, no por la estrategia que más ganó.
+Validación del motor sin cambios: las cifras de la sección 1 son las mismas que antes del hito.
 
 **Auditoría del 2026-12-02 (revisores independientes, seis bloques).** Cambios que afectan a este informe:
 1. El cálculo independiente compartía con el motor las reglas (`rules.py`) y el lector de datos (`Market`), y

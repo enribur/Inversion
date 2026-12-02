@@ -168,3 +168,15 @@ Los costes de la historia larga (§6) usan las tarifas de hoy. Entre 1972 y 2000
 | Reconciliaciones 0.6/0.7 perdidas | Se vuelven a ejecutar ahora con registro | Barato; deja constancia de que el motor actual pasa |
 | Impacto sin casos límite | Sin volumen: tramo más caro y aviso; σ con mínimo | Evita dividir por cero o un impacto falso de cero |
 | Recarga de naturaleza sin método | Desde los ficheros raw guardados, sin llamar a las APIs | Más rápido y reproducible |
+
+## Ejecución (2026-12-02)
+
+Implementado en los commits abad83e y siguientes. Desviaciones respecto al plan, todas antes de ver resultados:
+
+1. **312 runs del 0.8, no 116.** El informe se regeneró varias veces durante la auditoría y cada ejecución deja 28 runs. Se volcaron todos (`inversion.validation.backfill`). Son 4 configuraciones; el resto son variantes y repeticiones. Los 144 runs sin etiqueta `git_dirty` (anteriores a la auditoría) cuentan como borradores, porque su `git_sha` no garantiza el código ejecutado.
+2. **Reclasificación sin `replay_dataset`.** La recarga desde raw fechaba la reclasificación con la fecha de descarga de cada fichero: el sistema habría "sabido" en el pasado algo que se decidió hoy. Además, `apply_history_mode` habría quitado la marca `pit_aproximado` del histórico en las versiones nuevas. Se escribió `reclassify_naturaleza`: lee la última versión de cada dato y escribe una versión nueva con la naturaleza cambiada y `known_at` = hoy. Copia el resto de campos tal cual, sin UPDATE y sin llamar a las APIs. Es idempotente, con test de integración.
+3. **`log_to_mlflow` eliminado.** Permitía escribir en MLflow sin pasar por el registro de ensayos.
+4. **Deflated Sharpe de `fase0_referencia`** sobre la historia larga mensual neta de costes, en exceso de liquidez. Es la única serie común y larga de las cuatro estrategias. La PBO también se calcula con ella.
+
+Resultados: todas las cifras de la validación del motor siguen iguales. Deflated Sharpe 1,000 con N bruto 4 y N efectivo 2. PBO 0,43: la cadena funciona, y además indica que elegir entre las cuatro por su historia sería casi azar (nota en el informe 0.8, §5).
+

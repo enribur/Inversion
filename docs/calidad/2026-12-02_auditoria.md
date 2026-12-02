@@ -13,7 +13,7 @@ cálculo) · **pendiente** (con la fase en la que hace falta).
 |---|---|---|
 | 100 % de variables con test de no-lookahead | El test de la tendencia era vacío: comparaba `{}` con `{}` porque los datos sintéticos no tenían tipos de interés. El de paridad de riesgo solo detectaba fugas de más de unos 23 días. Los estimadores del spread no tenían ningún test efectivo | **Corregido**: todos los días hasta T, con el control de que el envenenamiento sí cambia decisiones posteriores; test directo de los estimadores; invariancia con costes reales |
 | El motor reproduce un cálculo independiente | El independiente compartía reglas y lector de datos con el motor, y el criterio de CAGR no detectaba ni un día de lookahead ni cinco sesiones de retraso | **Corregido**: reescrito sin código compartido. Pesos idénticos en las 589 decisiones, diferencia anual de 0,19 pp como máximo y tests con errores sembrados |
-| Todo ensayo en MLflow desde el primer día | Las reconciliaciones de los hitos 0.6 y 0.7 nunca se registraron. Los runs del 0.8 llevaban el `git_sha` del commit anterior al código que se ejecutó. No hay contador de intentos ni Deflated Sharpe | **Parcial**: ahora se etiquetan `git_dirty` y el hash del diff, y el informe se niega a ejecutarse con código sin commitear. El registro de los hitos 0.6 y 0.7 no se puede recuperar. **Pendiente (Fase 1)**: registro obligatorio dentro del motor, contador de intentos por familia y Deflated Sharpe |
+| Todo ensayo en MLflow desde el primer día | Las reconciliaciones de los hitos 0.6 y 0.7 nunca se registraron. Los runs del 0.8 llevaban el `git_sha` del commit anterior al código que se ejecutó. No hay contador de intentos ni Deflated Sharpe | **Corregido en el hito 0.9**: `run_backtest` exige un registro (`MlflowTracker`) o una excusa explícita (`SinRegistro`, prohibida en `src/` por test). Registro de ensayos en PostgreSQL que solo admite altas, contador por familia preregistrada, coherencia con MLflow contando borrados, Deflated Sharpe y PBO. Los runs originales de los hitos 0.6 y 0.7 no se pueden recuperar; sus reconciliaciones se repitieron con registro (familia `validacion_motor`): 33/33 casos a mano y −0,017 pp frente a vectorbt |
 
 ## Corregido
 
@@ -64,13 +64,12 @@ cálculo) · **pendiente** (con la fase en la que hace falta).
 
 ## Pendiente
 
-### Antes de la Fase 1
+### Antes de la Fase 1: corregido en el hito 0.9
 
-Afecta a la asignación entre clases.
-- **MLflow obligatorio, contador de intentos y Deflated Sharpe** (regla del proyecto). Propuesto como hito 0.9, para cerrar la Fase 0.
-- **Naturaleza en la ingesta**: AQR TSMOM (un backtest) y las curvas Svensson figuran como `hecho`. Solo el empalme las reetiqueta.
-- **Impacto de mercado**: el plan de la Fase 0 decía "modelado", pero no existe. Con 100 € al mes es despreciable. Hay que corregir el plan o modelarlo.
-- **Historia larga sin costes**: aplicar como mínimo un coste proporcional a la rotación.
+- **MLflow obligatorio, contador de intentos y Deflated Sharpe**: ver la tabla de arriba.
+- **Naturaleza en la ingesta**: los adaptadores emiten `estimacion` para AQR TSMOM y las curvas EA_ALL, EA_AAA y DE_BUND_ZERO. El cargador trata un cambio de naturaleza como corrección. Lo cargado antes se reclasificó con versiones nuevas fechadas el 2026-12-02 (117.507 filas, sin UPDATE).
+- **Impacto de mercado**: modelado con la ley de la raíz cuadrada (y = 1, σ diaria con mínimo del 0,5 %). Sin negociado conocido: tramo de spread más caro, sin impacto y con aviso.
+- **Historia larga sin costes**: 10 pb por unidad negociada en renta variable y bonos, 20 pb en oro, compra inicial incluida. Resta entre 0,01 y 0,19 pp de CAGR (la tendencia, la que más rota).
 
 ### Antes de la Fase 6
 
@@ -103,3 +102,15 @@ Importante, sin urgencia de fase.
 ## Seguridad
 
 Sin hallazgos. Las claves no aparecen en el historial de git, en los ficheros raw, en los logs, en MLflow ni en la base. `.env` tiene permisos 600 y está ignorado por git.
+
+## Revisión de la puerta de la Fase 0 (tras el hito 0.9)
+
+| Condición (docs/plan_fase0.md §0) | Evidencia | Estado |
+|---|---|---|
+| 1. Informe de calidad por fuente, con huecos y supuestos | `docs/fuentes/`, `docs/calidad/`, este registro; empalmes documentados en `config/empalmes.yaml` | Cumple |
+| 2. 100 % de variables con test de no-lookahead; CI en verde | Tests rehechos en la auditoría y test nuevo del impacto. Suite local con integración: todo en verde | Cumple, si la CI del push sale en verde |
+| 3. Reconciliado con vectorbt (< 0,1 pp) y 10 casos a mano | −0,017 pp con datos reales; 33 casos a mano. Repetido y registrado en `validacion_motor` | Cumple |
+| 4. Referencias frente a un cálculo independiente; crisis coherentes | Pesos idénticos en 589 decisiones, CAGR ≤ 0,016 pp, anual ≤ 0,19 pp; 8 comprobaciones de comportamiento | Cumple |
+| 5. Todo ensayo en MLflow desde el primer día | Desde el hito 0.9 es imposible ejecutar sin registro. Los runs de los hitos 0.6 y 0.7 se perdieron; se repitieron con registro | **Cumple desde ahora, no desde el primer día**: decide el titular |
+
+Pendientes que no bloquean la Fase 1 (asignación entre 5 ETFs): los de la Fase 6 (acciones) y los de datos, listados arriba.

@@ -66,3 +66,27 @@ def test_impact_is_in_the_fill_price() -> None:
     c = trade_costs(costs, m, Tariff.FIJA, 1, DAYS[-1], +1, 100, 100.0)
     assert c.impact > 0
     assert c.fill_price > 100.0 * (1 + (c.spread_slippage / (100 * 100)))
+
+
+def test_impact_and_daily_vol_do_not_look_ahead() -> None:
+    """Envenenar el día de la decisión y los posteriores no cambia σ ni el impacto de ese día;
+    envenenar el anterior sí (control: el test no es vacío)."""
+    costs, t = load_costs(), DAYS[100]
+    base = _market(10.0)
+
+    def poisoned(from_day: date) -> Market:
+        bars = {
+            d: (
+                Bar(open=b.open * 3, close=b.close * 3, volume=b.volume * 50)
+                if d >= from_day
+                else b
+            )
+            for d, b in base.bars[1].items()
+        }
+        return Market(info={1: etf(1)}, bars={1: bars})
+
+    future = poisoned(t)
+    assert future.daily_vol(1, t) == base.daily_vol(1, t)
+    assert impact_bp(costs, future, 1, t, 5_000) == impact_bp(costs, base, 1, t, 5_000)
+    past = poisoned(DAYS[99])
+    assert impact_bp(costs, past, 1, t, 5_000) != impact_bp(costs, base, 1, t, 5_000)
