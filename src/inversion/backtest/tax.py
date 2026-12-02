@@ -139,6 +139,10 @@ class TaxBook:
     def apply_split(self, iid: int, ratio: float) -> None:
         for lot in self.lots.get(iid, []):
             lot.qty *= ratio
+        for p in self.pending:  # las pérdidas pendientes se expresan en títulos nuevos
+            if p.iid == iid:
+                p.qty_left *= ratio
+                p.loss_per_share /= ratio
 
     def sell(self, iid: int, day: date, qty: float, proceeds_eur: float) -> Realized:
         """Venta FIFO; `proceeds_eur` neto de gastos de venta."""
@@ -187,12 +191,21 @@ class TaxBook:
 
     # --- Rendimientos ----------------------------------------------------------------------------
 
-    def add_income(self, day: date, gross_eur: float, withheld_eur: float, domestic: bool) -> None:
+    def add_income(
+        self,
+        day: date,
+        gross_eur: float,
+        withheld_eur: float,
+        domestic: bool,
+        treaty_limit: float = 1.0,
+    ) -> None:
+        """Rendimiento del capital mobiliario. La retención extranjera solo es deducible hasta
+        el tipo del convenio (el exceso se reclama al otro país: aquí se da por perdido)."""
         self.income[day.year] += gross_eur
         if domestic:
             self.prepaid[day.year] += withheld_eur
         else:
-            self.foreign_tax[day.year] += withheld_eur
+            self.foreign_tax[day.year] += min(withheld_eur, treaty_limit * gross_eur)
             self.foreign_income[day.year] += gross_eur
 
     # --- Liquidación anual -----------------------------------------------------------------------

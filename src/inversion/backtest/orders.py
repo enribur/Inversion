@@ -36,7 +36,8 @@ def _units(amount: float, price: float, fractional: bool) -> float:
     if price <= 0:
         return 0.0
     q = amount / price
-    return round(q, 6) if fractional else float(math.floor(q + 1e-9))
+    # Siempre hacia abajo: redondear al alza podría costar más que la liquidez disponible.
+    return math.floor(q * 1e6) / 1e6 if fractional else float(math.floor(q + 1e-9))
 
 
 def make_orders(

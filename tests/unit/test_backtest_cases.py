@@ -344,3 +344,103 @@ def test_engine_keeps_min_liquidity_and_never_sells_in_contribution_mode() -> No
     for r in res.records:
         if r.day > res.trades[0].day:
             assert r.cash >= 0
+
+
+# --- 13. Dividendos e intereses: reinvertir, dejar en liquidez o retirar (decisión del titular)
+
+
+@pytest.mark.parametrize("policy", ["reinvertir", "liquidez", "retirar"])
+def test_case_13_income_policy(policy: str) -> None:
+    days = weekdays(date(2023, 1, 2), date(2023, 2, 28))
+    ex = days[10]
+    m = Market(
+        info={1: etf(1)},
+        bars={1: flat_bars(days, 10.0)},
+        distributions={1: {ex: (1.0, "EUR")}},  # 100 títulos × 1 € = 100 € (Irlanda: sin retención)
+    )
+    res = run(
+        m,
+        FixedWeights({1: 1.0}),
+        order_policy=OrderPolicy.APORTACIONES,
+        costs=False,
+        distributions=policy,
+    )
+    feb_buys = [t for t in res.trades if t.day.month == 2]
+    last = res.records[-1]
+    if policy == "reinvertir":
+        # Invertible en febrero: 100 € − 19 € reservados para el IRPF del año = 81 € → 8 títulos.
+        assert [t.qty for t in feb_buys] == [8]
+        assert last.nav == pytest.approx(1100) and last.cash == pytest.approx(20)
+    elif policy == "liquidez":
+        assert (
+            feb_buys == []
+            and last.cash == pytest.approx(100)
+            and last.set_aside == pytest.approx(100)
+        )
+        assert last.nav == pytest.approx(1100)
+    else:
+        assert (
+            feb_buys == []
+            and last.cash == pytest.approx(0)
+            and last.withdrawn == pytest.approx(100)
+        )
+        assert last.nav == pytest.approx(1000)
+        assert (ex, pytest.approx(100.0)) in [(d, v) for d, v in res.flows if v > 0]
+    # El IRPF es el mismo en las tres: 19 % de 100 €.
+    assert res.latent_tax == pytest.approx(19)
+    # La rentabilidad de la estrategia (TWR) no depende de qué se haga con el dividendo.
+    on_ex = next(r for r in res.records if r.day == ex)
+    assert on_ex.unit_value == pytest.approx(1.1)
+
+
+# --- Regresiones de la revisión independiente (2026-12-02) ---------------------------------------
+
+
+def test_contribution_does_not_dilute_twr() -> None:
+    """Una aportación el día que el mercado sube un 10 % no debe participar de esa subida."""
+    days = weekdays(date(2023, 1, 2), date(2023, 2, 28))
+    feb1 = next(d for d in days if d.month == 2)
+    m = Market(info={1: etf(1)}, bars={1: stepped(days, {feb1: 11.0}, 10.0)})
+    res = run(
+        m,
+        FixedWeights({1: 1.0}),
+        monthly_contribution=1000.0,
+        order_policy=OrderPolicy.APORTACIONES,
+        fractional=True,
+        costs=False,
+    )
+    rec = next(r for r in res.records if r.day == feb1)
+    assert rec.nav == pytest.approx(2100)  # 100 títulos × 11 + 1000 de liquidez nueva
+    assert rec.unit_value == pytest.approx(1.10)  # la cartera subió un 10 %, no un 5 %
+    assert res.vetoes == []  # las fracciones se redondean hacia abajo: sin vetos espurios
+
+
+@pytest.mark.parametrize(
+    ("isin", "withheld_rate", "credit_rate"),
+    [("US0000000001", 0.15, 0.15), ("DE0000000001", 0.26375, 0.15), ("ES0000000001", 0.19, 0.0)],
+)
+def test_stock_dividend_withholding_and_treaty_limit(
+    isin: str, withheld_rate: float, credit_rate: float
+) -> None:
+    days = weekdays(date(2023, 1, 2), date(2023, 2, 28))
+    stock = InstrumentInfo(1, "EUR", "accion", "XETRA", isin)
+    m = Market(
+        info={1: stock},
+        bars={1: flat_bars(days, 10.0)},
+        distributions={1: {days[10]: (1.0, "EUR")}},
+    )
+    res = run(m, Scripted({days[0]: {1: 1.0}}), costs=False)
+    gross = 100.0
+    assert res.records[-1].cash == pytest.approx(gross * (1 - withheld_rate))
+    # Cuota 19 % − deducción (extranjera: hasta el 15 % del convenio) − pago a cuenta (español).
+    prepaid = gross * withheld_rate if isin.startswith("ES") else 0.0
+    assert res.latent_tax == pytest.approx(gross * 0.19 - gross * credit_rate - prepaid)
+
+
+def test_split_rescales_pending_loss() -> None:
+    book = TaxBook(TAX)
+    book.buy(1, date(2023, 1, 2), 10, 1000)
+    rec = book.sell(1, date(2023, 5, 2), 10, 800)  # pérdida −200 pendiente de recompras
+    book.apply_split(1, 2.0)  # 10 títulos vendidos equivalen ahora a 20
+    book.buy(1, date(2023, 6, 1), 10, 400)  # recompra la mitad (10 de 20 títulos nuevos)
+    assert rec.deferred == pytest.approx(-100)

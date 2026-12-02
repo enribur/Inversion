@@ -70,6 +70,7 @@ def metrics(result: BacktestResult, market: Market) -> dict[str, float]:
         "sharpe": sharpe,
         "max_drawdown": mdd,
         "aportado": recs[-1].contributed,
+        "retirado": recs[-1].withdrawn,
         "patrimonio_final": result.final_nav,
         "impuesto_latente": result.latent_tax,
         "valor_neto_liquidacion": result.after_tax_value,

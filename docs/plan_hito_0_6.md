@@ -33,6 +33,7 @@ versión), porque ese precio no es una información que se use para decidir.
 | 5 | Fiscalidad | IRPF individual; escala del ahorro por año en `config/tax.yaml` (**pendiente de verificar con el BOE por el titular**); otros ingresos del ahorro como parámetro (0 por defecto). Antes de 2015 se aplican las reglas de 2015, marcadas como supuesto |
 | 6 | Tarifa | Fija (0,05 %, mínimo 3 €) y escalonada (mínimo pendiente de verificar), las dos simuladas; la de hoy para todo el histórico |
 | 7 | Capital | **Caso base: 100 € iniciales y 250 €/mes**; rebalanceo solo con aportaciones; tamaño mínimo de orden; fracciones solo como opción manual (IBKR no las admite por API) |
+| — | Dividendos e intereses | **Elección del titular** (2026-12-02): reinvertir (por defecto), dejar en liquidez o retirar, por separado; tributan igual |
 | — | Liquidez | IBKR no remunera los primeros 10.000 € de una cuenta pequeña: interés 0 en el caso base (parámetro) |
 
 ## 3. Casos calculados a mano (`tests/unit/test_backtest_cases.py`)

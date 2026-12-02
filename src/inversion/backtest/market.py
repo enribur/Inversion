@@ -119,8 +119,13 @@ class Market:
         ds = self._valid.get(iid, [])
         i = bisect.bisect_left(ds, day)
         window = ds[max(0, i - long - 1) : i]
-        closes = [self.bars[iid][d].close for d in window]
-        rets = [math.log(b / a) for a, b in itertools.pairwise(closes) if a > 0 and b > 0]
+        splits = self.splits.get(iid, {})
+        rets = []
+        for d0, d1 in itertools.pairwise(window):
+            a, b = self.bars[iid][d0].close, self.bars[iid][d1].close
+            ratio = math.prod(r for d, r in splits.items() if d0 < d <= d1)  # sin saltos falsos
+            if a > 0 and b > 0:
+                rets.append(math.log(b * ratio / a))
         if len(rets) < long // 2 or len(rets) < short + 2:
             return None
         lv = statistics.pstdev(rets)
@@ -129,18 +134,20 @@ class Market:
 
     # --- Eventos ---------------------------------------------------------------------------------
 
-    def events_between(self, iid: int, after: date | None, upto: date) -> tuple[float, float, str]:
-        """Splits (producto) y distribución por título con ex en (after, upto]."""
+    def events_between(
+        self, iid: int, after: date | None, upto: date
+    ) -> tuple[float, float, str, date]:
+        """Splits (producto), distribución por título y última fecha ex en (after, upto]."""
         ratio = 1.0
         for d, r in self.splits.get(iid, {}).items():
             if (after is None or d > after) and d <= upto:
                 ratio *= r
-        amount, ccy = 0.0, self.info[iid].currency
-        for d, (a, c) in self.distributions.get(iid, {}).items():
+        amount, ccy, ex_day = 0.0, self.info[iid].currency, upto
+        for d, (a, c) in sorted(self.distributions.get(iid, {}).items()):
             if (after is None or d > after) and d <= upto:
                 amount += a
-                ccy = c
-        return ratio, amount, ccy
+                ccy, ex_day = c, d
+        return ratio, amount, ccy, ex_day
 
     # --- Divisas y tipos -------------------------------------------------------------------------
 

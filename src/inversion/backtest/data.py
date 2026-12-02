@@ -72,13 +72,18 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
                     LATEST.format(
                         keys="instrument_id, valid_from",
                         table="price_daily",
-                        where="instrument_id = :i AND valid_from BETWEEN :a AND :b"
-                        " AND quality_flag <> 'cuarentena'",
+                        where="instrument_id = :i AND valid_from BETWEEN :a AND :b",
                     )
                 ),
                 {"i": iid, "a": start, "b": end},
             ).mappings()
-            bars[iid], ccy = build_bars(prices)
+            rows = list(prices)
+            bars[iid], ccy = build_bars(rows)
+            # La cuarentena cuenta como fila (cotiza) pero su precio no se usa: así 30 días en
+            # cuarentena no se confunden con un deslistado.
+            blocked[int(iid)].update(
+                r["valid_from"] for r in rows if r["quality_flag"] == "cuarentena"
+            )
             exchange = str(symbol).rsplit(".", 1)[-1]
             info[iid] = InstrumentInfo(
                 int(iid),
@@ -106,8 +111,9 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
             ),
             {"ids": ids},
         ).mappings():
-            if r["ratio"]:
-                splits[int(r["instrument_id"])][r["ex_date"]] = float(r["ratio"])
+            if r["ratio"] and r["action_type"] in ("split", "contrasplit", "scrip"):
+                day_ratios = splits[int(r["instrument_id"])]
+                day_ratios[r["ex_date"]] = day_ratios.get(r["ex_date"], 1.0) * float(r["ratio"])
         for r in conn.execute(
             sa.text(
                 LATEST.format(

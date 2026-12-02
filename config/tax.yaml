@@ -15,7 +15,15 @@ compensacion_cruzada: {2015: 0.10, 2016: 0.15, 2017: 0.20, 2018: 0.25}
 anos_arrastre: 4
 regla_recompra_meses: 2  # valores cotizados homogéneos (art. 33.5.f)
 mes_pago: 6              # se paga el 30 de junio del año siguiente
-# Retención en origen sobre distribuciones por país del ISIN del instrumento. ES es un pago a cuenta (se descuenta
-# en la declaración); las demás son impuesto extranjero (deducción por doble imposición, con límite).
-retencion_origen: {ES: 0.19, IE: 0.0, LU: 0.0, FR: 0.0, DE: 0.0, NL: 0.0}
-retencion_por_defecto: 0.0
+# Retención en origen sobre distribuciones y dividendos, por tipo de instrumento y país del ISIN.
+# ES es un pago a cuenta (se descuenta en la declaración). Las demás son impuesto extranjero: deducible hasta el
+# límite del convenio (15 % habitual); el exceso hay que reclamarlo al otro país y aquí se da por perdido.
+# PENDIENTE DE VERIFICAR (tipos para no residentes, con formularios como el W-8BEN de EE. UU.).
+retencion_origen:
+  etf:      # fondos: Irlanda y Luxemburgo no retienen a no residentes
+    {ES: 0.19, IE: 0.0, LU: 0.0}
+  accion:
+    {ES: 0.19, US: 0.15, DE: 0.26375, FR: 0.128, NL: 0.15, IT: 0.26, PT: 0.25, BE: 0.30, IE: 0.25,
+     CH: 0.35, JP: 0.15315, GB: 0.0, DK: 0.27, SE: 0.30, FI: 0.35, AT: 0.275, "NO": 0.25}
+retencion_por_defecto: {etf: 0.0, accion: 0.15}   # ETF de otro domicilio: sin dato (supuesto); acción: 15 %
+limite_convenio: 0.15

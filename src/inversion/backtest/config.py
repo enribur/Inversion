@@ -21,6 +21,14 @@ class OrderPolicy(StrEnum):
     COMPLETO = "completo"  # vende y compra hasta los pesos objetivo, con banda
 
 
+class IncomePolicy(StrEnum):
+    """Qué hacer con dividendos/distribuciones e intereses (decisión del titular, 2026-12-02)."""
+
+    REINVERTIR = "reinvertir"  # vuelven a la liquidez invertible
+    LIQUIDEZ = "liquidez"  # se quedan en la cuenta como liquidez, sin invertir
+    RETIRAR = "retirar"  # salen de la cartera (al titular)
+
+
 class Tariff(StrEnum):
     FIJA = "ibkr_fija"
     ESCALONADA = "ibkr_escalonada"
@@ -44,6 +52,9 @@ class BacktestConfig(FrozenModel):
     cost_multiplier: float = Field(default=1.0, ge=0)
     taxes: bool = True
     other_savings_income: float = Field(default=0.0, ge=0)  # otros ingresos del ahorro del titular
+    # Tributan igual en las tres políticas: el IRPF grava el dividendo aunque no se reinvierta.
+    distributions: IncomePolicy = IncomePolicy.REINVERTIR
+    interest: IncomePolicy = IncomePolicy.REINVERTIR
     order_expiry_sessions: int = Field(default=5, ge=1)
 
 
@@ -114,8 +125,9 @@ class TaxConfig(FrozenModel):
     anos_arrastre: int
     regla_recompra_meses: int
     mes_pago: int
-    retencion_origen: dict[str, float]
-    retencion_por_defecto: float
+    retencion_origen: dict[str, dict[str, float]]  # tipo de instrumento → país del ISIN → tipo
+    retencion_por_defecto: dict[str, float]  # tipo de instrumento → tipo
+    limite_convenio: float  # deducción máxima por doble imposición (convenios: 15 % habitual)
 
     def _latest(self, table: dict[int, object], year: int) -> tuple[int, bool]:
         """Año de la tabla aplicable a `year` y si es un supuesto (año anterior al primero)."""
@@ -131,10 +143,16 @@ class TaxConfig(FrozenModel):
         y, _ = self._latest(dict(self.compensacion_cruzada), year)
         return self.compensacion_cruzada[y]
 
-    def withholding(self, isin: str | None) -> float:
+    def withholding(self, isin: str | None, kind: str = "etf") -> float:
+        kind = kind if kind in self.retencion_origen else "etf"
+        default = self.retencion_por_defecto.get(kind, 0.0)
         if not isin:
-            return self.retencion_por_defecto
-        return self.retencion_origen.get(isin[:2], self.retencion_por_defecto)
+            return default
+        return self.retencion_origen[kind].get(isin[:2], default)
+
+    @property
+    def treaty_limit(self) -> float:
+        return self.limite_convenio
 
 
 def load_tax(path: Path | None = None) -> TaxConfig:

@@ -1,8 +1,8 @@
 """Motor event-driven diario (docs/plan_hito_0_6.md §1).
 
 Orden de cada sesión `d`:
-1. Eventos con ex en (sesión anterior, d]: splits y distribuciones de lo que se tiene.
-2. Intereses de la liquidez desde la sesión anterior.
+1. Intereses de la liquidez desde la sesión anterior.
+2. Eventos con ex en (sesión anterior, d]: splits y distribuciones de lo que se tiene.
 3. Aportación (primera sesión de cada mes, salvo la del inicio).
 4. Impuesto del año anterior (primera sesión desde el 30 de junio).
 5. Ejecución de las órdenes pendientes (decididas antes de `d`): primero ventas, después compras.
@@ -29,6 +29,7 @@ from inversion.backtest.config import (
     CostConfig,
     DelistingConfig,
     Execution,
+    IncomePolicy,
     TaxConfig,
 )
 from inversion.backtest.costs import TradeCosts, trade_costs
@@ -96,6 +97,8 @@ class DayRecord:
     contributed: float
     taxes_paid: float
     costs_paid: float
+    withdrawn: float = 0.0  # dividendos e intereses retirados (acumulado)
+    set_aside: float = 0.0  # liquidez apartada que no se invierte
 
 
 @dataclass
@@ -107,7 +110,7 @@ class BacktestResult:
     vetoes: list[Veto]
     warnings: list[str]
     tax_years: list[YearTax]
-    flows: list[tuple[date, float]]  # aportaciones (negativas para el inversor)
+    flows: list[tuple[date, float]]  # aportaciones (negativas) y retiradas (positivas)
     latent_tax: (
         float  # impuesto si se vendiera todo al final (incluye el del año anterior sin pagar)
     )
@@ -129,6 +132,10 @@ class _State:
     units: float = 0.0
     contributed: float = 0.0
     taxes_paid: float = 0.0
+    withdrawn: float = 0.0
+    withdrawn_today: float = 0.0
+    contributed_today: float = 0.0
+    set_aside: float = 0.0
     costs: dict[str, float] = field(
         default_factory=lambda: {"comision": 0.0, "spread_slippage": 0.0, "divisa": 0.0, "itf": 0.0}
     )
@@ -201,6 +208,15 @@ def run_backtest(
             return TradeCosts(0.0, 0.0, 0.0, 0.0, ref)
         return trade_costs(costs, market, cfg.tariff, iid, day, side, qty, ref, cfg.cost_multiplier)
 
+    def receive(policy: IncomePolicy, amount: float) -> None:
+        """Dividendo o interés neto de retención, según la política elegida."""
+        if policy is IncomePolicy.RETIRAR:
+            st.withdrawn_today += amount
+            return
+        st.cash += amount
+        if policy is IncomePolicy.LIQUIDEZ:
+            st.set_aside += amount
+
     def nav_now(day: date) -> float:
         total = st.cash
         for iid in held():
@@ -223,23 +239,7 @@ def run_backtest(
         del price_local
 
     for day in sessions:
-        # 1. Eventos de lo que se tiene
-        for iid in held():
-            ratio, amount, ccy = market.events_between(iid, prev, day)
-            if ratio != 1.0:
-                book.apply_split(iid, ratio)
-            if amount:
-                gross = market.to_eur(amount * book.qty(iid), normalize_currency(ccy, 1.0)[0], day)
-                if ccy == "GBX":
-                    gross /= 100
-                info = market.info[iid]
-                rate = tax.withholding(info.isin_on(day)) if cfg.taxes else 0.0
-                withheld = gross * rate
-                st.cash += gross - withheld
-                if cfg.taxes:
-                    domestic = (info.isin_on(day) or "")[:2] == "ES"
-                    book.add_income(day, gross, withheld, domestic)
-        # 2. Intereses
+        # 1. Intereses (antes de cobrar los dividendos del día)
         if prev is not None and records:
             ci = costs.interes_liquidez
             rate = max(market.cash_rate(prev) - ci.diferencial, 0.0)
@@ -249,21 +249,38 @@ def run_backtest(
                 rate * max(0.0, st.cash - ci.umbral_eur) * paid_share * (day - prev).days / 365
             )
             if interest > 0:
-                st.cash += interest
+                receive(cfg.interest, interest)
                 if cfg.taxes:
                     book.add_income(day, interest, 0.0, True)
-        # 3. Aportaciones
+        # 2. Eventos de lo que se tiene
+        for iid in held():
+            ratio, amount, ccy, ex_day = market.events_between(iid, prev, day)
+            if ratio != 1.0:
+                book.apply_split(iid, ratio)
+            if amount:
+                gross = market.to_eur(amount * book.qty(iid), normalize_currency(ccy, 1.0)[0], day)
+                if ccy == "GBX":
+                    gross /= 100
+                info = market.info[iid]
+                rate = tax.withholding(info.isin_on(day), info.kind) if cfg.taxes else 0.0
+                withheld = gross * rate
+                receive(cfg.distributions, gross - withheld)
+                if cfg.taxes:
+                    domestic = (info.isin_on(day) or "")[:2] == "ES"
+                    book.add_income(
+                        ex_day, gross, withheld, domestic, tax.treaty_limit
+                    )  # año de la ex
+        # 3. Aportaciones (las participaciones se emiten al valorar, con el valor previo a aportar)
+        contribution = 0.0
         if prev is None:
-            if cfg.initial_capital > 0:
-                st.cash += cfg.initial_capital
-                st.units = cfg.initial_capital
-                st.contributed += cfg.initial_capital
-                flows.append((day, -cfg.initial_capital))
-        elif first_session_of_month(day, prev) and cfg.monthly_contribution > 0:
-            st.cash += cfg.monthly_contribution
-            st.units += cfg.monthly_contribution / unit_value
-            st.contributed += cfg.monthly_contribution
-            flows.append((day, -cfg.monthly_contribution))
+            contribution = cfg.initial_capital
+        elif first_session_of_month(day, prev):
+            contribution = cfg.monthly_contribution
+        if contribution > 0:
+            st.cash += contribution
+            st.contributed += contribution
+            st.contributed_today += contribution
+            flows.append((day, -contribution))
         # 4. Impuesto del año anterior
         if (
             cfg.taxes
@@ -278,6 +295,7 @@ def run_backtest(
                 if res.payable:
                     st.cash -= res.payable
                     st.taxes_paid += res.payable
+                    st.set_aside = min(st.set_aside, max(st.cash, 0.0))  # el impuesto sale de ahí
                 if st.cash < 0:
                     hs = held()
                     if hs:
@@ -351,8 +369,23 @@ def run_backtest(
                     f"{day}: baja de {iid} sin precios desde {last_row}: {qty:g} títulos al "
                     f"{frac:.0%} del último cierre válido"
                 )
-        # 7. Valoración
+        # 7. Valoración. Aportaciones y retiradas del día emiten o reembolsan participaciones al
+        # valor de la cartera SIN esos flujos: el dinero nuevo no participa del movimiento del día.
         nav = nav_now(day)
+        c_in, w_out = st.contributed_today, st.withdrawn_today
+        if c_in or w_out:
+            if st.units > 0:
+                value_pre = (nav - c_in + w_out) / st.units
+                if value_pre <= 1e-12:
+                    warnings.append(f"{day}: cartera sin valor; las participaciones se reinician")
+                    st.units, value_pre = 0.0, 1.0
+            else:
+                value_pre = unit_value
+            st.units += (c_in - w_out) / value_pre
+            if w_out:
+                flows.append((day, w_out))
+                st.withdrawn += w_out
+            st.contributed_today = st.withdrawn_today = 0.0
         if st.units > 0:
             unit_value = nav / st.units
         records.append(
@@ -365,6 +398,8 @@ def run_backtest(
                 st.contributed,
                 st.taxes_paid,
                 sum(st.costs.values()),
+                st.withdrawn,
+                st.set_aside,
             )
         )
         # 8. Decisión
@@ -378,7 +413,7 @@ def run_backtest(
             ids = set(targets) | set(held())
             prices = pit_prices_eur(reader, market, as_of, day, ids)
             values = {i: book.qty(i) * last_close.get(i, 0.0) for i in held()}
-            reserve = 0.0
+            reserve = st.set_aside  # liquidez apartada por decisión del titular
             if cfg.taxes:
                 if day.year - 1 >= cfg.start.year and day.year - 1 not in settled_years:
                     reserve += max(book.settle(day.year - 1, commit=False).payable, 0.0)
