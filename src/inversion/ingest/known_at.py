@@ -122,3 +122,11 @@ PERIOD_LAG_RULES: dict[str, PeriodLagRule] = {
     "eurostat_gdp": EUROSTAT_GDP,
     "ine_cpi": INE_CPI,
 }
+
+
+BDE_LETRAS_ISSUE = PublicationRule(
+    time(23, 59),
+    MADRID,
+    timedelta(0),
+    description="Letras: emisión a las 23:59 de Madrid; la subasta (y su resultado) es anterior",
+)

@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from inversion.calendar.target import is_target_business_day
 from inversion.ingest.known_at import (
+    BDE_LETRAS_ISSUE,
     ECB_EONIA,
     ECB_ESTR,
     ECB_FX,
@@ -23,6 +24,7 @@ from inversion.ingest.known_at import (
 FRA = ZoneInfo("Europe/Berlin")
 DAYS = st.dates(min_value=date(2002, 1, 1), max_value=date(2040, 12, 31))
 SAME_DAY = [(ECB_FX, time(16, 0)), (ECB_EONIA, time(19, 0))]
+MADRID = ZoneInfo("Europe/Madrid")
 NEXT_DAY = [(ECB_ESTR, time(8, 0)), (ECB_YIELD_CURVE, time(12, 0))]
 
 
@@ -65,3 +67,10 @@ def test_period_lag_rules_after_period_end(rule: PeriodLagRule, day: date) -> No
     assert k.tzinfo == UTC
     assert k.date() > day
     assert (k.date() - day).days >= rule.lag_days - 1
+
+
+@given(day=DAYS)
+def test_bde_letras_known_at_end_of_issue_day(day: date) -> None:
+    # La subasta es anterior a la emisión: el final del día de emisión es una cota segura.
+    local = BDE_LETRAS_ISSUE.known_at(day).astimezone(MADRID)
+    assert local.date() == day and local.time() == time(23, 59)

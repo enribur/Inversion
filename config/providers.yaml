@@ -52,3 +52,12 @@ providers:
     max_retries: 5
     backoff_s: 2.0
     correction_window_days: 800
+
+  bde:
+    base_url: "https://www.bde.es/webbe/es/estadisticas/compartido/datos/csv"
+    license: "Banco de España: libre uso privado, incluidas copias locales; citar la fuente (aviso legal del BdE)"
+    min_interval_s: 1.0
+    timeout_s: 120
+    max_retries: 5
+    backoff_s: 2.0
+    correction_window_days: 0

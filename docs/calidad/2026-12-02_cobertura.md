@@ -4,6 +4,7 @@ Generado con `uv run python -m inversion.quality.report`. Versiones = filas / fe
 
 | Fuente | Tabla | Serie | Desde | Hasta | Fechas | Filas | Marcas | Huecos | Primeros huecos |
 |---|---|---|---|---|---|---|---|---|---|
+| bde | yield_curve | ES_LETRAS_MARGINAL | 1987-06-26 | 2026-11-13 | 1045 | 1710 | ok: 1710 | 0 |  |
 | ecb | fx_rate_daily | EURCHF | 1999-01-04 | 2026-12-01 | 7148 | 7148 | ok: 7148 | 13 | 1999-12-31, 2000-04-21, 2000-04-24, 2000-05-01, 2000-12-25 |
 | ecb | fx_rate_daily | EURGBP | 1999-01-04 | 2026-12-01 | 7148 | 7148 | ok: 7148 | 13 | 1999-12-31, 2000-04-21, 2000-04-24, 2000-05-01, 2000-12-25 |
 | ecb | fx_rate_daily | EURJPY | 1999-01-04 | 2026-12-01 | 7148 | 7148 | ok: 7148 | 13 | 1999-12-31, 2000-04-21, 2000-04-24, 2000-05-01, 2000-12-25 |
@@ -33,3 +34,4 @@ Generado con `uv run python -m inversion.quality.report`. Versiones = filas / fe
   último dato disponible en la fecha, sin rellenar hacia delante más de un día hábil sin marcarlo.
 - Estadísticas (Eurostat, INE): sin huecos; el PIB empieza en 1995-T2 porque la variación trimestral necesita el
   trimestre anterior.
+- Letras (BdE): fechas de emisión irregulares, sin cálculo de huecos. El plazo de 18 meses dejó de emitirse en 2013.

@@ -23,6 +23,8 @@ SERIES_TABLES: tuple[tuple[str, str, str], ...] = (
     ("macro_observation", "series_code", "periodo"),
 )
 MAX_GAPS_LISTED = 5
+# Fuentes cuyas fechas no siguen un calendario regular (p. ej., emisiones de Letras).
+IRREGULAR_SOURCES = frozenset({"bde"})
 
 
 @dataclass(frozen=True)
@@ -82,11 +84,12 @@ def collect(conn: sa.Connection) -> list[SeriesCoverage]:
             for r in items:
                 for f in r["flags"]:
                     flags[f] = flags.get(f, 0) + 1
-            expected = (
-                list(_expected_target_days(dates[0], dates[-1]))
-                if freq == "target"
-                else _expected_periods(dates)
-            )
+            if source in IRREGULAR_SOURCES:
+                expected = dates  # emisiones sin calendario fijo: no se calculan huecos
+            elif freq == "target":
+                expected = list(_expected_target_days(dates[0], dates[-1]))
+            else:
+                expected = _expected_periods(dates)
             present = set(dates)
             missing = tuple(d for d in expected if d not in present)
             result.append(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from inversion.providers.base import DatasetAdapter
+from inversion.providers.bde import bde_adapters
 from inversion.providers.config import (
     MissingApiKeyError,
     ProviderConfig,
@@ -30,6 +31,7 @@ _BUILDERS: dict[str, Callable[[ProviderConfig], Sequence[DatasetAdapter]]] = {
     "eurostat": lambda cfg: eurostat_adapters(cfg.base_url),
     "ine": lambda cfg: ine_adapters(cfg.base_url),
     "fred": _fred,
+    "bde": lambda cfg: bde_adapters(cfg.base_url),
 }
 SOURCES: tuple[str, ...] = tuple(_BUILDERS)
 

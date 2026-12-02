@@ -47,3 +47,10 @@ fred:
   - {code: GDP_REAL_US, fred_id: GDPC1, frequency: q, unit: "mm_usd_2017_encadenados"}
   - {code: TBILL3M_US, fred_id: DTB3, frequency: d, unit: "pct"}
   - {code: UST10Y_US, fred_id: DGS10, frequency: d, unit: "pct"}
+
+# Banco de España: tipo marginal de las subastas de Letras del Tesoro por plazo (tabla ti_1_4).
+# La fecha del fichero es la de EMISIÓN (la subasta es unos días antes). Ver docs/fuentes/bde.md.
+bde:
+  - file: ti_1_4
+    curve_code: ES_LETRAS_MARGINAL
+    tenors: {D_DTED0C0G: 3, D_DTED0E0G: 6, D_DTED0I0G: 9, D_DTED0G0G: 12, D_DTED0H0G: 18}
