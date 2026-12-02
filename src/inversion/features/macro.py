@@ -8,6 +8,8 @@ from __future__ import annotations
 from inversion.features.registry import feature
 from inversion.pit.api import PitView
 
+APPROX = "pit_aproximado"
+
 
 @feature(
     "inflation_yoy_latest",
@@ -22,6 +24,10 @@ def inflation_yoy_latest(view: PitView, series_code: str) -> float | None:
     last = obs.row(-1, named=True)
     prev = obs.filter(obs["valid_from"] == _months_back(last["valid_from"], 12))
     if prev.is_empty():
+        return None
+    # Datos `pit_aproximado` (valores revisados de hoy con fecha de publicación imputada): no son
+    # lo que se sabía en la fecha, así que la variable se abstiene (auditoría 2026-12-02).
+    if APPROX in (last["quality_flag"], prev["quality_flag"][0]):
         return None
     base = prev["value"][0]
     if base is None or base <= 0:

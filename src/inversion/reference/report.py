@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -28,12 +29,12 @@ from inversion.backtest.config import (
     load_tax,
 )
 from inversion.backtest.data import load_market, symbol_ids
-from inversion.backtest.engine import BacktestResult, run_backtest
+from inversion.backtest.engine import BacktestResult, decision_as_of, run_backtest
 from inversion.backtest.market import Market
-from inversion.backtest.results import log_to_mlflow, metrics
+from inversion.backtest.results import log_to_mlflow, metrics, require_clean_tree
 from inversion.core.config import REPO_ROOT
 from inversion.db.schema import metadata
-from inversion.pit.api import SqlPitReader
+from inversion.pit.api import SqlPitReader, make_view
 from inversion.reference import independent, longrun
 from inversion.reference.strategies import all_strategies
 from inversion.splice.build import build_class, load_splice_config
@@ -46,6 +47,7 @@ CLASSES = {"rv": "renta_variable_global", "bonos": "bonos_gobierno_3_7", "oro": 
 DAILY_START, DAILY_END = date(2011, 1, 3), date(2026, 11, 30)
 VALIDATION_CAPITAL = 100_000.0
 TOLERANCE_PP = 0.1
+YEAR_TOLERANCE_PP = 0.5  # añadido tras la auditoría (2026-12-02)
 NAMES = ("60_40", "cartera_permanente", "paridad_de_riesgo", "tendencia")
 
 
@@ -107,6 +109,9 @@ class DailyOutcome:
     engine_cagr: float
     independent_cagr: float
     result: BacktestResult
+    max_year_pp: float = 0.0  # máxima diferencia de rentabilidad anual (pp)
+    weights_differ: int = 0  # decisiones con pesos distintos
+    decisions: int = 0
 
 
 def cagr(values: list[float], days: list[date]) -> float:
@@ -114,8 +119,26 @@ def cagr(values: list[float], days: list[date]) -> float:
     return float((values[-1] / values[0]) ** (1 / years) - 1)
 
 
+def engine_weights(
+    strat: Any, reader: SqlPitReader, ids: dict[str, int], days: list[date]
+) -> dict[date, dict[str, float]]:
+    """Pesos que decide la estrategia del motor (vista PIT) en cada fecha, por clase."""
+    by_iid = {v: k for k, v in ids.items()}
+    out = {}
+    for d in days:
+        w = strat.target_weights(make_view(reader, decision_as_of(d), strat.tables), d)
+        out[d] = {by_iid[i]: x for i, x in w.items()}
+    return out
+
+
 def run_daily(
-    market: Market, reader: SqlPitReader, ids: dict[str, int], tracking: str, snapshot: str
+    market: Market,
+    reader: SqlPitReader,
+    ids: dict[str, int],
+    tracking: str,
+    snapshot: str,
+    closes: pd.DataFrame,
+    rates: pd.Series,
 ) -> tuple[list[DailyOutcome], list[tuple[str, str, dict[str, float]]]]:
     outcomes, extra = [], []
     tax, delisting, costs = load_tax(), load_delisting(), load_costs()
@@ -136,14 +159,27 @@ def run_daily(
         log_to_mlflow(
             res, market, EXPERIMENT, tracking, snapshot, {"prueba": "validacion_sin_costes"}
         )
-        ind = independent.run(market, ids, strat.name, DAILY_START, DAILY_END, VALIDATION_CAPITAL)
+        ind_nav, ind_w, ind_x = independent.run(
+            closes, rates, strat.name, DAILY_START, DAILY_END, VALIDATION_CAPITAL
+        )
         days = [r.day for r in res.records]
+        eng_nav = pd.Series({r.day: r.nav for r in res.records})
+        eng_w = engine_weights(strat, reader, ids, sorted(ind_w))
+        eng_x: dict[date, date] = {}
+        for d in sorted(ind_w):
+            after = [t.day for t in res.trades if t.day > d]
+            if after:
+                eng_x[d] = min(after)
+        max_pp, differ, n = independent.compare(eng_nav, eng_w, ind_nav, ind_w, eng_x, ind_x)
         outcomes.append(
             DailyOutcome(
                 strat.name,
                 cagr([r.nav for r in res.records], days),
-                cagr([v for _, v in ind], [d for d, _ in ind]),
+                cagr(list(ind_nav.to_numpy()), list(ind_nav.index)),
                 res,
+                max_pp,
+                differ,
+                n,
             )
         )
         variants = [
@@ -241,16 +277,28 @@ def render(
         "",
         f"{DAILY_START} a {DAILY_END}; {VALIDATION_CAPITAL:,.0f} €".replace(",", ".")
         + " sin aportaciones, rebalanceo completo, fracciones.",
-        "Criterio: diferencia de CAGR < " + f"{TOLERANCE_PP:.1f}".replace(".", ",") + " pp/año.",
+        "Criterio preregistrado: diferencia de CAGR < "
+        + f"{TOLERANCE_PP:.1f}".replace(".", ",")
+        + " pp/año.",
+        "Criterios añadidos tras la auditoría del 2026-12-02 (la CAGR sola no detectaba un día de",
+        "lookahead ni cinco sesiones de retraso): mismos pesos y misma fecha de ejecución en cada decisión, y diferencia de",
+        "rentabilidad anual < "
+        + f"{YEAR_TOLERANCE_PP:.1f}".replace(".", ",")
+        + " pp en todos los años. El cálculo independiente ya no comparte",
+        "reglas ni lector de datos con el motor (`reference/independent.py`).",
         "",
-        "| Estrategia | Motor | Independiente | Diferencia | Resultado |",
-        "|---|---:|---:|---:|---|",
+        "| Estrategia | Motor | Independiente | Diferencia CAGR | Máx. diferencia anual | Decisiones distintas (pesos o fecha) | Resultado |",
+        "|---|---:|---:|---:|---:|---:|---|",
     ]
     for o in outcomes:
         diff = (o.engine_cagr - o.independent_cagr) * 100
-        ok = "cumple" if abs(diff) < TOLERANCE_PP else "**NO cumple**"
+        good = (
+            abs(diff) < TOLERANCE_PP and o.max_year_pp < YEAR_TOLERANCE_PP and o.weights_differ == 0
+        )
+        ok = "cumple" if good else "**NO cumple**"
         L.append(
-            f"| {o.name} | {pct(o.engine_cagr)} | {pct(o.independent_cagr)} | {diff:+.3f} pp | {ok} |"
+            f"| {o.name} | {pct(o.engine_cagr)} | {pct(o.independent_cagr)} | {diff:+.3f} pp | "
+            f"{o.max_year_pp:.3f} pp | {o.weights_differ} de {o.decisions} | {ok} |"
         )
     L += [
         "",
@@ -330,6 +378,7 @@ def render(
 
 
 def main() -> Path:
+    require_clean_tree()
     as_of = datetime.now(UTC)
     engine = sa.create_engine(os.environ["INVERSION_DATABASE_URL"])
     tracking = os.environ["MLFLOW_TRACKING_URI"]
@@ -350,7 +399,9 @@ def main() -> Path:
     ids = symbol_ids(engine, list(SYMBOLS.values()))
     cls_ids = {k: ids[s] for k, s in SYMBOLS.items()}
     market = load_market(engine, list(cls_ids.values()), date(2009, 1, 1), DAILY_END)
-    outcomes, extra = run_daily(market, reader, cls_ids, tracking, snapshot)
+    with engine.connect() as conn:
+        closes, rates = independent.load_closes(conn, cls_ids, date(2009, 1, 1), DAILY_END)
+    outcomes, extra = run_daily(market, reader, cls_ids, tracking, snapshot, closes, rates)
 
     out = REPO_ROOT / "docs" / "calidad" / f"{as_of.date().isoformat()}_referencia.md"
     manual = ""
@@ -375,7 +426,11 @@ def main() -> Path:
     )
     print(out)
     for o in outcomes:
-        print(o.name, f"{(o.engine_cagr - o.independent_cagr) * 100:+.3f} pp")
+        print(
+            o.name,
+            f"{(o.engine_cagr - o.independent_cagr) * 100:+.3f} pp",
+            f"anual {o.max_year_pp:.3f} pp, pesos distintos {o.weights_differ}/{o.decisions}",
+        )
     return out
 
 

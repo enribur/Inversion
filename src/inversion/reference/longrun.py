@@ -27,7 +27,7 @@ class MonthlyRun:
     name: str
     returns: pd.Series  # rentabilidad mensual de la cartera
     weights: pd.DataFrame  # pesos al inicio de cada mes (tras rebalancear o derivar)
-    turnover: float  # rotación anual media (suma de |Δpeso| / 2)
+    turnover: float  # rotación anual media (Σ|Δpeso| / 2, liquidez incluida, sin la compra inicial)
 
 
 def _fixed(weights: dict[str, float]) -> WeightFn:
@@ -89,7 +89,10 @@ def run(df: pd.DataFrame, name: str) -> MonthlyRun:
                     continue  # todavía sin historia suficiente
                 raise ValueError(f"{name}: sin datos para decidir en {month}")
             target = decided
-            turnover += sum(abs(target.get(k, 0) - current.get(k, 0)) for k in rules.RISKY) / 2
+            if start is not None:  # la compra inicial no es rotación (auditoría 2026-12-02)
+                legs = [abs(target.get(k, 0) - current.get(k, 0)) for k in rules.RISKY]
+                cash_leg = abs(sum(current.values()) - sum(target.values()))  # pata de liquidez
+                turnover += (sum(legs) + cash_leg) / 2
             current = target
             start = start or month
         cash_w = 1 - sum(current.values())

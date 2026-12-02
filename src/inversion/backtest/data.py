@@ -8,7 +8,7 @@ El tipo de instrumento (acción o ETF) sale de `instrument.instrument_type`.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 import sqlalchemy as sa
 
@@ -20,6 +20,8 @@ LATEST = """
     WHERE {where}
     ORDER BY {keys}, known_at DESC
 """
+
+WARMUP_DAYS = 400  # precios previos al inicio para el estimador del spread (≈ 270 sesiones)
 
 
 def _isin_aliases() -> dict[str, list[tuple[date, str]]]:
@@ -75,7 +77,8 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
                         where="instrument_id = :i AND valid_from BETWEEN :a AND :b",
                     )
                 ),
-                {"i": iid, "a": start, "b": end},
+                # historia previa para el spread estimado (60 y 250 sesiones) desde el inicio
+                {"i": iid, "a": start - timedelta(days=WARMUP_DAYS), "b": end},
             ).mappings()
             rows = list(prices)
             bars[iid], ccy = build_bars(rows)
@@ -139,15 +142,15 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
             fx[str(pair)[3:]][day] = float(rate)
         rates = {
             day: float(rate)
-            for day, rate in conn.execute(
+            for day, rate, _ in conn.execute(
                 sa.text(
-                    "SELECT valid_from, rate_pct FROM ("
+                    "SELECT valid_from, rate_pct, rate_code FROM ("
                     + LATEST.format(
                         keys="rate_code, valid_from",
                         table="risk_free_rate",
                         where="rate_code IN ('ESTR', 'EONIA')",
                     )
-                    + ") x ORDER BY valid_from"
+                    + ") x ORDER BY valid_from, (rate_code = 'ESTR')"  # €STR prevalece
                 )
             ).all()
         }

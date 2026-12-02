@@ -142,3 +142,40 @@ def test_control_backdoor_strategy_is_caught() -> None:
     honest = run(Momentum(), base)
     cheat = run(Oracle(base), base)
     assert cheat.final_nav > honest.final_nav  # y la trampa "rinde" de forma imposible
+
+
+def test_spread_estimators_only_use_past_sessions() -> None:
+    """Auditoría 2026-12-02: estimadores del spread sin test efectivo (simple_costs los anulaba)."""
+    clean, poisoned = market(), market(3.0)  # el instrumento 3 se multiplica ×3 después de T
+    for d in [x for x in DAYS if x <= T][-60:]:
+        for iid in (1, 2, 3):
+            assert clean.traded_value_median(iid, d) == poisoned.traded_value_median(iid, d), d
+            assert clean.vol_ratio(iid, d) == poisoned.vol_ratio(iid, d), d
+    # Control: después de T sí cambian (el test detectaría una ventana que mirase adelante).
+    later = [x for x in DAYS if x > T][30]
+    assert clean.traded_value_median(3, later) != poisoned.traded_value_median(3, later)
+
+
+@pytest.mark.parametrize(
+    "strategy_factory", [lambda m: FixedWeights({1: 0.5, 2: 0.3, 3: 0.2}), lambda m: Momentum()]
+)
+def test_future_data_does_not_change_the_past_with_real_costs(strategy_factory: object) -> None:
+    """Invariancia con costes reales (tramos de spread y multiplicador de volatilidad activos)."""
+    from inversion.backtest.config import load_costs
+
+    def run_real(strategy: object, m: Market) -> BacktestResult:
+        cfg = BacktestConfig(
+            start=DAYS[0],
+            end=DAYS[-1],
+            initial_capital=1000,
+            monthly_contribution=250,
+            order_policy=OrderPolicy.COMPLETO,
+            rebalance_band=0.02,
+        )
+        return run_backtest(
+            cfg, strategy, m, pit_reader(m), load_costs(), load_tax(), load_delisting()
+        )  # type: ignore[arg-type]
+
+    a = run_real(strategy_factory(market()), market())  # type: ignore[operator]
+    b = run_real(strategy_factory(market(3.0)), market(3.0))  # type: ignore[operator]
+    assert until_t(a) == until_t(b)

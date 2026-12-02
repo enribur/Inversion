@@ -32,17 +32,36 @@ def empty_monthly() -> pl.DataFrame:
     return pl.DataFrame(schema=MONTHLY)
 
 
-def month_end_values(daily: pl.DataFrame, date_col: str, value_col: str) -> pl.DataFrame:
-    """Último valor de cada mes → (`month`, `value`)."""
+MONTH_END_TOLERANCE_DAYS = 5  # último dato diario a como mucho N días naturales del fin de mes
+
+
+def month_end_values(
+    daily: pl.DataFrame, date_col: str, value_col: str, require_month_end: bool = True
+) -> pl.DataFrame:
+    """Último valor de cada mes → (`month`, `value`).
+
+    Con `require_month_end`, un mes solo cuenta si su último dato (conocido en la fecha de la
+    lectura) está cerca del fin de mes: si falta, el valor del día 27 no se hace pasar por el
+    cierre del mes (auditoría 2026-12-02: el mes en curso o un hueco final se daban por cerrados).
+    """
     if daily.is_empty():
         return pl.DataFrame(schema={"month": pl.Date(), "value": pl.Float64()})
-    return (
+    out = (
         daily.sort(date_col)
         .with_columns(pl.col(date_col).dt.truncate("1mo").alias("month"))
         .group_by("month", maintain_order=True)
-        .agg(pl.col(value_col).last().cast(pl.Float64).alias("value"))
+        .agg(
+            pl.col(value_col).last().cast(pl.Float64).alias("value"),
+            pl.col(date_col).last().alias("_last"),
+        )
         .sort("month")
     )
+    if require_month_end:
+        out = out.filter(
+            (pl.col("month").dt.month_end() - pl.col("_last").cast(pl.Date)).dt.total_days()
+            <= MONTH_END_TOLERANCE_DAYS
+        )
+    return out.drop("_last")
 
 
 def returns_from_levels(levels: pl.DataFrame) -> pl.DataFrame:

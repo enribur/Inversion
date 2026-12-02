@@ -7,6 +7,7 @@ Con aportaciones, la evolución del patrimonio mezcla rentabilidad y dinero nuev
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import math
 import statistics
@@ -98,6 +99,29 @@ def git_sha() -> str:
         return "desconocido"
 
 
+def git_dirty() -> tuple[bool, str]:
+    """(¿hay cambios sin commitear en ficheros versionados?, sha256 del diff).
+
+    Auditoría 2026-12-02: los 116 runs del hito 0.8 llevaban el sha del commit anterior al código
+    que se ejecutó; sin esta marca no se distinguen versiones de código."""
+    try:
+        diff = subprocess.run(
+            ["git", "diff", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return True, "desconocido"
+    return bool(diff.strip()), hashlib.sha256(diff.encode()).hexdigest()[:16]
+
+
+def require_clean_tree() -> None:
+    """Los experimentos que cuentan se ejecutan con el código commiteado."""
+    dirty, _ = git_dirty()
+    if dirty:
+        raise RuntimeError(
+            "hay cambios sin commitear: el experimento no sería trazable (commitea antes)"
+        )
+
+
 def log_to_mlflow(
     result: BacktestResult,
     market: Market,
@@ -120,6 +144,8 @@ def log_to_mlflow(
         mlflow.set_tags(
             {
                 "git_sha": git_sha(),
+                "git_dirty": str(git_dirty()[0]),
+                "git_diff_sha256": git_dirty()[1],
                 "datos": data_snapshot,
                 "reglas_fiscales_supuestas": str(result.tax_rules_assumed),
             }

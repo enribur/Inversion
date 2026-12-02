@@ -107,7 +107,8 @@ def _bitemporal(rows: list[dict[str, object]], known: datetime = KNOWN) -> pl.Da
 
 def test_instrument_total_return_with_split_dividend_and_gap() -> None:
     days = [date(2020, 1, 30), date(2020, 1, 31), date(2020, 2, 3), date(2020, 2, 5)]
-    closes = [100.0, 100.0, 51.0, 50.0]
+    days += [date(2020, 2, d) for d in (10, 14, 19, 24, 28)]  # febrero completo hasta fin de mes
+    closes = [100.0, 100.0, 51.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0]
     prices = _bitemporal(
         [
             {
@@ -179,6 +180,18 @@ def test_instrument_total_return_with_split_dividend_and_gap() -> None:
     assert by[date(2020, 2, 1)] == pytest.approx(51 * 2 / 100 * (50 + 1) / 51 - 1)
     assert date(2020, 6, 1) not in by  # tras el hueco el mes no tiene rentabilidad
     assert date(2020, 1, 1) not in by  # primer mes incompleto
+    # Auditoría 2026-12-02: el mes en que empieza un hueco (última sesión lejos del fin de mes)
+    # tampoco tiene rentabilidad.
+    early = instrument_returns(
+        FramePitReader({
+            "price_daily": prices.filter(pl.col("valid_from") <= date(2020, 2, 5)) .vstack(
+                prices.filter(pl.col("valid_from") >= date(2020, 6, 1))
+            ),
+            "corporate_action": split, "distribution": div,
+        }),
+        KNOWN, 1,
+    )  # fmt: skip
+    assert date(2020, 2, 1) not in early["month"].to_list()
     # Una sesión bloqueada por los controles de calidad corta la serie: su mes se descarta.
     blocked = instrument_returns(reader, KNOWN, 1, frozenset({date(2020, 2, 3)}))
     assert date(2020, 2, 1) not in blocked["month"].to_list()

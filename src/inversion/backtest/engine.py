@@ -18,6 +18,7 @@ PIT.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ from inversion.backtest.tax import TaxBook, YearTax
 from inversion.pit.api import PitReader, PitView, make_view
 
 DECISION_TIME = time(23, 0)
+FORCED = "venta forzosa (liquidez negativa)"
 
 
 def decision_as_of(day: date) -> datetime:
@@ -244,6 +246,18 @@ def run_backtest(
         if policy is IncomePolicy.LIQUIDEZ:
             st.set_aside += amount
 
+    def reserve_now(day: date) -> float:
+        """Liquidez que no se invierte: la apartada por el titular y el IRPF pendiente."""
+        reserve = st.set_aside
+        if cfg.taxes:
+            prior = day.year - 1
+            scratch = book
+            if prior >= cfg.start.year and prior not in settled_years:
+                scratch = copy.deepcopy(book)  # Y−1 consume el arrastre antes de estimar Y
+                reserve += max(scratch.settle(prior).payable, 0.0)
+            reserve += max(scratch.settle(day.year, commit=False).payable, 0.0)
+        return reserve
+
     def buy_cost(iid: int, day: date, ref: float, ccy: str, q: float) -> float:
         c = costs_for(iid, day, +1, q, ref)
         return market.to_eur(q * c.fill_price, ccy, day) + c.explicit
@@ -284,11 +298,16 @@ def run_backtest(
                 if cfg.taxes:
                     book.add_income(day, interest, 0.0, True)
         # 2. Eventos de lo que se tiene
-        for iid in held():
+        for iid in sorted(set(held()) | {o.iid for o in pending}):
             ratio, amount, ccy, ex_day = market.events_between(iid, prev, day)
             if ratio != 1.0:
                 book.apply_split(iid, ratio)
-            if amount:
+                for o in pending:  # órdenes decididas en títulos antiguos (auditoría 2026-12-02)
+                    if o.iid == iid:
+                        o.qty = o.qty * ratio
+                        if not cfg.fractional:
+                            o.qty = float(math.floor(o.qty + 1e-9))
+            if amount and book.qty(iid) > 0:
                 gross = market.to_eur(amount * book.qty(iid), normalize_currency(ccy, 1.0)[0], day)
                 if ccy == "GBX":
                     gross /= 100
@@ -327,21 +346,26 @@ def run_backtest(
                     st.cash -= res.payable
                     st.taxes_paid += res.payable
                     st.set_aside = min(st.set_aside, max(st.cash, 0.0))  # el impuesto sale de ahí
-                if st.cash < 0:
-                    hs = held()
-                    if hs:
-                        big = max(hs, key=lambda i: book.qty(i) * last_close.get(i, 0.0))
-                        price = last_close.get(big, 0.0)
-                        if price > 0:
-                            q = min(book.qty(big), (-st.cash * 1.02 + 10) / price)
-                            q = q if cfg.fractional else float(math.ceil(q - 1e-9))
-                            q = min(q, book.qty(big))
-                            pending.append(Order(big, -1, q, day, "venta forzosa (impuestos)"))
-                            warnings.append(
-                                f"{day}: venta forzosa de {q:g} títulos de {big} (IRPF de {y})"
-                            )
+        # Liquidez negativa (impuesto, costes): ventas forzosas hasta cubrirla, cada sesión.
+        if st.cash < -1e-9 and not any(o.reason == FORCED for o in pending):
+            deficit = -st.cash * 1.02 + 10
+            for iid in sorted(held(), key=lambda i: -book.qty(i) * last_close.get(i, 0.0)):
+                price = last_close.get(iid, 0.0)
+                if deficit <= 0 or price <= 0:
+                    continue
+                q = min(book.qty(iid), deficit / price)
+                q = q if cfg.fractional else float(math.ceil(q - 1e-9))
+                q = min(q, book.qty(iid))
+                pending.append(Order(iid, -1, q, day, FORCED))
+                deficit -= q * price
+                warnings.append(
+                    f"{day}: venta forzosa de {q:g} títulos de {iid} (liquidez negativa)"
+                )
+            if deficit > 0:
+                warnings.append(f"{day}: las ventas forzosas no cubren la liquidez negativa")
         # 5. Ejecución
         still: list[Order] = []
+        keep_today: float | None = None  # liquidez que las compras no pueden usar (tras las ventas)
         for o in sorted(pending, key=lambda o: o.side):  # ventas (−1) primero
             if o.decided >= day:
                 still.append(o)
@@ -366,8 +390,11 @@ def run_backtest(
                 if q > 0:
                     sell(o.iid, day, q, ref, o.reason, costs_for(o.iid, day, -1, q, ref))
                 continue
+            if keep_today is None:
+                nav_ref = records[-1].nav if records else st.cash
+                keep_today = cfg.min_liquidity * nav_ref + reserve_now(day)
             q = affordable_qty(
-                o.qty, st.cash, partial(buy_cost, o.iid, day, ref, ccy), cfg.fractional
+                o.qty, st.cash - keep_today, partial(buy_cost, o.iid, day, ref, ccy), cfg.fractional
             )
             if q <= 0:
                 warnings.append(f"{day}: compra cancelada por liquidez insuficiente: {o}")
@@ -438,11 +465,7 @@ def run_backtest(
             ids = set(targets) | set(held())
             prices = pit_prices_eur(reader, market, as_of, day, ids)
             values = {i: book.qty(i) * last_close.get(i, 0.0) for i in held()}
-            reserve = st.set_aside  # liquidez apartada por decisión del titular
-            if cfg.taxes:
-                if day.year - 1 >= cfg.start.year and day.year - 1 not in settled_years:
-                    reserve += max(book.settle(day.year - 1, commit=False).payable, 0.0)
-                reserve += max(book.settle(day.year, commit=False).payable, 0.0)
+            reserve = reserve_now(day)
             buffer = 0.0
             if cfg.costs:
                 fixed = costs.tarifas[cfg.tariff.value].min_eur
@@ -453,6 +476,7 @@ def run_backtest(
             )  # fmt: skip
             approved, vetoed = risk_check(cfg, orders, values, prices, st.cash, nav)
             vetoes.extend(vetoed)
+            pending = [o for o in pending if o.reason == FORCED]  # la nueva decisión sustituye
             pending.extend(approved)
         prev = day
 

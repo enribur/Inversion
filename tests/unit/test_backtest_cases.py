@@ -294,21 +294,75 @@ def test_case_10_contribution_below_minimum_accumulates() -> None:
 # --- 11. Pago del IRPF con liquidez insuficiente --------------------------------------------------
 
 
-def test_case_11_tax_payment_forces_sale() -> None:
+def test_case_11_tax_reserved_at_execution_avoids_forced_sale() -> None:
+    """Auditoría 2026-12-02: la compra que sigue a una venta con ganancia reserva su IRPF.
+
+    Antes se reinvertía todo y en junio había que vender a la fuerza (o quedaba en negativo)."""
     days = weekdays(date(2023, 1, 2), date(2024, 7, 31))
     m = Market(
         info={1: etf(1), 2: etf(2)},
         bars={1: stepped(days, {days[20]: 20.0}, 10.0), 2: flat_bars(days, 10.0)},
     )
     res = run(m, Scripted({days[0]: {1: 1.0}, days[30]: {2: 1.0}}), costs=False)
-    # 2023: gana 100 × (20 − 10) = 1000 → IRPF 190 a pagar el 30-06-2024 sin liquidez.
+    # 2023: gana 100 × (20 − 10) = 1000 → IRPF 190, pagado el 30-06-2024 con la reserva.
     assert res.tax_years[0].payable == pytest.approx(190)
-    forced = [t for t in res.trades if "forzosa" in t.reason]
-    assert len(forced) == 1 and forced[0].iid == 2
-    assert forced[0].qty == 21  # ceil((190 × 1,02 + 10) / 10)
-    assert forced[0].day > date(2024, 6, 30)
-    assert res.records[-1].cash == pytest.approx(-190 + 210)
-    assert any("venta forzosa" in w for w in res.warnings)
+    buy = next(t for t in res.trades if t.iid == 2)
+    assert buy.qty == 181  # 2000 − 190 de reserva = 1810 €
+    assert not [t for t in res.trades if "forzosa" in t.reason]
+    assert min(r.cash for r in res.records) >= -1e-9
+    assert res.records[-1].cash == pytest.approx(0.0)
+
+
+def test_tax_on_gains_spread_over_many_positions_never_leaves_negative_cash() -> None:
+    """Auditoría D (t3): ganancia de 4000 € repartida en 10 ETFs; antes 132 días en negativo."""
+    days = weekdays(date(2023, 1, 2), date(2024, 12, 31))
+    bars = {1: stepped(days, {days[20]: 50.0}, 10.0)}
+    bars |= {i: flat_bars(days, 10.0) for i in range(2, 12)}
+    m = Market(info={i: etf(i) for i in range(1, 12)}, bars=bars)
+    sched = {days[0]: {1: 1.0}, days[30]: {i: 0.1 for i in range(2, 12)}}
+    res = run(m, Scripted(sched), costs=False, max_orders_per_rebalance=10)
+    assert res.tax_years[0].payable == pytest.approx(760)
+    assert min(r.cash for r in res.records) >= -1e-9
+
+
+def test_execution_keeps_min_liquidity_when_price_rises() -> None:
+    """Auditoría D (t2): el precio sube un 20 % entre decisión y ejecución; antes quedaba un 4 %."""
+    days = weekdays(date(2023, 1, 2), date(2023, 2, 28))
+    m = Market(info={1: etf(1)}, bars={1: stepped(days, {days[1]: 12.0}, 10.0)})
+    res = run(m, Scripted({days[0]: {1: 1.0}}), costs=False, min_liquidity=0.2, fractional=True)
+    rec = next(r for r in res.records if r.day == res.trades[0].day)
+    assert rec.cash >= 0.2 * rec.nav - 1.0  # 1 € de tolerancia por el redondeo a 1e-6 títulos
+
+
+@pytest.mark.parametrize(("ratio", "after"), [(0.1, 100.0), (10.0, 1.0)])
+def test_pending_order_rescaled_by_split_on_execution_day(ratio: float, after: float) -> None:
+    """Auditoría D (t4): orden decidida en títulos antiguos y ejecutada el día ex del split."""
+    days = weekdays(date(2023, 1, 2), date(2023, 3, 31))
+    ex = days[21]
+    m = Market(
+        info={1: etf(1), 2: etf(2)},
+        bars={1: stepped(days, {ex: after}, 10.0), 2: flat_bars(days, 10.0)},
+        splits={1: {ex: ratio}},
+    )
+    sched = {days[0]: {1: 1.0}, days[20]: {1: 0.5, 2: 0.5}}
+    res = run(m, Scripted(sched), costs=False, max_orders_per_rebalance=2, taxes=False)
+    sale = next(t for t in res.trades if t.side < 0)
+    assert sale.value_eur == pytest.approx(500)
+    assert sale.qty == pytest.approx(50 * ratio)
+
+
+def test_max_weight_trims_orders_instead_of_vetoing_forever() -> None:
+    """Auditoría D (t5): con peso máximo 70 % y una orden por aportación, nunca se invertía."""
+    days = weekdays(date(2023, 1, 2), date(2023, 12, 29))
+    m = Market(
+        info={1: etf(1), 2: etf(2)}, bars={1: flat_bars(days, 10.0), 2: flat_bars(days, 10.0)}
+    )
+    res = run(
+        m, FixedWeights({1: 0.6, 2: 0.4}), order_policy=OrderPolicy.APORTACIONES,
+        monthly_contribution=250.0, max_weight_per_instrument=0.7, initial_capital=100.0,
+        costs=False,
+    )  # fmt: skip
+    assert len(res.trades) >= 10 and not res.vetoes
 
 
 # --- 12. Veto del Risk Engine ---------------------------------------------------------------------
@@ -341,9 +395,12 @@ def test_engine_keeps_min_liquidity_and_never_sells_in_contribution_mode() -> No
         costs=False,
     )
     assert all(t.side > 0 for t in res.trades)
-    for r in res.records:
-        if r.day > res.trades[0].day:
-            assert r.cash >= 0
+    # Cada día con compra, la liquidez que queda cubre el 20 % del patrimonio de la víspera
+    # (antes solo se comprobaba cash >= 0: auditoría 2026-12-02).
+    trade_days = {t.day for t in res.trades}
+    for prev, r in zip(res.records, res.records[1:], strict=False):
+        if r.day in trade_days:
+            assert r.cash >= 0.2 * prev.nav - 1e-6, r.day
 
 
 # --- 13. Dividendos e intereses: reinvertir, dejar en liquidez o retirar (decisión del titular)

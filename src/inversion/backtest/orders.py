@@ -83,6 +83,8 @@ def make_orders(
         # Con una sola orden por aportación se compra el más rezagado con toda la liquidez
         # invertible.
         amount = investable if cfg.max_orders_per_rebalance == 1 else min(deficit, investable)
+        # Tope del peso máximo: recortar la orden en vez de dejar que el Risk Engine la vete entera.
+        amount = min(amount, cfg.max_weight_per_instrument * nav - values.get(iid, 0.0))
         amount -= cost_buffer
         if amount < cfg.min_order_eur or amount <= 0:
             continue

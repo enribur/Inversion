@@ -10,10 +10,16 @@ from inversion.features.registry import feature
 from inversion.pit.api import PitView
 
 TRADING_DAYS_YEAR = 252
+# Último precio utilizable como mucho N días naturales antes de la decisión; si no, abstención
+# (un valor suspendido o deslistado no tiene "rentabilidad de 252 sesiones": auditoría 2026-12-02).
+MAX_STALE_DAYS = 10
 
 
 def adjusted_closes(view: PitView, instrument_id: int) -> pl.DataFrame:
-    """Cierres ajustados por splits conocidos en `view.as_of`.
+    """Cierres ajustados por splits y ampliaciones liberadas (scrip) conocidos en `view.as_of`.
+
+    Las filas en cuarentena (sin negociación: volumen 0 y O=H=L=C, relleno del proveedor) no son
+    sesiones y se excluyen, igual que en el backtester.
 
     Los precios se guardan sin ajustar; los factores se aplican al vuelo usando solo las acciones
     corporativas con `known_at <= as_of`. Así un split anunciado después no altera precios pasados
@@ -21,12 +27,13 @@ def adjusted_closes(view: PitView, instrument_id: int) -> pl.DataFrame:
     """
     prices = view.read(
         "price_daily", filters={"instrument_id": instrument_id}, valid_from_max=view.as_of.date()
-    ).select("valid_from", "close")
+    )
+    prices = prices.filter(pl.col("quality_flag") != "cuarentena").select("valid_from", "close")
     if prices.is_empty():
         return prices
     actions = view.read(
         "corporate_action",
-        filters={"instrument_id": instrument_id, "action_type": ["split", "contrasplit"]},
+        filters={"instrument_id": instrument_id, "action_type": ["split", "contrasplit", "scrip"]},
     )
     out = prices.sort("valid_from").with_columns(pl.lit(1.0).alias("factor"))
     for row in actions.iter_rows(named=True):
@@ -42,6 +49,11 @@ def adjusted_closes(view: PitView, instrument_id: int) -> pl.DataFrame:
     return out.select("valid_from", (pl.col("close") * pl.col("factor")).alias("adj_close"))
 
 
+def _fresh(view: PitView, px: pl.DataFrame) -> bool:
+    """El último precio utilizable es reciente respecto a la fecha de decisión."""
+    return not px.is_empty() and (view.as_of.date() - px["valid_from"][-1]).days <= MAX_STALE_DAYS
+
+
 @feature(
     "trailing_price_return_252d",
     inputs=("price_daily", "corporate_action"),
@@ -50,7 +62,7 @@ def adjusted_closes(view: PitView, instrument_id: int) -> pl.DataFrame:
 )
 def trailing_price_return_252d(view: PitView, instrument_id: int) -> float | None:
     px = adjusted_closes(view, instrument_id)
-    if px.height < TRADING_DAYS_YEAR + 1:
+    if px.height < TRADING_DAYS_YEAR + 1 or not _fresh(view, px):
         return None
     closes = px["adj_close"].to_list()
     start, end = closes[-(TRADING_DAYS_YEAR + 1)], closes[-1]
@@ -67,7 +79,7 @@ def trailing_price_return_252d(view: PitView, instrument_id: int) -> float | Non
 )
 def realized_vol_252d(view: PitView, instrument_id: int) -> float | None:
     px = adjusted_closes(view, instrument_id)
-    if px.height < TRADING_DAYS_YEAR + 1:
+    if px.height < TRADING_DAYS_YEAR + 1 or not _fresh(view, px):
         return None
     rets = (
         px.tail(TRADING_DAYS_YEAR + 1)
