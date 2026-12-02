@@ -1,13 +1,13 @@
-# Plan de la Fase 1 — Asignación de activos (BORRADOR, revisión 3)
+# Plan de la Fase 1 — Asignación de activos (revisión 4, APROBADO)
 
-**Estado:** borrador pendiente de aprobación del titular (2026-12-02). La Fase 0 está cerrada. No se escribe código de esta fase hasta que se apruebe.
+**Estado:** aprobado por el titular el 2026-12-02 (revisión 4). La Fase 0 está cerrada.
 
 **Referencias:**
 - `docs/diseno.md`: §7 (validación), §12 (puerta), §15.1 (objetivo y pérdida máxima del −25 %) y §18 (capa de asignación).
 - `config/risk_limits.yaml`: límites exteriores provisionales del perfil moderado.
 - `docs/calidad/2026-12-02_auditoria.md`.
 
-**Cambios:** al final del documento, en "Qué cambió y por qué" (revisión 3 y revisión 2).
+**Cambios:** al final del documento, en "Qué cambió y por qué" (revisiones 4, 3 y 2).
 
 ## 0. Objetivo y puerta
 
@@ -87,6 +87,7 @@ Con rentabilidades esperadas prudentes, el problema queda casi reducido a una so
 
 **Cómo se simula cada candidata** (si no, el riesgo sale subestimado):
 - **Con tu política real:** aportación mensual, una orden por aportación al ETF más alejado de su peso y sin ventas. Los pesos derivan con el mercado, y la caída se mide sobre la cartera que de verdad tendrías, no sobre una rebalanceada cada mes.
+- **Reequilibrio con venta (revisión 4):** si la renta variable supera su objetivo en más de 7,5 pp, se vende lo justo para volver al objetivo, pagando el IRPF que toque en la simulación. El diagnóstico previo (familia `fase1_diagnostico`) mostró que, sin ventas, un 60/40 llegó a tener un 69 % de renta variable a 10 años y un 72 % a 20: las aportaciones dejan de bastar cuando el patrimonio crece. El techo de la renta variable se vigila sobre el **peso real**, no sobre el objetivo.
 - **España no se optimiza:** la fija el titular (§2.7). Se simula con el 10 % de la renta variable, con sensibilidad al 0 % y al 15 %.
 - **El oro, al 10 % fijo** si no aparecen datos desde 1971 (decisión 4).
 
@@ -231,7 +232,7 @@ Esto pesa más que cualquier optimización:
 ## 8. Decisiones del titular
 
 0. **Cierre de la Fase 0 — decidido (2026-12-02):** hito 0.9 hecho y Fase 0 cerrada.
-1. **Límites exteriores:**
+1. **Límites exteriores — decidido (2026-12-02):** renta variable del moderado al 30-50 % en `config/risk_limits.yaml`.
    - **Propuesta:** los de los tres perfiles de §2.5. En el moderado, la renta variable pasa del 30-60 % actual al 30-50 %.
    - El resto se queda como en `config/risk_limits.yaml`: bonos 0-60 %, oro 0-15 %, liquidez 5-70 %.
    - La revisión 1 proponía un 20-90 %, que contradecía ese fichero y el perfil moderado de §15.1.1.
@@ -239,7 +240,7 @@ Esto pesa más que cualquier optimización:
 2. **Qué cuenta como "cumplir el −25 %":**
    - **Propuesta:** las dos condiciones de §2.3: estrés ≤ −25 % y probabilidad ≤ 5 % en 10 años.
    - El 10 % de la revisión 1 era demasiado permisivo para algo que se llama "límite".
-   - **Aclaración que necesito:** ¿el −25 % se refiere a la rentabilidad de la cartera (TWR, la medida estándar) o a tu patrimonio en euros? Con aportaciones, la caída en euros es menor. Propongo el TWR, que es la medida más exigente.
+   - **Decidido (2026-12-02): sobre la rentabilidad (TWR).** El diagnóstico previo mostró que en euros la caída parece 3-4 veces menor los primeros años (−6 % a −17 % frente a −28 % a −36 %), pero el colchón de las aportaciones desaparece al crecer el patrimonio (−28 % en euros en la historia completa). La caída en euros y frente a lo aportado se publican como información.
 3. **España — decidido (2026-12-02):**
    - Banda del 0-15 % de la renta variable, con objetivo del 10 %.
    - El titular fija el peso a partir de la recomendación trimestral de §2.7.
@@ -257,6 +258,15 @@ Esto pesa más que cualquier optimización:
 8. **Benchmark** (§14.5):
    - **Propuesta:** la mejor alternativa simple de §2.3 con tus mismas restricciones (banda de España incluida si se mantiene), neta de costes e impuestos.
    - Es el benchmark que pide §14 para que la comparación sea justa.
+
+## Qué cambió y por qué (revisión 4)
+
+| Revisión 3 | Revisión 4 | Motivo |
+|---|---|---|
+| Rebalanceo solo con aportaciones, sin ventas | Venta si la renta variable supera el objetivo en más de 7,5 pp, con IRPF simulado | Sin ventas, el 60/40 derivó al 69-72 % de renta variable (diagnóstico registrado) |
+| Techo sobre el objetivo | Techo sobre el peso real | La deriva hace que el riesgo real supere al del objetivo |
+| −25 %: medida por decidir | TWR | Decisión del titular con el diagnóstico |
+| Moderado 30-60 % | 30-50 % | Decisión del titular |
 
 ## Qué cambió y por qué (revisión 3, tras el hito 0.9)
 
