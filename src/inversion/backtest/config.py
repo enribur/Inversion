@@ -96,6 +96,12 @@ class CashInterest(FrozenModel):
     verificado: bool = False
 
 
+class ImpactSpec(FrozenModel):
+    y: float = Field(ge=0.0)
+    vol_diaria_min: float = Field(ge=0.0)
+    sesiones_vol: int = Field(ge=10)
+
+
 class CostConfig(FrozenModel):
     consultado: date
     tarifas: dict[str, TariffSpec]
@@ -103,6 +109,7 @@ class CostConfig(FrozenModel):
     spread_bp_por_tramo: tuple[SpreadTier, ...]
     spread_mult_volatilidad: Band
     slippage_bp: float
+    impacto: ImpactSpec
     itf: ItfSpec
     interes_liquidez: CashInterest
 

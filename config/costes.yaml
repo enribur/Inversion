@@ -25,6 +25,13 @@ spread_bp_por_tramo:
 # Multiplicador por volatilidad: vol(20 sesiones) / vol(250 sesiones), acotado. En crisis el spread se ensancha.
 spread_mult_volatilidad: {min: 1.0, max: 4.0}
 slippage_bp: 2          # subasta de cierre: poco deslizamiento
+# Impacto de mercado (hito 0.9): ley de la raíz cuadrada, impacto = y · σ_diaria · √(importe / negociado
+# diario). Supuestos fijos y declarados, no ajustados a resultados. σ con un mínimo: un ETF que negocia pocos
+# días tiene precios sin actualizar y su volatilidad medida sale baja.
+impacto:
+  y: 1.0
+  vol_diaria_min: 0.005
+  sesiones_vol: 60
 itf:
   rate: 0.002
   desde: "2021-01-16"

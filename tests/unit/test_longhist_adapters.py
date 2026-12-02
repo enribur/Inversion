@@ -97,6 +97,7 @@ def test_aqr_transform() -> None:
     # Fin de mayo + 270 días = 25-02-2027 (EST: 04:59 UTC del 26-02).
     assert may["known_at"].item() == datetime(2027, 2, 26, 4, 59, tzinfo=UTC)
     assert "bruta de costes" in may["quality_note"].item()
+    assert set(df["naturaleza"]) == {"estimacion"}  # backtest de investigación (hito 0.9)
 
 
 def test_shiller_month_parsing() -> None:
@@ -215,6 +216,7 @@ def test_bundesbank_month_end_curve() -> None:
     # Fin de mes + 5 días, 23:59 en Fráncfort (CET: 22:59 UTC).
     assert df["known_at"].to_list()[-1] == datetime(2026, 12, 5, 22, 59, tzinfo=UTC)
     assert set(df["tenor_months"]) == {24}
+    assert set(df["naturaleza"]) == {"estimacion"}  # cupón cero ajustado (hito 0.9)
 
 
 ITF_TEXT = """EJERCICIO NIF DENOMINACIÓN O RAZÓN SOCIAL ISIN VALOR DE CAPITALIZACIÓN
@@ -283,6 +285,7 @@ def test_bundesbank_money_market_rate_until_end() -> None:
     assert df["valid_from"].to_list() == [date(1972, 10, 31), date(1998, 12, 31)]
     assert df["rate_pct"].to_list() == [6.07, 3.14]
     assert set(df["rate_code"]) == {"DE_TAGESGELD"}
+    assert set(df["naturaleza"]) == {"hecho"}  # tipo observado, no ajustado
     # Conocido a fin de mes + 5 días: nunca antes de que acabe el mes que promedia.
     assert all(k.date() > v for k, v in zip(df["known_at"], df["valid_from"], strict=True))
     kinds = {type(x).__name__ for x in bundesbank_adapters("https://api")}

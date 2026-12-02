@@ -145,3 +145,47 @@ def test_french_history_revision_and_replay(engine: sa.Engine, tmp_path: Path) -
         conn.execute(sa.text("DELETE FROM quality_event"))
     replay_dataset(ADAPTER, engine=engine, store=store)
     assert_frame_equal(_rows(engine).drop("raw_file_id"), original)
+
+
+def test_reclassify_naturaleza_keeps_history_and_loader_detects_changes(
+    engine: sa.Engine, tmp_path: Path
+) -> None:
+    """Hito 0.9: la reclasificación escribe versiones nuevas fechadas hoy (sin UPDATE), es
+    idempotente, y el cargador trata un cambio de naturaleza como corrección."""
+    from inversion.core.enums import Naturaleza
+    from inversion.ingest.load import reclassify_naturaleza
+
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM long_history_series"))
+    store = RawStore(tmp_path / "raw")
+    _ingest(engine, store, V1, T1)
+    before = _rows(engine).height
+    t_re = datetime(2027, 3, 1, 12, 0, tzinfo=UTC)
+    flt = {"series_code": "FF_US_MKTRF"}
+
+    def reclassify() -> int:
+        with engine.begin() as conn:
+            return reclassify_naturaleza(
+                conn, "long_history_series", flt, Naturaleza.ESTIMACION, as_of=t_re, reason="t"
+            )
+
+    assert reclassify() == 2
+    assert reclassify() == 0  # idempotente
+    assert _rows(engine).height == before + 2  # versiones nuevas, ninguna borrada
+    reader = SqlPitReader(engine, metadata)
+
+    def nat(as_of: datetime) -> set[str]:
+        return set(reader.read("long_history_series", as_of, filters=flt)["naturaleza"])
+
+    assert nat(datetime(2027, 2, 1, tzinfo=UTC)) == {"hecho"}  # antes no se sabía
+    assert nat(t_re) == {"estimacion"}
+    old = reader.read("long_history_series", datetime(2027, 2, 1, tzinfo=UTC), filters=flt)
+    new = reader.read("long_history_series", t_re, filters=flt)
+    cols = ["valid_from", "value", "quality_flag"]
+    assert_frame_equal(old.select(cols).sort("valid_from"), new.select(cols).sort("valid_from"))
+
+    # El adaptador de French sigue diciendo `hecho`: el cargador lo ve como corrección.
+    later = datetime(2027, 4, 1, 12, 0, tzinfo=UTC)
+    res = _ingest(engine, store, V1, later)
+    assert res.corrections == 2
+    assert nat(later) == {"hecho"}

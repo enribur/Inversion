@@ -25,6 +25,7 @@ from inversion.backtest.orders import Order, risk_check
 from inversion.backtest.synthetic import etf, flat_bars, pit_reader, simple_costs, weekdays
 from inversion.backtest.tax import TaxBook
 from inversion.pit.api import PitView
+from inversion.validation.tracking import SinRegistro
 
 TAX = load_tax()
 DELIST = load_delisting()
@@ -59,7 +60,9 @@ def run(market: Market, strategy: object, **kw: object) -> BacktestResult:
         "rebalance_band": 0.0,
     }
     cfg = BacktestConfig.model_validate({**base, **kw})
-    return run_backtest(cfg, strategy, market, pit_reader(market), COSTS, TAX, DELIST)  # type: ignore[arg-type]
+    return run_backtest(
+        cfg, strategy, market, pit_reader(market), COSTS, TAX, DELIST, tracker=SinRegistro("test")
+    )  # type: ignore[arg-type]
 
 
 def stepped(days: list[date], changes: dict[date, float], start: float) -> dict[date, Bar]:

@@ -76,7 +76,7 @@ def etf(
 
 
 def simple_costs(spread_bp: float = 10.0, min_eur: float = 3.0) -> CostConfig:
-    """Costes con números redondos para calcular a mano: un único tramo de spread y sin slippage."""
+    """Costes redondos para calcular a mano: un tramo de spread, sin slippage ni impacto."""
     return CostConfig.model_validate(
         {
             "consultado": "2026-12-02",
@@ -88,6 +88,7 @@ def simple_costs(spread_bp: float = 10.0, min_eur: float = 3.0) -> CostConfig:
             "spread_bp_por_tramo": [{"min_negociado_eur": 0, "bp": spread_bp}],
             "spread_mult_volatilidad": {"min": 1.0, "max": 1.0},
             "slippage_bp": 0,
+            "impacto": {"y": 0.0, "vol_diaria_min": 0.0, "sesiones_vol": 60},  # sin impacto
             "itf": {"rate": 0.002, "desde": "2021-01-16"},
             "interes_liquidez": {
                 "umbral_eur": 10000,

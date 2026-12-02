@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import copy
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
-from typing import Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from inversion.backtest.config import (
     BacktestConfig,
@@ -39,6 +39,9 @@ from inversion.backtest.market import Market, normalize_currency
 from inversion.backtest.orders import Order, Veto, make_orders, risk_check
 from inversion.backtest.tax import TaxBook, YearTax
 from inversion.pit.api import PitReader, PitView, make_view
+
+if TYPE_CHECKING:
+    from inversion.validation.tracking import Tracker
 
 DECISION_TIME = time(23, 0)
 FORCED = "venta forzosa (liquidez negativa)"
@@ -140,7 +143,13 @@ class _State:
     contributed_today: float = 0.0
     set_aside: float = 0.0
     costs: dict[str, float] = field(
-        default_factory=lambda: {"comision": 0.0, "spread_slippage": 0.0, "divisa": 0.0, "itf": 0.0}
+        default_factory=lambda: {
+            "comision": 0.0,
+            "spread_slippage": 0.0,
+            "impacto": 0.0,
+            "divisa": 0.0,
+            "itf": 0.0,
+        }
     )
     unpaid_tax: dict[int, float] = field(default_factory=dict)
 
@@ -205,7 +214,17 @@ def run_backtest(
     costs: CostConfig,
     tax: TaxConfig,
     delisting: DelistingConfig,
+    *,
+    tracker: Tracker,
+    configuracion: str | None = None,
+    variante: str | None = None,
+    params: Mapping[str, Any] | None = None,
 ) -> BacktestResult:
+    """Backtest diario. `tracker` es obligatorio (hito 0.9): cada ejecución se registra como
+    ensayo (`MlflowTracker`) o declara por qué no (`SinRegistro`, solo tests). `configuracion`
+    identifica el ensayo (por defecto, la estrategia); `variante` es una sensibilidad que no suma
+    intentos.
+    """
     st = _State()
     book = TaxBook(tax, other_income=cfg.other_savings_income)
     pending: list[Order] = []
@@ -226,16 +245,25 @@ def run_backtest(
     def held() -> list[int]:
         return [i for i, lots in book.lots.items() if lots and book.qty(i) > 1e-12]
 
+    no_volume_warned: set[int] = set()
+
     def record_costs(c: TradeCosts) -> None:
         st.costs["comision"] += c.commission
         st.costs["spread_slippage"] += c.spread_slippage
+        st.costs["impacto"] += c.impact
         st.costs["divisa"] += c.fx
         st.costs["itf"] += c.itf
 
     def costs_for(iid: int, day: date, side: int, qty: float, ref: float) -> TradeCosts:
         if not cfg.costs:
             return TradeCosts(0.0, 0.0, 0.0, 0.0, ref)
-        return trade_costs(costs, market, cfg.tariff, iid, day, side, qty, ref, cfg.cost_multiplier)
+        c = trade_costs(costs, market, cfg.tariff, iid, day, side, qty, ref, cfg.cost_multiplier)
+        if c.sin_negociado and iid not in no_volume_warned:
+            no_volume_warned.add(iid)
+            warnings.append(
+                f"{day}: {iid} sin negociado conocido: spread del tramo más caro y sin impacto"
+            )
+        return c
 
     def receive(policy: IncomePolicy, amount: float) -> None:
         """Dividendo o interés neto de retención, según la política elegida."""
@@ -489,7 +517,7 @@ def run_backtest(
             latent += res.payable
             assumed_rules |= res.assumed_rules
         latent += book.liquidation_tax(end, values_end)
-    return BacktestResult(
+    result = BacktestResult(
         config=cfg,
         strategy=strategy.name,
         records=records,
@@ -502,3 +530,11 @@ def run_backtest(
         tax_rules_assumed=assumed_rules,
         costs_breakdown=dict(st.costs),
     )
+    tracker.record(
+        result,
+        market,
+        configuracion=configuracion or strategy.name,
+        variante=variante,
+        params=params or {},
+    )
+    return result

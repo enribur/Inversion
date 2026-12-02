@@ -143,7 +143,7 @@ def test_ingest_idempotent_corrections_and_replay(engine: sa.Engine, tmp_path: P
         )
         manifest = list(iter_raw_files(conn, provider="ecb", dataset="fx_EURUSD"))
     assert [e["check_name"] for e in events] == ["correccion_fuente"]
-    assert events[0]["detail"]["anterior"] == {"rate": 1.101}
+    assert events[0]["detail"]["anterior"] == {"rate": 1.101, "naturaleza": "hecho"}
     assert len(manifest) == 3  # una fila por descarga...
     assert len(list((tmp_path / "raw").rglob("*.zst"))) == 2  # ...pero ficheros por contenido
 

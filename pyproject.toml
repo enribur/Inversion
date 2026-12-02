@@ -26,6 +26,8 @@ dependencies = [
     "xlrd>=2.0.2",
     "pypdf>=7.2.0",
     "mlflow-skinny>=2.19,<3",
+    "scipy>=1.14",
+    "scikit-learn>=1.5",
 ]
 
 [dependency-groups]
@@ -64,7 +66,7 @@ packages = ["inversion"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pandera.*", "duckdb.*"]
+module = ["pandera.*", "duckdb.*", "scipy.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -19,11 +19,12 @@ from inversion.backtest.config import BacktestConfig, OrderPolicy, load_delistin
 from inversion.backtest.engine import (
     BacktestResult,
     FixedWeights,
-    first_session_of_month,
     run_backtest,
 )
 from inversion.backtest.market import Bar, Market
 from inversion.backtest.synthetic import etf, pit_reader, simple_costs, weekdays
+from inversion.reference.reconcile import vectorbt_nav
+from inversion.validation.tracking import SinRegistro
 
 vbt = pytest.importorskip("vectorbt")
 
@@ -53,41 +54,12 @@ def ours(
         simple_costs(),
         load_tax(),
         load_delisting(),
+        tracker=SinRegistro("test: el registro va en inversion.reference.reconcile"),
     )  # type: ignore[arg-type]
 
 
 def theirs(market: Market, weights: dict[int, float], start: date, end: date) -> pd.Series:
-    days = market.sessions(start, end)
-    close = pd.DataFrame(
-        {
-            i: [
-                market.last_valid(i, d)[1] if market.last_valid(i, d) else float("nan")
-                for d in days
-            ]
-            for i in weights
-        },
-        index=pd.DatetimeIndex(days),
-    )
-    size = pd.DataFrame(float("nan"), index=close.index, columns=close.columns)
-    prev = None
-    for n, d in enumerate(days):
-        if first_session_of_month(d, prev) and n + 1 < len(days):
-            for i, w in weights.items():
-                # ejecución al cierre de la sesión siguiente
-                size.iloc[n + 1, size.columns.get_loc(i)] = w
-        prev = d
-    pf = vbt.Portfolio.from_orders(
-        close,
-        size=size,
-        size_type="targetpercent",
-        group_by=True,
-        cash_sharing=True,
-        call_seq="auto",
-        init_cash=10_000,
-        fees=0.0,
-        freq="1D",
-    )
-    return pf.value()
+    return vectorbt_nav(market, weights, start, end, init_cash=10_000)
 
 
 def replay_in_vectorbt(market: Market, result: BacktestResult, ids: list[int]) -> pd.Series:

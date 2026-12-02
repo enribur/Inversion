@@ -320,6 +320,30 @@ quality_event = sa.Table(
     sa.Column("raw_file_id", sa.BigInteger, sa.ForeignKey("raw_file.id"), nullable=True),
 )
 
+# Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
+# TRUNCATE (migración 0007): el contador de intentos no puede bajar.
+trial_ledger = sa.Table(
+    "trial_ledger",
+    metadata,
+    # Integer en SQLite (tests en memoria): SQLite solo autoincrementa INTEGER PRIMARY KEY.
+    sa.Column(
+        "id",
+        sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    ),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Column("familia", sa.String(64), nullable=False),
+    sa.Column("configuracion", sa.String(256), nullable=False),
+    sa.Column("variante", sa.String(128), nullable=True),  # sensibilidad: no suma intentos
+    sa.Column("borrador", sa.Boolean, nullable=False),  # código sin commitear: cuenta, no decide
+    sa.Column("git_sha", sa.String(64), nullable=False),
+    sa.Column("git_diff_sha256", sa.String(64), nullable=False),
+    sa.Column("mlflow_run_id", sa.String(64), nullable=True),
+    sa.Column("datos", sa.String(128), nullable=False),
+    sa.Index("ix_trial_ledger_familia", "familia"),
+)
+
 # Tablas que deben convertirse en hypertables de TimescaleDB si la extensión está disponible.
 HYPERTABLES: tuple[
     str, ...

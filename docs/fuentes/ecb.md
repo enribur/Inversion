@@ -36,3 +36,7 @@ como `estimacion`, con el estado en `quality_note`.
 - Las horas de publicación vienen de la documentación pública del BCE. El margen de 1 h cubre retrasos normales.
   Una republicación posterior queda registrada como corrección, con su propio `known_at`.
 - La ingesta incremental vuelve a pedir los últimos 15 días (`correction_window_days`) para detectar revisiones.
+
+## Naturaleza (hito 0.9, 2026-12-02)
+
+Las curvas `EA_ALL` y `EA_AAA` se cargan como `estimacion`, aunque `OBS_STATUS` sea "A". Son estadística oficial, pero cada rendimiento sale de un ajuste Svensson y no de un precio negociado. Los tipos (€STR, EONIA) y los cambios siguen como `hecho`. Lo cargado antes se reclasificó con versiones nuevas fechadas el 2026-12-02 (`inversion.ingest.reclassify`), sin UPDATE: una consulta con fecha anterior sigue viendo `hecho`.

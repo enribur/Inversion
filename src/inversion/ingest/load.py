@@ -142,7 +142,10 @@ def load_bitemporal(
     _validate(table_name, df, keys, values)
     table = metadata.tables[table_name]
     conn.execute(sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"load:{table_name}"))))
-    existing = _latest_versions(conn, table, keys, values, df)
+    # La naturaleza también se compara (hito 0.9): pasar de `hecho` a `estimacion` es una corrección
+    # con versión nueva, no un dato sin cambios.
+    compared = [*values, "naturaleza"]
+    existing = _latest_versions(conn, table, keys, compared, df)
 
     optional = [
         c
@@ -161,7 +164,7 @@ def load_bitemporal(
         if prev is None:
             record["known_at"] = min(rule_known_at, fetched_at)
             new += 1
-        elif all(_same(row[c], prev[c]) for c in values):
+        elif all(_same(row[c], prev[c]) for c in compared):
             unchanged += 1
             continue
         else:
@@ -176,8 +179,8 @@ def load_bitemporal(
                     "severity": "info",
                     "detail": {
                         "entidad": {k: str(v) for k, v in zip(keys, key, strict=True)},
-                        "anterior": {c: _jsonable(prev[c]) for c in values},
-                        "nuevo": {c: _jsonable(row[c]) for c in values},
+                        "anterior": {c: _jsonable(prev[c]) for c in compared},
+                        "nuevo": {c: _jsonable(row[c]) for c in compared},
                         "known_at_anterior": prev_known_at.isoformat(),
                     },
                     "raw_file_id": raw_file_id,
@@ -281,3 +284,62 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.astimezone(UTC).isoformat()
     return str(value)
+
+
+def reclassify_naturaleza(
+    conn: sa.Connection,
+    table_name: str,
+    filters: dict[str, Any],
+    naturaleza: Naturaleza,
+    *,
+    as_of: datetime,
+    reason: str,
+) -> int:
+    """Escribe una versión nueva, con otra naturaleza, de la última versión de cada dato (hito 0.9).
+
+    Sin UPDATE: la historia conserva lo que figuraba antes. `known_at` es el momento de la
+    reclasificación (nunca la fecha de descarga original: eso fecharía en el pasado algo que se
+    supo hoy). Copia los demás campos tal cual (valores, calidad, nota, raw_file_id). Devuelve las
+    filas reclasificadas; repetirla no hace nada.
+    """
+    spec = get_spec(table_name)
+    keys = list(spec.entity_keys)
+    as_of = ensure_utc(as_of)
+    table = metadata.tables[table_name]
+    conn.execute(sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"load:{table_name}"))))
+    cols = [c for c in table.c if c.name not in ("id", "ingested_at")]
+    rn = (
+        sa.func.row_number()
+        .over(partition_by=[table.c[k] for k in keys], order_by=table.c.known_at.desc())
+        .label("rn")
+    )
+    inner = sa.select(*cols, rn).where(*[table.c[k] == v for k, v in filters.items()]).subquery()
+    stmt = sa.select(*[inner.c[c.name] for c in cols]).where(
+        inner.c.rn == 1, inner.c.naturaleza != naturaleza.value
+    )
+    to_insert, events = [], []
+    for row in conn.execute(stmt).mappings():
+        record = dict(row)
+        prev_known_at = ensure_utc(record["known_at"])
+        record.update(naturaleza=naturaleza.value, known_at=max(as_of, prev_known_at + EPSILON))
+        to_insert.append(record)
+        events.append(
+            {
+                "detected_at": as_of,
+                "table_name": table_name,
+                "check_name": "reclasificacion_naturaleza",
+                "severity": "info",
+                "detail": {
+                    "entidad": {k: str(row[k]) for k in keys},
+                    "anterior": row["naturaleza"],
+                    "nueva": naturaleza.value,
+                    "motivo": reason,
+                    "known_at_anterior": prev_known_at.isoformat(),
+                },
+                "raw_file_id": row.get("raw_file_id"),
+            }
+        )
+    if to_insert:
+        conn.execute(table.insert(), to_insert)
+        conn.execute(quality_event.insert(), events)
+    return len(to_insert)

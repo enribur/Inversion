@@ -132,6 +132,21 @@ class Market:
         sv = statistics.pstdev(rets[-short:])
         return sv / lv if lv > 0 else None
 
+    def daily_vol(self, iid: int, day: date, n: int = 60) -> float | None:
+        """Desviación típica de las rentabilidades logarítmicas de las n sesiones válidas previas
+        (ajustadas por splits). Sin historia suficiente (< 20 rentabilidades), None."""
+        ds = self._valid.get(iid, [])
+        i = bisect.bisect_left(ds, day)
+        window = ds[max(0, i - n - 1) : i]
+        splits = self.splits.get(iid, {})
+        rets = []
+        for d0, d1 in itertools.pairwise(window):
+            a, b = self.bars[iid][d0].close, self.bars[iid][d1].close
+            ratio = math.prod(r for d, r in splits.items() if d0 < d <= d1)
+            if a > 0 and b > 0:
+                rets.append(math.log(b * ratio / a))
+        return statistics.pstdev(rets) if len(rets) >= 20 else None
+
     # --- Eventos ---------------------------------------------------------------------------------
 
     def events_between(

@@ -2,8 +2,11 @@
 
 Convención: los pesos de un mes se deciden con las rentabilidades hasta el mes anterior y se aplican
 a las del mes (decisión al cierre de mes, sin datos posteriores). Entre rebalanceos, los pesos
-derivan con los precios. Rentabilidades de las clases ya netas del lastre de `config/empalmes.yaml`;
-sin costes de negociación ni impuestos (la escala del IRPF anterior a 2015 sería un supuesto).
+derivan con los precios. Rentabilidades de las clases ya netas del lastre de `config/empalmes.yaml`
+(TER). Costes de negociación (hito 0.9): `COST_BP` por unidad negociada en cada clase, con las
+tarifas de hoy aplicadas a todo el histórico (supuesto declarado: entre 1972 y 2000 negociar costaba
+más; la historia larga mide el riesgo del inversor de hoy). Sin impuestos (la escala del IRPF
+anterior a 2015 sería un supuesto).
 """
 
 from __future__ import annotations
@@ -18,6 +21,8 @@ import pandas as pd
 from inversion.reference import rules
 
 COLUMNS = ("rv", "bonos", "oro", "cash")
+# Coste por unidad negociada (pb), fijo y declarado (docs/plan_hito_0_9.md §6). La liquidez no paga.
+COST_BP = {"rv": 10.0, "bonos": 10.0, "oro": 20.0}
 # (rentabilidades, índice del mes) → pesos; None = sin datos suficientes; {} = todo en liquidez
 WeightFn = Callable[[pd.DataFrame, int], dict[str, float] | None]
 
@@ -25,9 +30,10 @@ WeightFn = Callable[[pd.DataFrame, int], dict[str, float] | None]
 @dataclass(frozen=True)
 class MonthlyRun:
     name: str
-    returns: pd.Series  # rentabilidad mensual de la cartera
+    returns: pd.Series  # rentabilidad mensual de la cartera, bruta de costes de negociación
     weights: pd.DataFrame  # pesos al inicio de cada mes (tras rebalancear o derivar)
     turnover: float  # rotación anual media (Σ|Δpeso| / 2, liquidez incluida, sin la compra inicial)
+    net_returns: pd.Series  # neta de costes de negociación (COST_BP), compra inicial incluida
 
 
 def _fixed(weights: dict[str, float]) -> WeightFn:
@@ -74,6 +80,7 @@ def run(df: pd.DataFrame, name: str) -> MonthlyRun:
     complete = df[list(needed)].notna().all(axis=1)
     df = df.loc[: complete[complete].index.max()]  # hasta el último mes con todos los datos
     rets, rows, turnover, start = [], [], 0.0, None
+    net: list[tuple[pd.Timestamp, float]] = []
     current: dict[str, float] = {}
     for i, month in enumerate(df.index):
         row = df.iloc[i]
@@ -89,23 +96,35 @@ def run(df: pd.DataFrame, name: str) -> MonthlyRun:
                     continue  # todavía sin historia suficiente
                 raise ValueError(f"{name}: sin datos para decidir en {month}")
             target = decided
+            cost = sum(
+                abs(target.get(k, 0) - current.get(k, 0)) * COST_BP[k] / 10_000 for k in rules.RISKY
+            )
             if start is not None:  # la compra inicial no es rotación (auditoría 2026-12-02)
                 legs = [abs(target.get(k, 0) - current.get(k, 0)) for k in rules.RISKY]
                 cash_leg = abs(sum(current.values()) - sum(target.values()))  # pata de liquidez
                 turnover += (sum(legs) + cash_leg) / 2
             current = target
             start = start or month
+        else:
+            cost = 0.0
         cash_w = 1 - sum(current.values())
         cash_r = float(row["cash"]) if not math.isnan(row["cash"]) else 0.0
         if cash_w > 1e-12 and math.isnan(row["cash"]) and needed_cash:
             raise ValueError(f"{name}: sin liquidez en {month}")
         r = sum(w * float(row[k]) for k, w in current.items()) + cash_w * cash_r
         rets.append((month, r))
+        net.append((month, (1 + r) * (1 - cost) - 1))
         rows.append({"month": month, **{k: current.get(k, 0.0) for k in rules.RISKY}})
         current = {k: w * (1 + float(row[k])) / (1 + r) for k, w in current.items()}
     s = pd.Series(dict(rets), name=name)
     years = len(s) / 12
-    return MonthlyRun(name, s, pd.DataFrame(rows).set_index("month"), turnover / years)
+    return MonthlyRun(
+        name,
+        s,
+        pd.DataFrame(rows).set_index("month"),
+        turnover / years,
+        pd.Series(dict(net), name=name),
+    )
 
 
 @dataclass(frozen=True)

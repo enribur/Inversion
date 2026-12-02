@@ -31,7 +31,7 @@ from inversion.backtest.config import (
 from inversion.backtest.data import load_market, symbol_ids
 from inversion.backtest.engine import BacktestResult, decision_as_of, run_backtest
 from inversion.backtest.market import Market
-from inversion.backtest.results import log_to_mlflow, metrics, require_clean_tree
+from inversion.backtest.results import metrics, require_clean_tree
 from inversion.core.config import REPO_ROOT
 from inversion.db.schema import metadata
 from inversion.pit.api import SqlPitReader, make_view
@@ -40,6 +40,8 @@ from inversion.reference.strategies import all_strategies
 from inversion.splice.build import build_class, load_splice_config
 from inversion.splice.report import blocked_sessions, instrument_ids
 from inversion.splice.sources import eur_cash_monthly
+from inversion.validation import overfit
+from inversion.validation.tracking import MlflowTracker, count_trials, ledger_vs_mlflow
 
 EXPERIMENT = "fase0_referencia"
 SYMBOLS = {"rv": "EUNL.XETRA", "bonos": "SXRP.XETRA", "oro": "4GLD.XETRA"}
@@ -144,8 +146,7 @@ def run_daily(
     market: Market,
     reader: SqlPitReader,
     ids: dict[str, int],
-    tracking: str,
-    snapshot: str,
+    tracker: MlflowTracker,
     closes: pd.DataFrame,
     rates: pd.Series,
 ) -> tuple[list[DailyOutcome], list[tuple[str, str, dict[str, float]]]]:
@@ -164,10 +165,10 @@ def run_daily(
             costs=False,
             taxes=False,
         )
-        res = run_backtest(cfg, strat, market, reader, validation_costs(), tax, delisting)
-        log_to_mlflow(
-            res, market, EXPERIMENT, tracking, snapshot, {"prueba": "validacion_sin_costes"}
-        )
+        res = run_backtest(
+            cfg, strat, market, reader, validation_costs(), tax, delisting,
+            tracker=tracker, variante="validacion_sin_costes",
+        )  # fmt: skip
         ind_nav, ind_w, ind_x = independent.run(
             closes, rates, strat.name, DAILY_START, DAILY_END, VALIDATION_CAPITAL
         )
@@ -223,8 +224,9 @@ def run_daily(
         ]
         for label, kw in variants:
             cfg = BacktestConfig(start=DAILY_START, end=DAILY_END, **kw)  # type: ignore[arg-type]
-            r = run_backtest(cfg, strat, market, reader, costs, tax, delisting)
-            log_to_mlflow(r, market, EXPERIMENT, tracking, snapshot, {"prueba": label})
+            r = run_backtest(
+                cfg, strat, market, reader, costs, tax, delisting, tracker=tracker, variante=label
+            )
             extra.append((strat.name, label, metrics(r, market)))
     return outcomes, extra
 
@@ -232,35 +234,72 @@ def run_daily(
 def log_long_history(
     runs: dict[str, longrun.MonthlyRun],
     summaries: dict[str, longrun.Summary],
-    tracking: str,
-    snapshot: str,
+    net: dict[str, longrun.Summary],
+    tracker: MlflowTracker,
 ) -> None:
-    import mlflow
-
-    from inversion.backtest.results import git_sha
-
-    mlflow.set_tracking_uri(tracking)
-    mlflow.set_experiment(EXPERIMENT)
     for name, s in summaries.items():
-        with mlflow.start_run(run_name=f"{name}_historia_larga"):
-            mlflow.log_params(
-                {
-                    "estrategia": name,
-                    "prueba": "historia_larga_mensual",
-                    "inicio": s.start,
-                    "fin": s.end,
-                }
-            )
-            mlflow.set_tags({"git_sha": git_sha(), "datos": snapshot})
-            mlflow.log_metrics(
-                {
-                    "cagr": s.cagr,
-                    "volatilidad": s.vol,
-                    "max_drawdown": s.max_dd,
-                    "sharpe": s.sharpe,
-                    "rotacion_anual": runs[name].turnover,
-                }
-            )
+        tracker.record_series(
+            configuracion=name,
+            variante="historia_larga_mensual",
+            params={
+                "estrategia": name,
+                "inicio": s.start,
+                "fin": s.end,
+                "coste_pb": longrun.COST_BP,
+            },
+            metrics={
+                "cagr": s.cagr,
+                "cagr_neta_costes": net[name].cagr,
+                "volatilidad": s.vol,
+                "max_drawdown": s.max_dd,
+                "sharpe": s.sharpe,
+                "rotacion_anual": runs[name].turnover,
+            },
+            returns=runs[name].net_returns,
+        )
+
+
+@dataclass(frozen=True)
+class Deflation:
+    best: str
+    sharpe: float
+    start: str
+    end: str
+    months: int
+    n_raw: int
+    n_eff: int
+    psr: float
+    dsr_raw: float
+    dsr_eff: float
+    pbo: float | None
+
+
+def family_deflation(
+    runs: dict[str, longrun.MonthlyRun], df: pd.DataFrame, n_trials: int
+) -> Deflation:
+    """Deflated Sharpe y PBO de la familia sobre la historia larga neta, en exceso de liquidez."""
+    ex = pd.DataFrame({n: runs[n].net_returns for n in NAMES}).dropna()
+    ex = ex.sub(df["cash"].reindex(ex.index), axis=0).dropna()
+    r = ex.to_numpy(dtype=float)
+    srs = {n: overfit.sharpe(ex[n].to_numpy(dtype=float)) for n in ex.columns}
+    best = max(srs, key=lambda n: srs[n])
+    eff = overfit.effective_trials(r)
+    raw_var = float(np.var(list(srs.values()), ddof=1))
+    eff_var = overfit.cluster_sharpe_variance(r, eff.labels) if eff.n > 1 else raw_var
+    b = ex[best].to_numpy(dtype=float)
+    return Deflation(
+        best=best,
+        sharpe=srs[best],
+        start=ex.index[0].strftime("%Y-%m"),
+        end=ex.index[-1].strftime("%Y-%m"),
+        months=len(ex),
+        n_raw=max(n_trials, len(srs)),
+        n_eff=eff.n,
+        psr=overfit.probabilistic_sharpe(b),
+        dsr_raw=overfit.deflated_sharpe(b, max(n_trials, len(srs)), raw_var),
+        dsr_eff=overfit.deflated_sharpe(b, eff.n, eff_var),
+        pbo=overfit.pbo(r),
+    )
 
 
 def pct(x: float) -> str:
@@ -278,6 +317,10 @@ def render(
     outcomes: list[DailyOutcome],
     extra: list[tuple[str, str, dict[str, float]]],
     published: list[tuple[str, int, float, float]],
+    net: dict[str, longrun.Summary],
+    trials: int,
+    gaps: tuple[set[str], set[str]],
+    deflation: Deflation,
 ) -> str:
     L = [
         f"# Estrategias de referencia (hito 0.8, {as_of.date().isoformat()})",
@@ -323,20 +366,26 @@ def render(
         )
     L += [
         "",
-        "## 2. Historia larga (mensual, cálculo vectorizado, sin costes de negociación ni impuestos)",
+        "## 2. Historia larga (mensual, cálculo vectorizado, sin impuestos)",
         "",
         "Clases empalmadas (`config/empalmes.yaml`, netas del lastre anual del ETF) y liquidez en EUR",
         "(dinero a un día en Fráncfort hasta 1998, **supuesto**; EONIA y €STR después). Inicio de cada",
         "estrategia: primer mes con todos sus datos y la historia que piden sus reglas.",
         "",
-        "| Estrategia | Periodo | CAGR | Volatilidad | Caída máxima | Sharpe | Peor año | Rotación anual |",
-        "|---|---|---:|---:|---:|---:|---|---:|",
+        "| Estrategia | Periodo | CAGR | CAGR neta de costes | Volatilidad | Caída máxima | Sharpe | Peor año | Rotación anual |",
+        "|---|---|---:|---:|---:|---:|---:|---|---:|",
     ]
     for name, s in summaries.items():
         L.append(
-            f"| {name} | {s.start} a {s.end} | {pct(s.cagr)} | {pct(s.vol)} | {pct(s.max_dd)} | "
+            f"| {name} | {s.start} a {s.end} | {pct(s.cagr)} | {pct(net[name].cagr)} | {pct(s.vol)} | {pct(s.max_dd)} | "
             f"{s.sharpe:.2f} | {s.worst_year[0]} ({pct(s.worst_year[1])}) | {pct(runs[name].turnover)} |"
         )
+    L += [
+        "",
+        "Costes de negociación de la historia larga (hito 0.9): "
+        + ", ".join(f"{k} {v:g} pb" for k, v in longrun.COST_BP.items())
+        + " por unidad negociada, compra inicial incluida; tarifas de hoy aplicadas a todo el histórico.",
+    ]
     first_etf = max(d for d in launches.values() if d)
     L += [
         "",
@@ -398,6 +447,31 @@ def render(
             f"| {name} | {label} | {pct(k['twr_anual'])} | {pct(k.get('mwr_anual_neto_impuestos', float('nan')))} | "
             f"{pct(k['max_drawdown'])} | {k['costes_totales']:.0f} € | {k['operaciones']:.0f} |"
         )
+    only_mlflow, only_ledger = gaps
+    d = deflation
+    pbo_txt = "no calculable" if d.pbo is None else f"{d.pbo:.2f}"
+    L += [
+        "",
+        "## 4b. Registro de ensayos y sobreajuste (hito 0.9)",
+        "",
+        f"Familia `{EXPERIMENT}`: **{trials} configuraciones distintas** en el registro de ensayos"
+        " (solo altas; borradores incluidos; las variantes de sensibilidad y las repeticiones no suman)."
+        f" Coherencia con MLflow, contando runs borrados: {len(only_mlflow)} runs de MLflow fuera del"
+        f" registro y {len(only_ledger)} del registro fuera de MLflow.",
+        "",
+        "Ninguna estrategia de esta familia se elige: estas cifras solo prueban que la cadena funciona."
+        f" Serie: historia larga mensual neta de costes, en exceso sobre la liquidez, {d.start} a {d.end}"
+        f" ({d.months} meses, periodo común a las cuatro).",
+        "",
+        "| Medida | Valor |",
+        "|---|---:|",
+        f"| Mejor Sharpe mensual (de {d.best}) | {d.sharpe:.3f} ({d.sharpe * 12**0.5:.2f} anualizado) |",
+        f"| Intentos: bruto / efectivo (agrupación por correlación) | {d.n_raw} / {d.n_eff} |",
+        f"| Sharpe probabilístico (frente a 0) | {d.psr:.3f} |",
+        f"| Deflated Sharpe con N bruto | {d.dsr_raw:.3f} |",
+        f"| Deflated Sharpe con N efectivo | {d.dsr_eff:.3f} |",
+        f"| PBO (CSCV, 16 bloques) | {pbo_txt} |",
+    ]
     L += ["", "## 5. Notas", ""]
     return "\n".join(L) + "\n"
 
@@ -418,15 +492,19 @@ def main() -> Path:
         n: longrun.summary(runs[n].returns[runs[n].returns.index >= first_etf], df["cash"])
         for n in NAMES
     }
+    net = {n: longrun.summary(runs[n].net_returns, df["cash"]) for n in NAMES}
     checks = longrun.behaviour_checks(runs, df)
-    log_long_history(runs, summaries, tracking, snapshot)
+    tracker = MlflowTracker(tracking, engine, EXPERIMENT, snapshot)
+    log_long_history(runs, summaries, net, tracker)
 
     ids = symbol_ids(engine, list(SYMBOLS.values()))
     cls_ids = {k: ids[s] for k, s in SYMBOLS.items()}
     market = load_market(engine, list(cls_ids.values()), date(2009, 1, 1), DAILY_END)
     with engine.connect() as conn:
         closes, rates = independent.load_closes(conn, cls_ids, date(2009, 1, 1), DAILY_END)
-    outcomes, extra = run_daily(market, reader, cls_ids, tracking, snapshot, closes, rates)
+    outcomes, extra = run_daily(market, reader, cls_ids, tracker, closes, rates)
+    trials = count_trials(engine, EXPERIMENT)
+    gaps = ledger_vs_mlflow(engine, tracking, EXPERIMENT)
 
     out = REPO_ROOT / "docs" / "calidad" / f"{as_of.date().isoformat()}_referencia.md"
     manual = ""
@@ -446,6 +524,10 @@ def main() -> Path:
             outcomes,
             extra,
             published_comparison(df),
+            net,
+            trials,
+            gaps,
+            family_deflation(runs, df, trials),
         )
         + manual
     )

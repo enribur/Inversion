@@ -113,7 +113,7 @@ class BundesbankCurveAdapter:
                     "valid_from": end,
                     "yield_pct": value,
                     "known_at": BUNDESBANK_RULE.known_at(end),
-                    "naturaleza": Naturaleza.HECHO.value,
+                    "naturaleza": Naturaleza.ESTIMACION.value,  # cupón cero de un ajuste Svensson
                     "quality_flag": QualityFlag.PIT_APROXIMADO.value,
                     "quality_note": f"{NOTE}; {HISTORY_NOTE}",
                     "source": PROVIDER,

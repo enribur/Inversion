@@ -50,3 +50,7 @@ Tests: `tests/lookahead/test_known_at_rules.py` (retrasos observados) y `tests/i
 
 `src/inversion/splice/` y `config/empalmes.yaml`. Informe: `uv run python -m inversion.splice.report` →
 `docs/calidad/<fecha>_empalmes.md`.
+
+## Naturaleza (hito 0.9, 2026-12-02)
+
+Las series `AQR_TSMOM*` se cargan como `estimacion`: son el resultado de un backtest de investigación (bruto de costes), no rentabilidades de una cartera real. Lo cargado antes se reclasificó con versiones nuevas fechadas el 2026-12-02, sin UPDATE.

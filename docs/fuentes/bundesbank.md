@@ -23,3 +23,7 @@ Fráncfort, 1959-12 a 2012-05. Se carga hasta 1998-12 como `risk_free_rate` (`DE
 `valid_from` = fin de mes y `known_at` = fin de mes + 5 días (`pit_aproximado`). Es la liquidez en DEM/EUR antes
 del EONIA (enero de 1999: 3,14 % en las dos). No es un tipo oficial ni invertible por un particular: supuesto.
 Convención de días: 360/360 hasta 06-1990 y real/360 después (según el Bundesbank); no se corrige.
+
+## Naturaleza (hito 0.9, 2026-12-02)
+
+La curva cupón cero `DE_BUND_ZERO` se carga como `estimacion` (ajuste Svensson). El tipo del dinero a un día (`DE_TAGESGELD`) sigue como `hecho`. Lo cargado antes se reclasificó con versiones nuevas fechadas el 2026-12-02, sin UPDATE.

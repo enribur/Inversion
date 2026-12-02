@@ -13,7 +13,6 @@ import math
 import statistics
 import subprocess
 from datetime import date
-from typing import Any
 
 from inversion.backtest.engine import BacktestResult
 from inversion.backtest.market import Market
@@ -123,36 +122,3 @@ def require_clean_tree() -> None:
         raise RuntimeError(
             "hay cambios sin commitear: el experimento no sería trazable (commitea antes)"
         )
-
-
-def log_to_mlflow(
-    result: BacktestResult,
-    market: Market,
-    experiment: str,
-    tracking_uri: str,
-    data_snapshot: str,
-    extra_params: dict[str, Any] | None = None,
-) -> str:
-    """Registra el backtest: cuenta como un intento para el Deflated Sharpe (CLAUDE.md)."""
-    import mlflow  # import local: dependencia pesada, solo al registrar
-
-    mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_experiment(experiment)
-    with mlflow.start_run(run_name=result.strategy) as run:
-        params = {
-            k: (v.value if hasattr(v, "value") else v)
-            for k, v in result.config.model_dump().items()
-        }
-        mlflow.log_params({**params, **(extra_params or {}), "estrategia": result.strategy})
-        mlflow.set_tags(
-            {
-                "git_sha": git_sha(),
-                "git_dirty": str(git_dirty()[0]),
-                "git_diff_sha256": git_dirty()[1],
-                "datos": data_snapshot,
-                "reglas_fiscales_supuestas": str(result.tax_rules_assumed),
-            }
-        )
-        mlflow.log_metrics(metrics(result, market))
-        mlflow.log_text("\n".join(result.warnings) or "sin avisos", "avisos.txt")
-        return str(run.info.run_id)

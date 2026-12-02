@@ -73,6 +73,7 @@ def test_curve_transform_maps_tenors() -> None:
     assert a.request(None).url.endswith("YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_3M+SR_10Y")
     df = a.transform(_read("curve_aaa.csv"), CTX)
     assert dict(zip(df["tenor_months"], df["yield_pct"], strict=True)) == {3: 3.8, 120: 2.4}
+    assert set(df["naturaleza"]) == {"estimacion"}  # ajuste Svensson (hito 0.9)
 
 
 def test_curve_rejects_unexpected_tenor() -> None:

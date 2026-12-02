@@ -204,6 +204,9 @@ class EcbAdapter:
                 pl.col("OBS_VALUE").alias("rate_pct"),
                 *_META_COLS,
             )
+        # Curva: estadística oficial, pero su valor sale de un ajuste Svensson y no de un precio
+        # negociado (hito 0.9; docs/fuentes.md): `estimacion` aunque OBS_STATUS sea "A".
+        df = df.with_columns(pl.lit(Naturaleza.ESTIMACION.value).alias("naturaleza"))
         if "DATA_TYPE_FM" not in df.columns:
             raise EcbFormatError("curva sin columna DATA_TYPE_FM")
         unexpected = set(df["DATA_TYPE_FM"].unique()) - set(self.tenors)

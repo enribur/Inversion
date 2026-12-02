@@ -1,0 +1,13 @@
+# Familias de ensayos preregistradas (hito 0.9, docs/plan_hito_0_9.md §2).
+# Un ensayo con una familia que no esté aquí se rechaza. Cada hito declara sus familias en este fichero, en un
+# commit anterior a su primer ensayo. Nunca se borra una familia con ensayos: el contador no puede bajar.
+#   seleccion: true = sus ensayos compiten para elegir algo (cuentan para el Deflated Sharpe y la PBO).
+familias:
+  fase0_referencia:
+    hito: "0.8"
+    descripcion: Estrategias de referencia (60/40, cartera permanente, paridad de riesgo, tendencia)
+    seleccion: false
+  validacion_motor:
+    hito: "0.9"
+    descripcion: Reconciliaciones del motor (vectorbt con datos reales); comprueban cálculo, no eligen
+    seleccion: false

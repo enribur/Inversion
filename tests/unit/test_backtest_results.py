@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from datetime import date
-from pathlib import Path
 
 import pytest
 
 from inversion.backtest.config import BacktestConfig, load_delisting, load_tax
 from inversion.backtest.engine import FixedWeights, run_backtest
 from inversion.backtest.market import Market
-from inversion.backtest.results import log_to_mlflow, metrics, xirr
+from inversion.backtest.results import metrics, xirr
 from inversion.backtest.synthetic import etf, flat_bars, pit_reader, simple_costs, weekdays
+from inversion.validation.tracking import SinRegistro
 
 
 def test_xirr_known_values() -> None:
@@ -26,7 +26,14 @@ def _flat_run() -> tuple[object, Market]:
         start=days[0], end=days[-1], initial_capital=1000, monthly_contribution=250, costs=False
     )
     res = run_backtest(
-        cfg, FixedWeights({1: 1.0}), m, pit_reader(m), simple_costs(), load_tax(), load_delisting()
+        cfg,
+        FixedWeights({1: 1.0}),
+        m,
+        pit_reader(m),
+        simple_costs(),
+        load_tax(),
+        load_delisting(),
+        tracker=SinRegistro("test"),
     )
     return res, m
 
@@ -38,9 +45,3 @@ def test_flat_price_without_costs_has_zero_return_despite_contributions() -> Non
     assert k["patrimonio_final"] == pytest.approx(k["aportado"])
     assert k["twr_anual"] == pytest.approx(0.0, abs=1e-12)  # las aportaciones no son rentabilidad
     assert k["mwr_anual"] == pytest.approx(0.0, abs=1e-6)
-
-
-def test_log_to_mlflow_file_store(tmp_path: Path) -> None:
-    res, m = _flat_run()
-    run_id = log_to_mlflow(res, m, "test_backtest", f"file://{tmp_path}", "sintetico")  # type: ignore[arg-type]
-    assert run_id and any(tmp_path.rglob("twr_anual"))

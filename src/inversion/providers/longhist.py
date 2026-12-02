@@ -301,6 +301,8 @@ class AqrTsmomAdapter:
                         currency="USD",
                         known_at=AQR_RULE.known_at(end),
                         source=self.provider,
+                        # Resultado de un backtest de investigación, no un precio negociado.
+                        naturaleza=Naturaleza.ESTIMACION,
                         note="cartera de investigación, bruta de costes y comisiones",
                     )
                 )

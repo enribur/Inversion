@@ -20,6 +20,7 @@ from inversion.backtest.engine import BacktestResult, FixedWeights, run_backtest
 from inversion.backtest.market import Bar, Market
 from inversion.backtest.synthetic import etf, pit_reader, simple_costs, weekdays
 from inversion.pit.api import PitView
+from inversion.validation.tracking import SinRegistro
 
 DAYS = weekdays(date(2022, 1, 3), date(2024, 12, 31))
 T = date(2023, 6, 15)  # a mitad de mes: la mirada al futuro del oráculo cruza T
@@ -59,7 +60,14 @@ def run(strategy: object, m: Market) -> BacktestResult:
         rebalance_band=0.02,
     )
     return run_backtest(
-        cfg, strategy, m, pit_reader(m), simple_costs(), load_tax(), load_delisting()
+        cfg,
+        strategy,
+        m,
+        pit_reader(m),
+        simple_costs(),
+        load_tax(),
+        load_delisting(),
+        tracker=SinRegistro("test"),
     )  # type: ignore[arg-type]
 
 
@@ -173,7 +181,14 @@ def test_future_data_does_not_change_the_past_with_real_costs(strategy_factory: 
             rebalance_band=0.02,
         )
         return run_backtest(
-            cfg, strategy, m, pit_reader(m), load_costs(), load_tax(), load_delisting()
+            cfg,
+            strategy,
+            m,
+            pit_reader(m),
+            load_costs(),
+            load_tax(),
+            load_delisting(),
+            tracker=SinRegistro("test"),
         )  # type: ignore[arg-type]
 
     a = run_real(strategy_factory(market()), market())  # type: ignore[operator]
