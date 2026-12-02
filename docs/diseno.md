@@ -808,6 +808,16 @@ cumpliendo su función de freno, **la decide siempre el titular, nunca el sistem
 | **Por reglas definidas por el titular** | Una fórmula fijada de antemano en `config/risk_limits.yaml`, por ejemplo: (a) **proteger parte de las ganancias**: la pérdida máxima se mide sobre un suelo que sube con el máximo histórico (p. ej., no perder más del 50 % de lo ganado más el X % inicial); (b) **por horizonte**: menos tolerancia a medida que se acerca una fecha objetivo; (c) **por tamaño del patrimonio** | El sistema aplica la regla, pero no puede cambiarla |
 | **Recomendación del sistema** | El sistema puede **recomendar** un cambio (p. ej., por cambio de horizonte, de volatilidad o de patrimonio), con su justificación y su impacto simulado | Nunca la aplica; el titular decide |
 
+**Extensión a todos los límites del titular (2026-12-02).** Las mismas reglas se aplican a cualquier porcentaje de
+`config/risk_limits.yaml` (bandas por clase de activo, liquidez mínima, banda de España, límites de los bloques
+discrecionales, incluido el de criptomonedas):
+- Cambios que **reducen** riesgo: efecto inmediato.
+- Cambios que **aumentan** riesgo: espera de `increase_cooling_days` (30 días) y segunda confirmación.
+- Aplicación gradual, con la velocidad máxima de cambio por clase.
+- Validación automática: se rechaza cualquier configuración imposible o que relaje requisitos de seguridad.
+- Registro de cada cambio (fecha, valor anterior y nuevo, motivo) en el diario y en el historial de git.
+- Hoy se cambian editando el fichero; desde la Fase 3, también desde el dashboard, con simulación previa del impacto. El control automático de esperas y gradualidad se implementa en la Fase 2 con el Risk Engine.
+
 **Efectos de un cambio**:
 - El cambio de la pérdida máxima recalcula los límites exteriores por clase de activo (§18.3) y la asignación estratégica, y se aplica **gradualmente** respetando la velocidad máxima de cambio.
 - **Aviso obligatorio**: reducir la tolerancia *durante* una caída obliga a vender después de haber caído, que es el error clásico que cristaliza pérdidas. Antes de confirmar una reducción en drawdown, el sistema muestra al titular el impacto simulado (ventas, impuestos y escenarios de recuperación).
