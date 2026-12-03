@@ -29,3 +29,10 @@ familias:
       Forma de invertir de la mezcla moderada: 20 variantes (tarifa × umbral de compra × liquidez en efectivo o
       ETF monetario) con las trayectorias del hito 1.3, según config/preregistro_1_4.yaml
     seleccion: true
+  fase1_riesgo:
+    hito: "1.5a"
+    descripcion: >-
+      Modelo de riesgo diario de la cartera total: siete modelos de VaR/ES (histórico, EWMA normal y t, FHS-EWMA,
+      FHS-GJR-GARCH, Ledoit-Wolf de dos ventanas y combinado) backtesteados y elegidos según
+      config/preregistro_1_5.yaml
+    seleccion: true

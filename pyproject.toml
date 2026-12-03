@@ -28,6 +28,7 @@ dependencies = [
     "mlflow-skinny>=2.19,<3",
     "scipy>=1.14",
     "scikit-learn>=1.5",
+    "arch>=7.0",
 ]
 
 [dependency-groups]
