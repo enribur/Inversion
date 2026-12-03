@@ -49,19 +49,38 @@ class Task:
     alternative: str | None = None
     caps: bool = True  # False en las informativas que pasan los límites (cartera permanente)
     es_share: float | None = None  # None = la del preregistro
+    # Hito 1.4 (forma de invertir); por defecto, la del hito 1.3.
+    tariff: str = "ibkr_fija"
+    min_order: float = 0.0  # umbral de compra (EUR)
+    money: float = 0.0  # parte de la liquidez en el ETF monetario
 
 
 def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySpec]:
     """(mezcla, política para el riesgo sin comisión mínima, política con la tarifa real)."""
     es = st.pr["espana_en_rv"] if task.es_share is None else task.es_share
     mix = make_mix(task.name, *task.weights, es_share=es)
+    if task.money > 0:
+        if task.money > task.weights[3] + 1e-12:
+            raise ValueError(f"{task.name}: el monetario supera la liquidez")
+        mix = R.Mix(mix.name, {**mix.weights, "mon": task.money})
     eq = (CLASSES.index("rv"), CLASSES.index("es"))
     limits: dict[str, Any] = {"group_caps": ((eq, task.profile.rv_max),)}
     if not task.caps:
         limits = {"caps": None, "group_caps": ()}
-    wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, **limits, **kw)
+    kw = {"min_order": task.min_order, **kw}
+    wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, task.tariff, **limits, **kw)
     risk = replace(wealth, commission_min=0.0) if st.pr["riesgo_sin_comision_minima"] else wealth
     return mix, risk, wealth
+
+
+def wealth_median(task: Task, prem: float, seed: int) -> float:
+    """Patrimonio mediano neto de IRPF latente con la tarifa real (la segunda semilla del 1.4)."""
+    st = _STATE["s"]
+    mix, _, wealth_spec = specs(task, st)
+    n, months = st.pr["trayectorias"], st.pr["meses"]
+    res = R.simulate_mix(st.history, st.annual[prem], st.estr, mix, wealth_spec, block="12-24",
+                         n_paths=n, months=months, seed=seed)  # fmt: skip
+    return float(np.median(res.final_net))
 
 
 def evaluate(task: Task) -> tuple[UnitEval, Array]:

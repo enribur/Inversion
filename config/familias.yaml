@@ -23,3 +23,9 @@ familias:
       Elección de la asignación estratégica de los tres perfiles: rejilla de 216 mezclas por perfil (295
       unidades mezcla-perfil) más las alternativas de control, según config/preregistro_fase1.yaml
     seleccion: true
+  fase1_operativa:
+    hito: "1.4"
+    descripcion: >-
+      Forma de invertir de la mezcla moderada: 20 variantes (tarifa × umbral de compra × liquidez en efectivo o
+      ETF monetario) con las trayectorias del hito 1.3, según config/preregistro_1_4.yaml
+    seleccion: true

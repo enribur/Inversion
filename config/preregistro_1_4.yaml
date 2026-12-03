@@ -1,0 +1,60 @@
+# Preregistro del hito 1.4 (docs/plan_hito_1_4.md §7, revisión 2 aprobada por el titular; validación §6.2 bis).
+# Se sube a git ANTES del primer ensayo de la familia fase1_operativa. scripts/operativa_fase1.py se niega a
+# ejecutar si este fichero no está en git o tiene cambios. Cambiarlo después exige declararlo; cuenta como ensayo.
+version: 1
+plan: "docs/plan_hito_1_4.md (revisión 2; §6.2 bis)"
+
+# La mezcla no se toca en este hito: la moderada de la revisión 3 del hito 1.3, elegida por el titular (provisional).
+perfiles:
+  moderado: {limite_caida: 0.25, rv_min: 0.30, rv_max: 0.50}
+mezcla: [0.30, 0.35, 0.15, 0.20]   # (rv total, bonos, oro, liquidez)
+espana_en_rv: 0.10
+instrumentos:                      # spreads por el negociado de los últimos 12 meses; oro empalmado con 8PSG
+  rv: EUNL.XETRA
+  es: LYXIB.MC
+  bonos: SXRP.XETRA
+  oro: 8PSG.XETRA
+  mon: XEON.XETRA
+
+variantes:                         # 2 × 5 × 2 = 20
+  tarifa: [ibkr_fija, ibkr_escalonada]
+  umbral_compra_eur: [0, 500, 750, 1000, 1500]   # min_order del simulador = min_order_eur del motor
+  liquidez: [efectivo, monetario]  # monetario: 15 % en XEON y el 5 % mínimo en efectivo (supuesto declarado)
+monetario_en_liquidez: 0.15
+opcion_actual: {umbral_compra_eur: 0, liquidez: efectivo}   # por tarifa
+
+# Simulación: las mismas trayectorias del hito 1.3 (números aleatorios comunes para las 20 variantes).
+primas: [0.02, 0.035, 0.05]
+prima_central: 0.035
+bloques: ["12-24", "36"]
+submuestras:
+  completa: ["1972-10", "2026-11"]
+  desde_1999: ["1999-01", "2026-11"]
+mitades:                           # solo informativas en este hito
+  A: ["1980-01", "2002-12"]
+  B: ["2003-01", "2026-11"]
+trayectorias: 10000
+meses: 120
+semillas: [20261202, 20261203]
+riesgo_sin_comision_minima: true
+prob_maxima: 0.05
+
+# Condiciones (todas con los costes definitivos de cada variante):
+#  1. probabilidad de superar el −25 % (caída diaria con recorridos) ≤ prob_maxima en el peor caso de
+#     submuestra × bloque × prima, con cada una de las dos semillas;
+#  2. las crisis reales (1973-74, 1973-74 con oro = liquidez, 2000-03, 2007-09, 2022) dentro del −25 %;
+#  3. el sintético se publica (el moderado está en la regla de reserva del 1.3: ninguna mezcla de su banda lo supera).
+# Elección, por tarifa:
+#  - una variante sustituye a la opción actual de su tarifa solo si cumple las condiciones y su patrimonio
+#    mediano neto de IRPF latente supera al de la opción actual en al menos umbral_adopcion en las TRES primas
+#    (semilla 1) y también en la prima central con la semilla 2;
+#  - si varias lo cumplen, la de mayor patrimonio en la prima central; si ninguna, se queda la opción actual.
+# Tarifa: la decide el titular (es un ajuste de su cuenta) con las dos elegidas delante. El informe dice si la
+# escalonada supera a la fija por umbral_adopcion en las tres primas, y que sus tasas de bolsa no están verificadas.
+umbral_adopcion: 0.0053            # docs/calidad/2026-12-03_validacion_diferencial_ventanas.md (2 × 0,27 %)
+sesgo_umbral_compra: 0.0027        # el simulador sobrestima el efecto del umbral de compra (misma fuente): se declara
+
+sensibilidades:                    # de lo no verificado, sobre la elegida de cada tarifa (no cambian la elección)
+  tasa_escalonada_eur: [0.10, 0.40]
+  intereses_sin_prorrata: true     # IBKR paga el tipo completo por encima de 10.000 € sea cual sea el patrimonio
+  spread_oro_x2: true
