@@ -1,4 +1,4 @@
-# Plan de la Fase 2: riesgo, cartera y ejecución — revisión 1 (2026-12-03, propuesta)
+# Plan de la Fase 2: riesgo, cartera y ejecución — revisión 1 (APROBADA por el titular el 2026-12-03)
 
 Referencia: `docs/diseno.md` §12 (fila Fase 2), §6.3, §7.5, §9, §15.3-15.6 y §18.4. Entrada: el sistema congelado
 de la Fase 1 (`config/sistema_fase1.yaml`) y la puerta cerrada (`docs/calidad/2026-12-03_puerta_fase1.md`).
@@ -110,3 +110,13 @@ preregistro.
 - **D4. Canal de alertas:** email o Telegram. Propuesta: email, que no exige crear un bot. Las claves, en `.env`.
 - **D5. Cuenta de IBKR.** Para la paper hace falta solicitar una cuenta real. Que yo sepa, IBKR la activa al aprobar
   esa cuenta; hay que confirmar si además exige fondearla. Lo haces tú cuando quieras; hasta entonces avanzo con 2.0-2.4, que no la necesitan.
+
+## 4. Decisiones del titular (2026-12-03)
+
+- **D1:** puerta adaptada (§0.1), declarada como desviación de §7.5.
+- **D2:** los límites se aplican a los objetivos, con tolerancia en el peso real.
+  - `config/risk_limits.yaml` actualizado con su confirmación: comentario de lectura y `provisional: false`.
+  - Los bloques discrecionales siguen provisionales.
+- **D3:** se diseña para acciones enteras; fracciones solo si IBKR las permite para estos ETFs.
+- **D4:** alertas por email.
+- **D5:** el titular abrirá la cuenta de IBKR cuando quiera. Hasta entonces se avanza en 2.0-2.4.

@@ -1,6 +1,9 @@
 # Límites exteriores del titular (docs/diseno.md §15.1.1, §15.4 y §18.3).
 # SOLO LECTURA para el runtime: únicamente el titular modifica este fichero (commit revisado).
-# Valores PROVISIONALES del perfil moderado: los definitivos se calculan por simulación en la Fase 1.
+# Perfil moderado, valores fijados al cierre de la Fase 1 (titular, 2026-12-03; docs/calidad/2026-12-03_puerta_fase1.md).
+# Lectura de los límites (titular, 2026-12-03; docs/plan_fase2.md §0.2): outer_limits se aplica a los PESOS OBJETIVO
+# (el Risk Engine veta cualquier objetivo fuera de banda, salvo en emergencia). El peso REAL puede derivar y tiene
+# que volver a [min − banda de rebalanceo, max + banda] en el siguiente reequilibrio mensual.
 
 drawdown:
   profile: moderado
@@ -19,7 +22,7 @@ min_liquidity: 0.05           # siempre invertida en letras o monetarios en EUR
 
 # Bandas como fracción del patrimonio del sistema.
 outer_limits:
-  renta_variable:  {min: 0.30, max: 0.50}   # techo 0,60 → 0,50, decidido por el titular (2026-12-02): el 60/40 cayó −36 %; se vigila sobre el peso real
+  renta_variable:  {min: 0.30, max: 0.50}   # techo 0,60 → 0,50, decidido por el titular (2026-12-02): el 60/40 cayó −36 %; objetivo en banda, peso real con tolerancia (arriba)
   bonos_gobierno:  {min: 0.00, max: 0.60}
   bonos_inflacion: {min: 0.00, max: 0.30}
   oro:             {min: 0.00, max: 0.15}
@@ -52,4 +55,4 @@ discretionary:
     allowed_underlyings: [BTC, ETH]
     require_physical_backing: true
     require_kid: true
-provisional: true
+provisional: false          # titular, 2026-12-03 (cierre de la Fase 1); siguen provisionales los bloques discrecionales
