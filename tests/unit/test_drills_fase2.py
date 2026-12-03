@@ -268,3 +268,30 @@ def test_drill_tasa_de_rechazos(s: Setup) -> None:
     assert not out.sent and out.reasons
     with s.db.connect() as conn:
         assert "rechazos" in (K.frozen(conn, A) or "")
+
+
+def test_a_contribution_after_the_cutoff_does_not_freeze(s: Setup) -> None:
+    """Una transferencia llega hoy (después del extracto de ayer): la conciliación compara a la
+    misma hora de corte, así que no congela; la caja de más no se invierte hasta el plan
+    siguiente, como en el motor."""
+    s.broker.deposit(250.0)
+    out = s.submit()
+    assert out.blocked is None and out.sent
+    with s.db.connect() as conn:
+        assert K.frozen(conn, A) is None
+
+
+def test_buys_are_sized_at_the_limit_price() -> None:
+    """El bróker comprueba la caja con el límite (cierre + 1 %), no con el cierre: una compra que
+    usa toda la caja al cierre se recorta una acción; lo que sale cabe siempre con sus costes."""
+    from inversion.portfolio.ledger import Event, Kind
+    from inversion.runtime.submit import SubmitOutcome, _size_to_limit
+
+    day = date(2027, 3, 1)
+    ev = Event(A, "ap", Kind.APORTACION, day, decision_as_of(day), 500.0)
+    state = replay([ev], TAX)
+    orders = [{"ref": "c", "symbol": "EUNL.XETRA", "side": 1, "qty": 5.0, "limit_eur": 99.0 * 1.01}]
+    out = SubmitOutcome(day)
+    with _db().begin() as conn:
+        _size_to_limit(orders, {}, [], [], conn, A, 500.0, state, [ev], day, TAX, out)
+    assert out.adjusted == {"c": (5.0, 4.0)} and orders[0]["qty"] == 4.0

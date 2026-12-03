@@ -42,17 +42,29 @@ def test_a_normal_buy_passes() -> None:
     assert v.ok and v.send == ["r1"], v.reasons
 
 
-def test_each_rule_rejects() -> None:
+def test_each_rule_rejects_with_its_reason() -> None:
     cases = {
-        "universo": buy(sym="TSLA.US"),
+        "fuera del universo": buy(sym="TSLA.US"),
         "enteros": buy(qty=2.5),
         "collar": buy(limit=150.0),
-        "caja": buy(qty=40),  # 40 × 141 € = 5.656 € con 600 € de caja (y supera el tope)
-        "tope": buy(sym="XEON.XETRA", qty=60, limit=141.0),
+        "tope por orden": buy(sym="XEON.XETRA", qty=60, limit=141.0),
     }
-    for name, order in cases.items():
+    cases["necesita"] = buy(qty=5)  # 707 € con 600 € de caja
+    for word, order in cases.items():
         v = Vf.verify(payload([order]), RULES)
-        assert not v.ok and v.reasons and not v.send, name
+        assert not v.ok and not v.send and any(word in r for r in v.reasons), (word, v.reasons)
+
+
+def test_a_concentrated_start_up_buy_passes() -> None:
+    """Arranque: 600 € todo en liquidez y la compra entera de 500 € de bolsa deja la clase en el
+    80 %: el peso ANTES de comprar está por debajo de su banda, así que no se veta (el sistema
+    validado lo hace así: 7 de 43 planes reales se vetaban con el control posterior)."""
+    p = payload([buy(sym="EUNL.XETRA", qty=5, limit=101.0)])
+    p["account"]["positions"] = {"XEON.XETRA": 0.0}
+    p["account"]["cash"] = 600.0
+    p["plan"] = {"nav": 600.0, "cash": 600.0}
+    v = Vf.verify(p, RULES)
+    assert v.ok, v.reasons
 
 
 def test_selling_more_than_held_and_gold_above_its_band_are_rejected() -> None:
@@ -67,8 +79,12 @@ def test_selling_more_than_held_and_gold_above_its_band_are_rejected() -> None:
 
 def test_stale_or_anomalous_closes_reject_the_whole_batch() -> None:
     p = payload([buy()])
-    p["account"]["closes"]["SXRP.XETRA"][-1] = ["2027-02-26", 140.0]  # falta el cierre del día
-    assert not Vf.verify(p, RULES).ok
+    p["account"]["closes"]["SXRP.XETRA"][-1] = ["2027-02-22", 140.0]  # 7 días sin cierre
+    v = Vf.verify(p, RULES)
+    assert not v.ok and any("sin cierre reciente" in r for r in v.reasons)
+    p = payload([buy()])
+    p["account"]["closes"]["SXRP.XETRA"][-1] = ["2027-02-26", 140.0]  # festivo local: vale
+    assert Vf.verify(p, RULES).ok
     p = payload([buy()])
     p["account"]["closes"]["EUNL.XETRA"][-1][1] = 1000.0  # 10×: precio absurdo
     v = Vf.verify(p, RULES)
@@ -100,6 +116,7 @@ def test_the_verifier_is_independent_of_the_engine() -> None:
         "__future__",
         "json",
         "statistics",
+        "datetime",
         "sys",
         "dataclasses",
         "pathlib",

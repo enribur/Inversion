@@ -21,8 +21,9 @@ partir del día 30 del mes de pago, como en el motor.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -45,24 +46,35 @@ def _at(day: date, t: time) -> datetime:
 
 
 def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day: date,
-            prev: date | None) -> list[Event]:  # fmt: skip
-    """Ejecuta al cierre de `day` el plan con éxito decidido en la sesión anterior `prev`."""
+            prev: date | None,
+            submitted: list[dict[str, Any]] | None = None) -> list[Event]:  # fmt: skip
+    """Ejecuta al cierre de `day` el plan con éxito decidido en la sesión anterior `prev`; o, con
+    `submitted`, las órdenes que salieron hoy por el circuito de envío (títulos enviados y precio
+    límite: una compra no se ejecuta si el cierre supera su límite, ni una venta si queda debajo;
+    la orden es del día y caduca)."""
     if system.min_cash > 0:
         raise ValueError("el gemelo supone liquidez mínima en efectivo 0 (decisión 10 del 1.4)")
     ps = plan_state(conn, account)
-    if ps.last is None or prev is None or ps.last["day"] != prev:
+    if submitted is None and (ps.last is None or prev is None or ps.last["day"] != prev):
         return []
     m, tariff = ctx.market, Tariff(system.tariff)
     events = load(conn, account, decision_as_of(day))
     state = replay(events, ctx.tax_cfg, until=day)
     fills: list[Event] = []
-    orders = sorted(ps.last["orders"], key=lambda o: o["side"])  # ventas primero
+    base = submitted if submitted is not None else (ps.last or {}).get("orders", [])
+    orders = sorted(base, key=lambda o: o["side"])  # ventas primero
     for o in orders:
         iid, side = int(o["instrument_id"]), int(o["side"])
         bar = m.valid_bar(iid, day)
         if bar is None:
             continue  # sin precio: la orden no se ejecuta (el motor la retiene hasta 5 sesiones)
         ccy = m.info[iid].currency
+        if "limit_eur" in o:
+            px = m.to_eur(bar.close, ccy, day)
+            if (side > 0 and px > float(o["limit_eur"])) or (
+                side < 0 and px < float(o["limit_eur"])
+            ):
+                continue  # límite no alcanzado: no se ejecuta
         if side < 0:
             q = min(float(o["qty"]), state.tax.qty(iid))
             if q <= 0:
@@ -148,18 +160,55 @@ def owner_flows(conn: sa.Connection, account: str, ctx: Context, day: date, prev
     return new
 
 
+def _through_broker(conn: sa.Connection, account: str, system: System, ctx: Context, day: date,
+                    prev: date, guard: Any) -> tuple[list[dict[str, Any]], Any]:  # fmt: skip
+    """Envío de hoy por el circuito real (guardarraíles, verificador) a un bróker simulado que tiene
+    lo mismo que el libro: el extracto de ayer y, encima, lo llegado hoy."""
+    from inversion.db.schema import order_submission
+    from inversion.guard import killswitch as K
+    from inversion.runtime.submit import PaperBroker, submit_plan
+
+    sym = {ctx.ids[c]: s for c, s in system.instruments.items()}
+    then = replay(load(conn, account, decision_as_of(prev)), ctx.tax_cfg)
+    now_ = replay([e for e in load(conn, account, decision_as_of(day)) if e.valid_from <= day],
+                  ctx.tax_cfg, until=day)  # fmt: skip
+    broker = PaperBroker({sym[i]: q for i, q in then.positions().items()}, then.cash)
+    broker.deposit(now_.cash - then.cash)
+    at = decision_as_of(prev) + timedelta(hours=10)
+    K.heartbeat(conn, account, at)
+    out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, day, prev, at, guard,
+                      ctx.tax_cfg, separate_process=False)  # fmt: skip
+    iid = {s: i for i, s in sym.items()}
+    rows = conn.execute(sa.select(order_submission.c.order).where(
+        order_submission.c.account == account, order_submission.c.day == day,
+        order_submission.c.status == "enviada")).scalars().all()  # fmt: skip
+    sent = [{"order_ref": o["ref"], "instrument_id": iid[o["symbol"]], "side": o["side"],
+             "qty": o["qty"], "limit_eur": o["limit_eur"]} for o in rows]  # fmt: skip
+    return sent, out
+
+
 def run_twin(engine: sa.Engine, account: str, system: System, ctx: Context, days: Sequence[date],
              initial: float, monthly: float,
-             on_day: Callable[[DayOutcome], None] | None = None) -> list[DayOutcome]:  # fmt: skip
+             on_day: Callable[[DayOutcome], None] | None = None,
+             via_broker: Any = None,
+             on_submit: Callable[[date, Any], None] | None = None) -> list[DayOutcome]:  # fmt: skip
     """Recorre `days` con el runtime real. Cada día, en su propia transacción: aportación e IRPF del
-    titular, ejecución del plan de ayer, y el día del runtime (que lo reconstruye todo)."""
+    titular, ejecución del plan de ayer, y el día del runtime (que lo reconstruye todo). Con
+    `via_broker` (una GuardConfig), las órdenes salen por el circuito de envío real y se ejecutan
+    los títulos enviados con su precio límite."""
     out: list[DayOutcome] = []
     prev: date | None = None
     for day in days:
         with engine.begin() as conn:
             corporate_events(conn, account, ctx, day, prev)
             owner_flows(conn, account, ctx, day, prev, days[0].year, initial, monthly)
-            execute(conn, account, system, ctx, day, prev)
+            if via_broker is not None and prev is not None:
+                sent, sub = _through_broker(conn, account, system, ctx, day, prev, via_broker)
+                if on_submit is not None and sub.blocked != "sin plan que ejecutar hoy":
+                    on_submit(day, sub)
+                execute(conn, account, system, ctx, day, prev, submitted=sent)
+            else:
+                execute(conn, account, system, ctx, day, prev)
             res = run_day(conn, account, system, ctx, day)
         out.append(res)
         if on_day is not None:

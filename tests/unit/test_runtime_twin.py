@@ -141,3 +141,25 @@ def test_a_config_change_that_breaks_the_saved_state_blocks_with_an_alert() -> N
                    {c: date(2027, 2, 1) for c in SYS.classes},
                    {c: [date(2027, 2, 1)] for c in SYS.classes})  # fmt: skip
     assert d.abstain and "configuración cambiada" in d.abstain
+
+
+def test_twin_through_the_real_submission_path_is_never_vetoed() -> None:
+    """Cada plan del gemelo sale por el circuito real (guardarraíles, verificador, títulos al
+    límite): ningún bloqueo en el escenario sin fallos, y lo enviado se ejecuta."""
+    from inversion.db.schema import alert, guard_event, order_submission
+    from inversion.guard.killswitch import load_guard_config
+
+    market, rets = _market()
+    days = sorted(rets)[:160]
+    eng = sa.create_engine("sqlite://")
+    for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
+              guard_event, alert):  # fmt: skip
+        t.create(eng)
+    subs: list = []
+    ctx = Context(market, pit_reader(market), IDS, COSTS, TAX,
+                  _tables(days, np.zeros(len(SYS.steps))))  # fmt: skip
+    run_twin(eng, "b", SYS, ctx, days, 100.0, 250.0, via_broker=load_guard_config(),
+             on_submit=lambda d, s: subs.append(s))  # fmt: skip
+    real = [s for s in subs if s.blocked not in (None, "plan caducado")]
+    assert not real, [(s.day, s.blocked, s.reasons) for s in real]
+    assert sum(len(s.sent) for s in subs) > 0

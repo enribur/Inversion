@@ -11,7 +11,8 @@ verificador:
   salto_maximo_cierre: 0.20         # cierre a más de un 20 % de la mediana de las 5 sesiones anteriores: precio anómalo
   orden_maxima_eur: 1500            # tope por orden: el mayor entre esto y la fracción del patrimonio
   orden_maxima_fraccion: 0.35       # (la mayor orden del sistema en 2010-2026 fue de 1.337 €; ninguna superó ambos)
-  margen_costes: {fraccion: 0.01, eur: 5.0}   # holgura sobre el valor de una compra al comprobar la caja
+  margen_costes: {fraccion: 0.001, eur: 3.0}  # coste de una compra al comprobar la caja: el mayor de los dos (tarifa fija: 0,05 %, mínimo 3 €)
+  antiguedad_maxima_cierre_dias: 5  # último cierre de cada bolsa con como mucho 5 días naturales (festivos locales); la frescura la controla el Risk Engine
   tolerancia_peso_real: 0.075       # banda de rebalanceo validada (simulation.validate.BAND; un test lo comprueba)
   discrepancia_maxima: 0.005        # patrimonio y caja del plan frente a la foto del verificador
   instrumentos_permitidos: etf      # solo ETF/ETC: el ITF no aplica (impuesto sobre acciones españolas)

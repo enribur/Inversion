@@ -5,12 +5,18 @@ Orden de las comprobaciones (cualquiera que falle deja el lote sin enviar y aler
 2. **Hombre muerto:** el proceso diario no ha dado señal de vida en las últimas horas.
 3. **Plan del día:** solo el plan con éxito decidido en la sesión anterior (el motor ejecuta en la
    sesión siguiente a decidir).
-4. **Conciliación** del libro con la foto del bróker → si no cuadra, congelar.
+4. **Conciliación** con la MISMA hora de corte en los dos lados: el libro al cierre de la sesión
+   anterior frente al extracto del bróker a ese cierre (Flex). Una aportación o un cargo llegados
+   después del corte no descuadran (la foto actual solo puede tener más caja). Si no cuadra,
+   congelar.
 5. **Verificador** en un proceso aparte (`python -I -m inversion.guard.verifier`) con la foto del
    BRÓKER, no la del motor: dos llaves. Si rechaza, ninguna orden sale.
-6. **Envío idempotente:** se registra `enviando` antes de llamar al bróker; una orden que quedó en
+6. **Títulos al precio límite:** el bróker comprueba la caja con el límite (cierre + 1 %), no con
+   el cierre; cada compra se recorta a lo que cabe con la caja disponible (menos el IRPF reservado),
+   como el motor recorta a lo que cabe al ejecutar. Un recorte queda en `adjusted`.
+7. **Envío idempotente:** se registra `enviando` antes de llamar al bróker; una orden que quedó en
    `enviando` (reinicio a mitad) se busca en el bróker por su referencia antes de reenviarla.
-7. Bróker caído → `no_enviada`, alerta y reintento en la siguiente ventana. Demasiados rechazos →
+8. Bróker caído → `no_enviada`, alerta y reintento en la siguiente ventana. Demasiados rechazos →
    congelar.
 """
 
@@ -30,9 +36,9 @@ from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
 from inversion.db.schema import order_submission
 from inversion.guard import killswitch as K
-from inversion.guard.verifier import Verdict, load_rules, verify
+from inversion.guard.verifier import Verdict, cost_of, load_rules, verify
 from inversion.portfolio.ledger import load, replay
-from inversion.portfolio.orders import plan_state
+from inversion.portfolio.orders import plan_state, tax_reserve
 from inversion.risk.system import System
 
 
@@ -55,6 +61,7 @@ class BrokerSnapshot:
 
 class Broker(Protocol):
     def snapshot(self) -> BrokerSnapshot: ...
+    def statement(self, day: date) -> BrokerSnapshot: ...  # extracto al cierre de `day` (Flex)
     def find(self, order_ref: str) -> Ack | None: ...
     def submit(self, order: Mapping[str, Any]) -> Ack: ...
 
@@ -66,6 +73,7 @@ class SubmitOutcome:
     skipped: list[str] = field(default_factory=list)
     blocked: str | None = None
     reasons: list[str] = field(default_factory=list)
+    adjusted: dict[str, tuple[float, float]] = field(default_factory=dict)  # ref → (plan, enviada)
 
 
 def run_verifier(payload: dict[str, Any], separate_process: bool = True) -> Verdict:
@@ -96,6 +104,50 @@ def _record(conn: sa.Connection, account: str, ref: str, day: date, status: str,
     conn.execute(order_submission.insert().values(
         account=account, order_ref=ref, day=day, status=status, detail=detail, broker_id=broker_id,
         order=dict(order) if order is not None else None))  # fmt: skip
+
+
+def _recorded(conn: sa.Connection, account: str, ref: str) -> dict[str, Any] | None:
+    row = conn.execute(sa.select(order_submission.c.order).where(
+        order_submission.c.account == account, order_submission.c.order_ref == ref,
+        order_submission.c.order.is_not(None)).order_by(order_submission.c.id.desc())
+        .limit(1)).scalar()  # fmt: skip
+    return dict(row) if row else None
+
+
+def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent: list[str],
+                   pending: list[str], conn: sa.Connection, account: str, broker_cash: float,
+                   state: Any, events: list[Any], day: date, tax_cfg: Any,
+                   out: SubmitOutcome) -> None:  # fmt: skip
+    """Recorta cada compra a los títulos que caben al precio límite. Caja: la menor entre la del
+    bróker y la del libro (una aportación posterior al corte no se invierte hasta el plan
+    siguiente, como en el motor), menos el IRPF reservado, más las ventas al límite y menos las
+    compras ya enviadas y aún sin ejecutar. Una orden ya registrada conserva los títulos con que se
+    envió (la referencia es la misma)."""
+    rules = load_rules()
+    for o in orders:
+        if status.get(o["ref"]) is not None and (rec := _recorded(conn, account, o["ref"])):
+            o["qty"] = float(rec["qty"])
+    keep = tax_reserve(state, events, day, tax_cfg)
+    avail = min(broker_cash, state.cash) - keep
+    for o in orders:
+        if o["side"] < 0 and (o["ref"] not in sent or o["ref"] in pending):
+            v = o["qty"] * o["limit_eur"]
+            avail += v - cost_of(v, rules)
+    for o in orders:
+        if o["side"] > 0 and o["ref"] in pending:
+            v = o["qty"] * o["limit_eur"]
+            avail -= v + cost_of(v, rules)
+    for o in orders:
+        if o["side"] < 0 or o["ref"] in sent:
+            continue
+        q, planned = float(o["qty"]), float(o["qty"])
+        while q > 0 and q * o["limit_eur"] + cost_of(q * o["limit_eur"], rules) > avail + 1e-9:
+            q -= 1
+        if q != planned:
+            out.adjusted[o["ref"]] = (planned, q)
+        o["qty"] = q
+        if q > 0:
+            avail -= q * o["limit_eur"] + cost_of(q * o["limit_eur"], rules)
 
 
 def submit_plan(
@@ -137,13 +189,14 @@ def submit_plan(
     symbol = {ids[c]: s for c, s in system.instruments.items()}
     try:
         snap = broker.snapshot()
+        eod = broker.statement(prev_session)
     except BrokerDown as err:
         return block(f"bróker caído: {err}; reintento en la siguiente ventana", "urgente",
                      "broker_caido")  # fmt: skip
     events = load(conn, account, decision_as_of(prev_session))  # libro al cierre de ayer
     state = replay(events, tax_cfg)
     ledger_pos = {symbol[i]: q for i, q in state.positions().items()}
-    diffs = K.reconcile(ledger_pos, state.cash, snap.positions, snap.cash, cfg)
+    diffs = K.reconcile(ledger_pos, state.cash, eod.positions, eod.cash, cfg)
     if diffs:
         K.freeze(conn, account, "reconciliación fallida: " + "; ".join(diffs), now)
         out.blocked = "reconciliación fallida"
@@ -191,6 +244,9 @@ def submit_plan(
     sent = [r for r, st in status.items() if st in ("enviada", "rechazada")]
     filled = {e.ref for e in events}  # las ejecuciones entran en el libro con la referencia
     pending = [r for r in sent if status[r] == "enviada" and r not in filled]
+    _size_to_limit(orders, status, sent, pending, conn, account, snap.cash, state, events,
+                   prev_session, tax_cfg, out)  # fmt: skip
+    orders = [o for o in orders if o["qty"] > 0 or o["ref"] in sent]
     # Lo que vio el motor: el plan, si se envía en la sesión siguiente; en un reintento, el libro
     # valorado con los cierres de ayer (los precios del plan ya no son los de hoy).
     if waited == 1:
@@ -246,6 +302,17 @@ class PaperBroker:
     reject: bool = False
     orders: dict[str, dict[str, Any]] = field(default_factory=dict)
     calls: int = 0
+    late_cash: float = 0.0  # caja llegada después del cierre del extracto (aún no en él)
+
+    def deposit(self, amount: float) -> None:
+        """Una transferencia que llega hoy: está en la foto actual, no en el extracto de ayer."""
+        self.cash += amount
+        self.late_cash += amount
+
+    def statement(self, day: date) -> BrokerSnapshot:
+        if self.down:
+            raise BrokerDown("sin conexión")
+        return BrokerSnapshot(dict(self.positions), self.cash - self.late_cash)
 
     def snapshot(self) -> BrokerSnapshot:
         if self.down:

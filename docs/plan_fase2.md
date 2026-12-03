@@ -298,4 +298,43 @@ no cuenta para el Deflated Sharpe.
   - **Pendiente de la cuenta (2.5):** adaptador de IBKR para el envío y la foto (API) y para la conciliación (Flex),
     con los límites preventivos en el propio bróker y el redondeo del precio límite al tick de cada bolsa. Email
     de las alertas en el 2.6.
+- **Revisión crítica del 2.4 (2026-12-03).** Al pasar cada plan real de 2020-2026 por el circuito de envío, el
+  verificador **vetaba 7 de 43 planes del sistema validado (16 %)**. Los tests no lo vieron porque probaban
+  cada regla con casos inventados, nunca la historia validada. Causas y arreglos:
+  - **Caja (3):** el límite de compra (cierre + 1 %) más un margen de costes inventado no cabía con toda la
+    caja invertida. Ahora el margen es el coste real (máx(3 €, 0,1 %)) y **cada compra se recorta a los
+    títulos que caben al precio límite**, que es como comprueba la caja el bróker. Las ventas cuentan al
+    límite.
+  - **Banda, liquidez y España en el arranque (3):** con 100 € y compras enteras de 500 € a una sola clase, el
+    peso tras la compra sale de banda por construcción. Ahora el verificador mira el peso **antes** de cada
+    orden: veta comprar una clase que ya está por encima de su máximo más la tolerancia, vender una que ya
+    está por debajo de su mínimo, y vender liquidez por debajo del mínimo.
+  - **Festivo local (1):** se exigía el cierre del mismo día a todas las bolsas (XETRA cierra en Pentecostés).
+    Ahora vale el último cierre de cada bolsa con hasta 5 días naturales.
+  - **Motivo equivocado:** un símbolo fuera del universo se rechazaba por «sin cierre». El universo se
+    comprueba ahora primero, y los tests comprueban el motivo de cada rechazo.
+  - **Conciliación a la misma hora de corte:** el libro al cierre de la sesión anterior frente al extracto del
+    bróker a ese cierre (Flex), no frente a la foto del momento. Antes, cada aportación o cargo llegado entre
+    medias habría provocado una congelación total. Nuevo simulacro de la aportación llegada tras el corte.
+    **Requisito del 2.5:** importar a diario la actividad de Flex al libro antes de conciliar.
+- **Gemelo por el circuito real** (`run_twin(..., via_broker=...)`: guardarraíles, verificador, títulos al
+  límite y ejecución solo si el cierre alcanza el límite; orden del día). Con datos reales de 2020-04 a
+  2026-11 (informativo):
+  - **0 vetos;**
+  - 48 órdenes enviadas y 45 ejecutadas, frente a 47 del motor;
+  - 2 compras recortadas una acción;
+  - 3 compras sin ejecutar porque el cierre subió más de un 1 % (02-06-2023, 04-03-2024 y 03-06-2025); el dinero
+    espera al plan siguiente;
+  - **patrimonio final 25.151,55 € frente a 25.129,19 € del motor (+0,09 %)**: diferencia despreciable y
+    de signo casual;
+  - test en la suite: el gemelo sintético por el circuito real nunca se bloquea.
+- **Desviación declarada del preregistro** (puerta 2, «límites nunca violados»), decidida antes del backtest
+  de la puerta: la tolerancia sobre el peso REAL rige desde que el patrimonio alcanza la compra mínima
+  dividida por la tolerancia, 500 € / 0,075 ≈ **6.667 €**. Por debajo, una sola compra mínima mueve el peso
+  de una clase más que la tolerancia, y la condición falla por construcción, también en los arranques
+  escalonados de 2010-2016 que exige la puerta. Por debajo del umbral, la desviación se publica, pero no
+  suspende. Los límites de la DECISIÓN (objetivos del Risk Engine) rigen siempre. Aprobada por el titular
+  («Adelante», 2026-12-03).
+- **Congelación por pérdida diaria > 4σ:** se mantiene como está preregistrada (opción A, 2026-12-03).
+  Coste aceptado: sin revisión del titular en 5 sesiones, se pierde la compra de ese mes.
 
