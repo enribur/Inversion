@@ -51,6 +51,11 @@ class BacktestConfig(FrozenModel):
     fractional: bool = False  # IBKR no admite fracciones por API: solo como opción manual
     min_liquidity: float = Field(default=0.0, ge=0, lt=1)
     max_weight_per_instrument: float = Field(default=1.0, gt=0, le=1)
+    # Límites exteriores sobre el peso REAL (plan de la Fase 1, rev. 4; hito 1.4): con las políticas
+    # con banda, lo que pasa su límite se vende hasta su objetivo, igual que en el simulador
+    # (policy.simulate, paso 3). Por instrumento y por grupo (renta variable global + España).
+    caps: dict[int, float] = Field(default_factory=dict)
+    group_caps: tuple[tuple[tuple[int, ...], float], ...] = ()
     costs: bool = True
     cost_multiplier: float = Field(default=1.0, ge=0)
     taxes: bool = True

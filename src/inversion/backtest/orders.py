@@ -65,10 +65,23 @@ def make_orders(
     keep = keep_share * nav + reserve
     investable = cash - keep
     if cfg.order_policy in (OrderPolicy.COMPLETO, OrderPolicy.APORTACIONES_CON_BANDA):
+        weight = {
+            i: (values.get(i, 0.0) / nav if nav > 0 else 0.0) for i in set(values) | set(targets)
+        }
+        # Grupos que pasan su límite: venden los miembros que están por encima de su objetivo.
+        group_over: set[int] = set()
+        for members, cap in cfg.group_caps:
+            if sum(weight.get(i, 0.0) for i in members) > cap + 1e-12:
+                group_over |= {i for i in members if weight.get(i, 0.0) > targets.get(i, 0.0)}
         for iid in sorted(set(values) | set(targets)):
-            w = values.get(iid, 0.0) / nav if nav > 0 else 0.0
+            w = weight[iid]
             excess = w - targets.get(iid, 0.0)
-            if excess > cfg.rebalance_band and iid in prices_eur:
+            over = (
+                excess > cfg.rebalance_band
+                or w > cfg.caps.get(iid, 1.0) + 1e-12
+                or iid in group_over
+            )
+            if over and excess > 0 and iid in prices_eur:
                 q = min(qty.get(iid, 0.0), _units(excess * nav, prices_eur[iid], cfg.fractional))
                 if q > 0:
                     orders.append(Order(iid, -1, q, day))

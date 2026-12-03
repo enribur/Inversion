@@ -38,7 +38,7 @@ from inversion.pit.api import PitReader
 from inversion.simulation.daily import Parts, Shapes
 from inversion.simulation.inputs import CLASSES, History
 from inversion.simulation.policy import max_drawdown, simulate
-from inversion.simulation.run import Margin, Mix, base_spec, simulate_mix
+from inversion.simulation.run import Margin, Mix, base_spec, outer_limits, simulate_mix
 from inversion.validation.tracking import Tracker
 
 START, END = date(2010, 10, 1), date(2026, 11, 30)
@@ -76,12 +76,28 @@ def engine_run(
     *,
     fractional: bool,
     capital: float | None = None,
+    limits: bool = False,
+    configuracion: str | None = None,
 ) -> BacktestResult:
-    """Motor con la política del titular. `capital`: inicial sin aportaciones (para el margen)."""
+    """Motor con la política del titular. `capital`: inicial sin aportaciones (para el margen).
+    `limits`: con los límites exteriores de `config/risk_limits.yaml` (hito 1.4), igual que el
+    simulador con `base_spec` por defecto."""
     money = {} if capital is None else {"initial_capital": capital, "monthly_contribution": 0.0}
     variant = "fracciones" if fractional else "titulos_enteros"
     if capital is not None:
         variant = f"margen_capital_{capital:.0f}"
+    lim: dict[str, object] = {}
+    if limits:
+        caps, groups = outer_limits()
+        lim = {
+            "caps": {cls_ids[k]: float(caps[CLASSES.index(k)]) for k in mix.weights
+                     if caps[CLASSES.index(k)] < 1.0},
+            "group_caps": tuple(
+                (tuple(cls_ids[CLASSES[i]] for i in members if CLASSES[i] in cls_ids), cap)
+                for members, cap in groups
+            ),
+        }  # fmt: skip
+        variant += "_con_limites"
     cfg = BacktestConfig(
         start=START,
         end=END,
@@ -91,11 +107,12 @@ def engine_run(
         max_orders_per_rebalance=1,
         fractional=fractional,
         min_liquidity=MIN_LIQUIDITY,
+        **lim,
     )
     strat = FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
     return run_backtest(
         cfg, strat, market, reader, load_costs(), load_tax(), load_delisting(),
-        tracker=tracker, configuracion=f"simulador_vs_motor:{mix.name}",
+        tracker=tracker, configuracion=configuracion or f"simulador_vs_motor:{mix.name}",
         variante=variant,
     )  # fmt: skip
 
@@ -157,7 +174,7 @@ class EngineComparison:
 
 
 def sim_history_run(
-    history: History, mix: Mix, half_spread_bp: Mapping[str, float]
+    history: History, mix: Mix, half_spread_bp: Mapping[str, float], limits: bool = False
 ) -> tuple[pd.Series, float, float]:
     """(índice TWR mensual, IRPF pagado, patrimonio final) del simulador con la historia real."""
     rets = history.returns.loc[pd.Timestamp(START) : pd.Timestamp(END), list(CLASSES)]
@@ -165,9 +182,10 @@ def sim_history_run(
     # Una sola escala del IRPF (la de 2016: 19/21/23 %); el motor aplica la de cada año. Con bases
     # del ahorro por debajo de 50.000 € los tramos que se usan coinciden desde 2016 (declarado).
     # Sin límites exteriores ni dividendo de España: el motor no los tiene en esta prueba.
+    no_limits: dict[str, object] = {} if limits else {"caps": None, "group_caps": ()}
     spec = base_spec(
-        mix, half_spread_bp, 2016, caps=None, group_caps=(), distribution_yield=None,
-        min_liquidity=MIN_LIQUIDITY, band=BAND,
+        mix, half_spread_bp, 2016, distribution_yield=None,
+        min_liquidity=MIN_LIQUIDITY, band=BAND, **no_limits,
     )  # fmt: skip
     res = simulate(rets.to_numpy()[None], spec, rate.to_numpy(), start_month=START.month)
     index = pd.Series(
@@ -186,9 +204,10 @@ def compare(
     engine_res: BacktestResult,
     half_spread_bp: Mapping[str, float],
     variant: str,
+    limits: bool = False,
 ) -> EngineComparison:
     eng = twr_series(engine_res)
-    sim, tax_sim, final_sim = sim_history_run(history, mix, half_spread_bp)
+    sim, tax_sim, final_sim = sim_history_run(history, mix, half_spread_bp, limits)
     last = engine_res.records[-1]
     return EngineComparison(
         mix.name,
