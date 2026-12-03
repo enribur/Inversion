@@ -96,7 +96,9 @@ class RulePbo:
     combos: int
 
 
-def rule_pbo(returns: Array, preference: Array, limits: Array, blocks: int = 16) -> RulePbo:
+def rule_pbo(
+    returns: Array, preference: Array, limits: Array, blocks: int = 16, margin: float = 0.0
+) -> RulePbo:
     """Proxy histórico del sobreajuste de la regla del 1.3 (CSCV de Bailey et al. 2017 con un
     criterio de caída en vez del Sharpe). NO es la regla del 1.3, que mira la probabilidad simulada
     sin margen: aquí se usa la peor caída mensual histórica por bloque con el margen del 1.2, y las
@@ -104,14 +106,16 @@ def rule_pbo(returns: Array, preference: Array, limits: Array, blocks: int = 16)
 
     En cada partición de los bloques en mitades, dentro de muestra se elige la mezcla de mayor
     `preference` (rentabilidad declarada) cuya peor caída por bloque no pasa de su límite; fuera de
-    muestra se mira si esa mezcla lo rompe. `limits`: límite − margen mensual, por mezcla."""
+    muestra se mira si esa mezcla lo rompe. `limits`: límite − margen mensual, por mezcla.
+    `margin`: margen de seguridad ADICIONAL exigido solo dentro de muestra (fuera se mira
+    `limits`)."""
     dd = block_drawdowns(returns, blocks)
     order = np.argsort(-preference, kind="stable")
     viol = none = total = 0
     for is_blocks in itertools.combinations(range(blocks), blocks // 2):
         mask = np.zeros(blocks, dtype=bool)
         mask[list(is_blocks)] = True
-        ok = dd[mask].max(axis=0) <= limits
+        ok = dd[mask].max(axis=0) <= limits - margin
         total += 1
         feasible = order[ok[order]]
         if len(feasible) == 0:
@@ -121,6 +125,23 @@ def rule_pbo(returns: Array, preference: Array, limits: Array, blocks: int = 16)
         viol += bool(dd[~mask, best].max() > limits[best])
     chosen = total - none
     return RulePbo(viol / chosen if chosen else float("nan"), none / total, total)
+
+
+MARGIN_GRID = tuple(i / 200 for i in range(41))  # 0 a 0,20 de 0,005 en 0,005
+
+
+def calibrated_margin(
+    returns: Array, preference: Array, limits: Array, target: float = 0.05,
+    grid: Sequence[float] = MARGIN_GRID, blocks: int = 16,
+) -> tuple[float, RulePbo] | None:  # fmt: skip
+    """Menor margen de seguridad dentro de muestra (de `grid`, en orden) con el que la tasa de
+    fallo fuera de muestra de `rule_pbo` no pasa de `target`; None si ninguno de la rejilla lo
+    consigue."""
+    for m in grid:
+        res = rule_pbo(returns, preference, limits, blocks, m)
+        if not np.isnan(res.p_violation) and res.p_violation <= target:
+            return m, res
+    return None
 
 
 def data_fingerprint(*parts: Array | Sequence[str]) -> str:

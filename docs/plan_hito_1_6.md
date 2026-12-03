@@ -268,3 +268,21 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
    (permitiría caídas encadenadas por encima del 40 % desde el máximo real). El coste es pequeño y se vigila.
 4. **DSR de la Fase 2: N efectivo con el método congelado.** Agrupación de `overfit.effective_trials`, con sus
    parámetros de hoy, fijados en un preregistro antes de la Fase 2. El N bruto se publica siempre como información.
+
+### Resultados (2026-12-03)
+
+- **Margen calibrado** (`gate.calibrated_margin`, en `scripts/puerta_fase1.py`): el menor margen extra dentro de
+  muestra que deja el fallo fuera de muestra del proxy en el 5 % o menos.
+  - Prudente: 0,030. Moderado: 0,015. Dinámico: 0,035.
+  - En el moderado, una nueva evaluación del 1.3 exigiría una peor caída por bloque ≤ 0,180, en lugar de ≤ 0,195.
+    La mezcla vigente tiene 0,116.
+  - Está calibrado con la misma historia, así que es una protección para el futuro, no evidencia independiente.
+- **1.5c, ejecución que cuenta** (`docs/calidad/2026-12-03_robusta.md`): **no se adopta.**
+  - Cumple seis de las ocho condiciones. En el estrés de diversificación fallida, la v4 supera el −25 % en el
+    4,4 % / 6,5 % de las trayectorias y la robusta en el 0,19 % / 0,09 %; McNemar: 418 salvadas, 0 perdidas.
+  - Falla el encierro: p90 de 22 a 35 meses en bloques de 36, cuando el máximo eran 6 meses más.
+  - Falla la crisis de 2000-03: −12,6 % → −12,9 %, cuando el máximo era 0,1 puntos.
+  - **Decisión del titular: se mantiene la v4.** El riesgo con diversificación fallida queda declarado y se vigila
+    con la correlación entre bonos y acciones. No se ajustan umbrales después de ver los resultados.
+  - Propuesta para la Fase 2, sin decidir: una versión que vuelva antes a la mezcla y no venda en caídas cortas. Sería
+    un ensayo nuevo diseñado con estos datos ya vistos, y eso se declarará.

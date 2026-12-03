@@ -25,6 +25,7 @@ from inversion.validation.gate import (
     audit_ledger,
     audit_prereg,
     block_drawdowns,
+    calibrated_margin,
     rule_pbo,
 )
 from inversion.validation.tracking import ledger_vs_mlflow
@@ -115,9 +116,14 @@ def rule_pbo_report(engine: sa.Engine, trials: list[Trial]) -> np.ndarray:
         pref = w5 @ annual
         limits = np.array([prof.limit - MARGIN_1_2(rv) for rv, *_ in mixes])
         res = rule_pbo(x @ w5.T, pref, limits)
+        cal = calibrated_margin(x @ w5.T, pref, limits)
+        margin = ("ninguno hasta 0,20" if cal is None else
+                  f"{cal[0]:.3f} (fallo fuera {cal[1].p_violation:.3f}, "
+                  f"sin factible {cal[1].p_none_feasible:.3f})")  # fmt: skip
         print(
             f"  {prof.name}: {len(mixes)} mezclas; P(rompe fuera de muestra) = "
-            f"{res.p_violation:.3f}; sin ninguna factible dentro = {res.p_none_feasible:.3f}"
+            f"{res.p_violation:.3f}; sin ninguna factible dentro = {res.p_none_feasible:.3f}; "
+            f"margen calibrado al 5 %: {margin}"
         )
     frozen = yaml.safe_load((REPO_ROOT / "config" / "sistema_fase1.yaml").read_text())["mezcla"]
     w = np.array([frozen[c] for c in CLASSES])

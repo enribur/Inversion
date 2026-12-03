@@ -4,9 +4,17 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 
-from inversion.validation.gate import Commit, Trial, audit_ledger, audit_prereg
+from inversion.validation.gate import (
+    Commit,
+    Trial,
+    audit_ledger,
+    audit_prereg,
+    calibrated_margin,
+    rule_pbo,
+)
 
 T0 = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
 MADRID = timezone(timedelta(hours=1))
@@ -95,3 +103,22 @@ def test_data_fingerprint_detects_any_change() -> None:
     assert data_fingerprint(y, ["2020-01", "2020-02"]) != base
     assert data_fingerprint(x, ["2020-01", "2020-03"]) != base
     assert data_fingerprint(x.reshape(3, 2), ["2020-01", "2020-02"]) != base
+
+
+def test_calibrated_margin_lowers_out_of_sample_violations() -> None:
+    """Una mezcla arriesgada que unas veces cumple y otras no: sin margen se elige y rompe fuera
+    de muestra; con margen se elige la prudente y deja de romper."""
+    rng = np.random.default_rng(3)
+    t = 16 * 24
+    safe = rng.normal(0.002, 0.005, t)
+    risky = rng.normal(0.006, 0.03, t)
+    r = np.column_stack([safe, risky])
+    pref = np.array([0.02, 0.06])
+    limits = np.array([0.15, 0.15])
+    base = rule_pbo(r, pref, limits)
+    found = calibrated_margin(r, pref, limits, target=0.05)
+    assert found is not None
+    m, res = found
+    assert res.p_violation <= 0.05
+    assert m == 0.0 or base.p_violation > 0.05
+    assert rule_pbo(r, pref, limits, margin=0.0).p_violation == base.p_violation
