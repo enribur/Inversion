@@ -1,8 +1,8 @@
 # Preregistro del hito 1.5b (docs/plan_hito_1_5.md, revisión 3, aprobada por el titular el 2026-12-03).
 # Se sube a git ANTES de la primera ejecución de la familia fase1_limites. scripts/limites_fase1.py se niega a
 # ejecutar si este fichero no está en git o tiene cambios. Cambiarlo después exige declararlo; cuenta como ensayo.
-version: 1
-plan: "docs/plan_hito_1_5.md (revisión 3 del 1.5b)"
+version: 2
+plan: "docs/plan_hito_1_5.md (revisión 4 del 1.5b; la versión 1 nunca se ejecutó con registro)"
 modelo_riesgo: E_fhs_garch            # elegido en el 1.5a (docs/calidad/2026-12-03_riesgo.md)
 parametros_modelo: config/preregistro_1_5.yaml
 
@@ -81,3 +81,45 @@ informacion:
       "2022": ["2022-01-03", "2022-10-31"]}
   - correlacion_bonos_acciones        # régimen de signo (20 sesiones seguidas > 0)
   - sesiones_degradadas_y_sin_datos
+
+# ======================================================================================================
+# REVISIÓN 4 (2026-12-03, aprobada por el titular). SUSTITUYE la regla, las acciones, la validación y la adopción
+# de la versión 1 (que queda arriba como historia): la crítica del plan (§ Revisión 4) mostró que reducir el oro
+# empeora la peor caída histórica. scripts/limites_fase1.py usa solo este bloque y `fallos.degradado.basilea_roja`.
+revision_4:
+  regla_supervivencia:
+    caida_maxima: 0.25                  # config/risk_limits.yaml (titular)
+    horizonte_meses: 36
+    historia: "rentabilidades mensuales del 1.3 (inputs.load_history), solo meses anteriores al de la decisión"
+    escalera:
+      renta_variable: [0.30, 0.25, 0.20, 0.15, 0.10, 0.05, 0.0]   # resto en proporciones de bonos:oro:mon
+      conservar_no_monetario: [0.75, 0.50, 0.25, 0.0]           # después, bonos y oro hacia el monetario
+    renta_variable_minima_emergencia: 0.0   # config/risk_limits.yaml, drawdown.emergency_min_equity (titular)
+    cambio_maximo_mes: 0.10             # config/risk_limits.yaml, max_monthly_change_per_class
+    reentrada: "automática: la misma regla con la caída menor"
+  motor_diario:
+    periodo: ["2010-10-01", "2026-11-30"]   # el de la validación del 1.4
+    politica: "decisión 10 (tarifa fija, umbral 500 €, 20 % XEON, fracciones como en la validación del 1.4)"
+    oro: 4GLD.XETRA                     # 8PSG no existe antes de 2020-03 (declarado)
+    variantes: [sin_regla, con_regla]   # información: una sola trayectoria
+  simulador_mensual:
+    base: "allocation.evaluate del 1.3/1.4 con config/preregistro_1_4.yaml (revisión 2: decisión 10)"
+    tabla_s: "historia completa 1972-2026 (dentro de muestra: declarado; por eso la validación cruzada)"
+    variantes: [sin_regla, con_regla]
+  adopcion:                             # se adopta con_regla solo si se cumplen las cinco
+    - mcnemar: {combinacion: [completa, "12-24", prima_central, semilla_1], unilateral: true, alfa: 0.05}
+    - peor_probabilidad: "con regla ≤ sin regla (máximo del 1.3: submuestras × bloques × primas × semillas)"
+    - validacion_cruzada: "mitades A y B del 1.4 (prima central, ambos bloques, semilla 1) con la tabla S de la
+        historia FUERA de cada mitad: probabilidad con regla ≤ sin regla en las cuatro"
+    - coste_maximo: 0.0053              # patrimonio mediano neto a 10 años, prima central, semilla 1
+    - crisis: "ninguna crisis real ni el sintético del 1.3 empeora más de 0,1 puntos"
+  si_no_se_adopta: "sin regla: el sistema vigila y alerta (la protección es la mezcla del 1.3)"
+  vigilancia:                           # el modelo E del 1.5a: no decide, alerta
+    - es_y_probabilidad_dia_siguiente
+    - degradado_basilea: {ventana: 250, excepciones_99_minimas: 10}
+    - correlacion_bonos_acciones: {umbral: 0.0, sesiones: 20}
+    - estado_supervivencia_hoy           # caída, colchón, S del escalón actual y escalón requerido
+  informacion:
+    - crisis_historicas_motor            # las siete del bloque informacion de arriba
+    - diversificacion_fallida: "S del moderado con bonos y oro con el signo cambiado en los meses en que cae la
+        renta variable (se mueven con ella, como en 2022 o los setenta)"
