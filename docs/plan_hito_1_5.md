@@ -130,3 +130,20 @@
 ## 10. Lo que necesito
 
 Solo la aprobación del plan. No hay ninguna decisión operativa para ti: los límites se derivan de tus parámetros.
+
+## Resultado del 1.5a (2026-12-03)
+
+Informe: `docs/calidad/2026-12-03_riesgo.md` (15 ensayos en `fase1_riesgo`: 7 candidatos, λ 0,97 y 7 de la
+sensibilidad de la cuarentena).
+
+- **Modelo elegido: E (FHS-GJR-GARCH).** Es el único que pasa los cinco tests con Holm (excepciones 86/81 al
+  97,5 % y 38/32 al 99 %; McNeil-Frey p = 0,47) y pasa en las dos mitades. El G (combinado) solo cae por
+  agrupamiento de excepciones al 97,5 %; D, C, B, F y A no pasan.
+- Robusto a la sensibilidad de la cuarentena (con los cierres de volumen 0, el elegido sigue siendo E).
+- **Puntos débiles para el 1.5b:** a 10 sesiones el FHS con volatilidad constante subestima la cola (9
+  excepciones al 99 % frente a 3,2 esperadas, p = 0,008), y la probabilidad de caída del 5-10 % sale algo
+  por debajo de la real (p. ej. 1,7 % prevista frente a 2,6 % real para −10 % en 63 sesiones). Los límites
+  del 1.5b no pueden apoyarse en esas medidas sin corregirlas con una regla validada.
+- Declarado: la muestra común empieza en 2014-02 (no 2012-11) por el calentamiento del GARCH; el GJR-GARCH
+  no converge en 23 reestimaciones de los bonos y 121 del monetario (se mantienen los parámetros previos);
+  la cartera real del motor pasa al 1.5b.
