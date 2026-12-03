@@ -245,3 +245,26 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
      validada.
    - **Declarado:** decidir cada día bajaría antes en una caída rápida, pero no está validado y en el control
      costó más.
+
+## 10. Respuesta a las debilidades de la puerta (decisiones del titular, 2026-12-03)
+
+1. **Sobreajuste de la parte histórica de la elección (proxy del 23 %):** se calcula en la auditoría de la puerta un
+   margen de seguridad calibrado, el que baja la tasa de fallo fuera de muestra al 5 % con las mismas particiones.
+   Cualquier nueva evaluación del 1.3 por los disparadores de vigencia exigirá «caída ≤ límite − margen» dentro de
+   muestra. La mezcla vigente no cambia: su peor caída por bloque es 0,116, frente a un límite con margen de 0,195.
+2. **La tabla S solo conoce el pasado: opción A, hito 1.5c** (`config/preregistro_1_5c.yaml`). S pasa a ser el p95
+   del peor caso en 36 meses sobre 500 historias remuestreadas por bloques de 12-24 meses.
+   - Decide un estrés de diversificación fallida: bonos y oro caen con la bolsa, y las tablas de las dos reglas se
+     calculan con la historia real, así que ninguna conoce ese régimen. Se adopta con McNemar.
+   - Además tiene que cumplir:
+     - no empeorar el caso normal ni la validación cruzada;
+     - coste mediano ≤ 0,53 % y coste condicionado p10 ≥ −3 %;
+     - encierro: p90 de meses fuera de la mezcla como mucho 6 más que la v4;
+     - crisis: ninguna peor.
+   - Comprobación de diseño previa, que solo mira la tabla: S0 robusta 0,171 < 0,25, así que la regla es viable.
+     Empezaría a reducir con una caída del 9,6 % y no del 15,2 %.
+   - Si se adopta, se repite la integración.
+3. **Encierro en liquidez: se acepta.** Medir desde un máximo de 36 meses, o reiniciarlo, debilitaría el −25 %
+   (permitiría caídas encadenadas por encima del 40 % desde el máximo real). El coste es pequeño y se vigila.
+4. **DSR de la Fase 2: N efectivo con el método congelado.** Agrupación de `overfit.effective_trials`, con sus
+   parámetros de hoy, fijados en un preregistro antes de la Fase 2. El N bruto se publica siempre como información.

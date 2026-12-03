@@ -10,7 +10,7 @@ máximo por clase y mes. No usa ningún modelo de volatilidad.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -127,10 +127,41 @@ def move(
 
 
 def monthly_tables(
-    rets: pd.DataFrame, steps: Sequence[Array], horizon: int, months: Iterable[pd.Period]
-) -> dict[tuple[int, int], Array]:
+    rets: pd.DataFrame, steps: Sequence[Array], horizon: int, months: Iterable[pd.Period],
+    table: Callable[[Array], Array] | None = None,
+) -> dict[tuple[int, int], Array]:  # fmt: skip
     """Tabla S de cada mes de decisión con la historia mensual ANTERIOR a ese mes (punto en el
-    tiempo): (año, mes) → S de cada escalón."""
+    tiempo): (año, mes) → S de cada escalón. `table(x)` calcula la tabla (por defecto, la peor
+    caída histórica)."""
     idx = pd.DatetimeIndex(rets.index)
-    return {(p.year, p.month): survival_table(rets[idx < p.start_time].to_numpy(), steps, horizon)
-            for p in months}  # fmt: skip
+    fn = table or (lambda x: survival_table(x, steps, horizon))
+    return {(p.year, p.month): fn(rets[idx < p.start_time].to_numpy()) for p in months}
+
+
+def worst_drawdowns(x: Array, steps: Sequence[Array], horizon: int) -> Array:
+    """Igual que `survival_table` (peor caída en ventanas de `horizon` meses, por escalón), pero
+    vectorizado. Con T ≥ horizon basta con las ventanas completas: una ventana final más corta está
+    contenida en la completa que termina en el mismo mes."""
+    r = x @ np.asarray(steps).T  # (T, L)
+    t = len(r)
+    if t < horizon:
+        return survival_table(x, steps, horizon)
+    win = np.lib.stride_tricks.sliding_window_view(r, horizon, axis=0)  # (T-h+1, L, h)
+    lvl = np.cumprod(1.0 + win, axis=2)
+    lvl = np.concatenate([np.ones((*lvl.shape[:2], 1)), lvl], axis=2)
+    dd = 1.0 - lvl / np.maximum.accumulate(lvl, axis=2)
+    return np.asarray(dd.max(axis=(0, 2)))
+
+
+def robust_table(
+    x: Array, steps: Sequence[Array], horizon: int, replicas: int, block: tuple[int, int],
+    seed: int, quantile: float = 0.95,
+) -> Array:  # fmt: skip
+    """Tabla S robusta (hito 1.5c): cuantil `quantile` de la peor caída en `horizon` meses sobre
+    `replicas` historias remuestreadas por bloques (misma longitud que `x`). Estima lo que la
+    historia pudo haber sido, sin modelo."""
+    from inversion.simulation.bootstrap import block_indices
+
+    idx = block_indices(len(x), replicas, len(x), block[0], block[1], seed)
+    worst = np.array([worst_drawdowns(x[i], steps, horizon) for i in idx])  # (B, L)
+    return np.asarray(np.quantile(worst, quantile, axis=0))

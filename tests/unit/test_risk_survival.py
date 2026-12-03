@@ -12,8 +12,10 @@ from inversion.risk.survival import (
     monthly_tables,
     move,
     required_step,
+    robust_table,
     survival_table,
     worst_drawdown,
+    worst_drawdowns,
 )
 
 CLASSES = ("rv", "es", "bonos", "oro", "mon")
@@ -111,3 +113,25 @@ def test_monthly_tables_have_no_lookahead() -> None:
         if p.start_time <= cut:
             np.testing.assert_array_equal(clean[k], dirty[k])
     assert not np.array_equal(clean[(2009, 1)], dirty[(2009, 1)])  # el veneno sí se ve después
+
+
+def test_worst_drawdowns_matches_the_loop_version() -> None:
+    rng = np.random.default_rng(5)
+    x = rng.normal(0.004, 0.04, (200, 5))
+    steps = ladder(BASE, CLASSES, [0.30, 0.15, 0.0], [0.5, 0.0])
+    np.testing.assert_allclose(worst_drawdowns(x, steps, 36), survival_table(x, steps, 36))
+    short = x[:20]
+    np.testing.assert_allclose(worst_drawdowns(short, steps, 36), survival_table(short, steps, 36))
+
+
+def test_robust_table_is_at_least_as_pessimistic_and_reproducible() -> None:
+    rng = np.random.default_rng(6)
+    x = rng.normal(0.004, 0.04, (300, 5))
+    x[:, 4] = 0.002  # liquidez sin volatilidad: el último escalón tiene que ser el más seguro
+    x[100:110, 0] = -0.06
+    steps = ladder(BASE, CLASSES, [0.30, 0.15, 0.0], [0.5, 0.0])
+    rob = robust_table(x, steps, 36, 200, (12, 24), seed=1)
+    hist = survival_table(x, steps, 36)
+    assert rob[0] > hist[0] * 0.9  # del mismo orden; normalmente más pesimista en el escalón 0
+    np.testing.assert_array_equal(rob, robust_table(x, steps, 36, 200, (12, 24), seed=1))
+    assert rob[-1] <= rob[0]

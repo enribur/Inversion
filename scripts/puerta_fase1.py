@@ -29,13 +29,18 @@ from inversion.validation.gate import (
 )
 from inversion.validation.tracking import ledger_vs_mlflow
 
-PREREGS = {  # familia → preregistro
-    "fase1_asignacion": "config/preregistro_fase1.yaml",
-    "fase1_operativa": "config/preregistro_1_4.yaml",
-    "fase1_riesgo": "config/preregistro_1_5.yaml",
-    "fase1_limites": "config/preregistro_1_5b.yaml",
+# preregistro → (familia, texto de configuración de sus ensayos; None = todos los de la familia).
+# El preregistro tiene que estar en git antes del PRIMERO de sus ensayos.
+PREREGS: dict[str, tuple[str, str | None]] = {
+    "config/preregistro_fase1.yaml": ("fase1_asignacion", None),
+    "config/preregistro_1_4.yaml": ("fase1_operativa", None),
+    "config/preregistro_1_5.yaml": ("fase1_riesgo", None),
+    "config/preregistro_1_5b.yaml": ("fase1_limites", None),
+    "config/preregistro_1_5c.yaml": ("fase1_limites", "robusta"),
+    "config/preregistro_1_6.yaml": ("fase1_puerta", None),
 }
-FAMILIES = ["fase1_diagnostico", *PREREGS, "fase1_puerta"]
+FAMILIES = ["fase1_diagnostico", "fase1_asignacion", "fase1_operativa", "fase1_riesgo",
+            "fase1_limites", "fase1_puerta"]  # fmt: skip
 
 
 def git(*args: str) -> str:
@@ -74,11 +79,10 @@ def main() -> int:
         miss_l, miss_m = ledger_vs_mlflow(engine, uri, fam)
         findings[f"registro:{fam} ({len(ft)} altas)"] = audit_ledger(ft, miss_l, miss_m, declared,
                                                                     commits)  # fmt: skip
-        if fam in PREREGS:
-            first = min((t.recorded_at for t in ft), default=None)
-            findings[f"preregistro:{PREREGS[fam]}"] = audit_prereg(
-                PREREGS[fam], prereg_commits(PREREGS[fam]), first
-            )
+    for path, (fam, text) in PREREGS.items():
+        own = [t for t in trials if t.familia == fam and (text is None or text in t.configuracion)]
+        first = min((t.recorded_at for t in own), default=None)
+        findings[f"preregistro:{path}"] = audit_prereg(path, prereg_commits(path), first)
     cash = rule_pbo_report(engine, trials)
     dsr_report(cash)
     bad = 0
