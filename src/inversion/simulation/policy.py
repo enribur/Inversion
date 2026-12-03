@@ -61,6 +61,9 @@ class PolicySpec:
     # compra y la liquidez se acumula. Las ventas por banda o por límite se revisan cada mes igual.
     min_order: float = 0.0
     commission_fee: float = 0.0  # tasa fija por orden, como `fee_eur` de la tarifa del motor
+    # Clases con otra tarifa (índice, porcentaje, mínimo, tasa fija), como `sin_escalonada` del
+    # motor: con la escalonada, España (Madrid) paga la fija.
+    class_commission: tuple[tuple[int, float, float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -149,12 +152,13 @@ def simulate(
     peak = np.ones(p)
     daily_dd = np.zeros(p)
 
-    def commission(amount: Array) -> Array:
-        return np.where(
-            amount > 0,
-            np.maximum(spec.commission_min, spec.commission_rate * amount) + spec.commission_fee,
-            0.0,
-        )
+    c_rate, c_min, c_fee = (np.full(k, x) for x in (spec.commission_rate, spec.commission_min,
+                                                       spec.commission_fee))  # fmt: skip
+    for j, rate_j, min_j, fee_j in spec.class_commission:
+        c_rate[j], c_min[j], c_fee[j] = rate_j, min_j, fee_j
+
+    def commission(amount: Array, j: int | NDArray[np.intp]) -> Array:
+        return np.where(amount > 0, np.maximum(c_min[j], c_rate[j] * amount) + c_fee[j], 0.0)
 
     def sell_class(j: int, amount: Array) -> None:
         """Vende `amount` (EUR de valor; 0 = nada) de la clase j, lotes más antiguos primero."""
@@ -169,7 +173,7 @@ def simulate(
         cost_sold = ((lots - new) * unit_cost[:, :, j]).sum(1)
         units[:, :, j] = new
         spread = amount * hs[j]
-        comm = commission(amount)
+        comm = commission(amount, j)
         proceeds = amount - spread - comm
         year_gain += np.where(amount > 0, proceeds - cost_sold, 0.0)
         cash += proceeds
@@ -220,10 +224,10 @@ def simulate(
         deficit[:, tg <= 0] = -np.inf
         jb = np.argmax(deficit, axis=1)
         ok = (investable > 0) & (deficit[rows, jb] > 0)
-        amount = np.where(ok, investable - commission(investable), 0.0)
+        amount = np.where(ok, investable - commission(investable, jb), 0.0)
         amount = np.where(amount >= spec.min_order, amount, 0.0)
         amount = np.maximum(amount, 0.0)
-        comm = commission(amount)
+        comm = commission(amount, jb)
         spread = amount * hs[jb]
         bought = (amount - spread) / price[rows, jb]
         units[rows, t + 1, jb] += bought

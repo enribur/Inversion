@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from inversion.backtest.config import load_costs, load_tax
 from inversion.simulation.bootstrap import block_indices, demeaned, paths
 from inversion.simulation.daily import Shapes
-from inversion.simulation.inputs import CLASSES, History
+from inversion.simulation.inputs import CLASSES, MONEY, MONEY_DRAG, History
 from inversion.simulation.policy import (
     Array,
     CashRule,
@@ -110,10 +110,12 @@ def base_spec(
     **kw: Any,
 ) -> PolicySpec:
     """Política del titular con los costes, límites e IRPF (escala de `tax_year`) de config/.
-    `tariff`: la de IBKR de `config/costes.yaml` (todas las clases cotizan en Xetra salvo España;
-    la tarifa escalonada en Madrid, si no existe, no se modela aparte: España es el 3 %)."""
+    `tariff`: la de IBKR de `config/costes.yaml`. Todas las clases cotizan en Xetra salvo España
+    (Madrid): si la tarifa no se aplica en Madrid (`sin_escalonada`), España paga la fija, como en
+    el motor."""
     costs, tax = load_costs(), load_tax()
     fixed = costs.tarifas[tariff]
+    flat = costs.tarifas["ibkr_fija"]
     ci = costs.interes_liquidez
     caps, groups = outer_limits()
     scale, _ = tax.scale(tax_year)
@@ -126,6 +128,11 @@ def base_spec(
         commission_rate=fixed.rate,
         commission_min=fixed.min_eur,
         commission_fee=fixed.fee_eur,
+        class_commission=(
+            ((CLASSES.index("es"), flat.rate, flat.min_eur, flat.fee_eur),)
+            if "MC" in fixed.sin_escalonada
+            else ()
+        ),
         half_spread_bp=np.array([half_spread_bp.get(k, 0.0) for k in CLASSES]),
         distribution_yield=dist,
         scale=scale,
@@ -205,6 +212,11 @@ def simulate_mix(
     `history`), cada mes remuestreado lleva su recorrido diario y se mide la caída diaria."""
     del mix
     hist = demeaned(history.returns[list(CLASSES)].to_numpy(), annual, demean=demean)
+    if demean:
+        # El monetario sigue al tipo de hoy, como la liquidez (que rinde `cash_rate` constante): sin
+        # las oscilaciones históricas de los tipos, que no tiene un ETF del €STR.
+        j = CLASSES.index(MONEY)
+        hist[:, j] = (1.0 + annual[j]) ** (1.0 / 12.0) - 1.0
     lo, hi = BLOCKS[block]
     idx = block_indices(len(hist), n_paths, months, lo, hi, seed)
     sh = None if shapes is None else (shapes.dev, shapes.frac, idx)
@@ -257,6 +269,7 @@ def scenario_returns(history: History, sc: Scenario) -> tuple[Array, Array]:
 def synthetic_returns(cash_rate: float) -> tuple[Array, Array]:
     _, months, eq, bonds = SYNTHETIC
     r = np.full((months, len(CLASSES)), cash_rate / 12)
+    r[:, CLASSES.index(MONEY)] = (cash_rate - MONEY_DRAG) / 12
     for k in EQUITY:
         r[:, CLASSES.index(k)] = (1 + eq) ** (1 / months) - 1
     r[:, CLASSES.index("bonos")] = (1 + bonds) ** (1 / months) - 1

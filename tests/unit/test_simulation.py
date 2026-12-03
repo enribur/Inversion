@@ -466,3 +466,17 @@ def test_rolling_windows_are_75_ten_year_windows() -> None:
     assert w[0] == (date(2010, 10, 1), date(2020, 9, 30))
     assert w[-1] == (date(2016, 12, 1), date(2026, 11, 30))
     assert all((b.year - a.year) * 12 + b.month - a.month + 1 == 120 for a, b in w)
+
+
+def test_money_class_follows_todays_rate_in_bootstrap_paths() -> None:
+    # La historia sintética da al monetario un 3 % anual; con un €STR declarado del 2 % y un TER
+    # del 0,10 %, cada mes de cada trayectoria rinde (1,019)^(1/12) − 1, sin ruido histórico.
+    h = _history()
+    rets = h.returns.copy()
+    rets["mon"] = np.linspace(0.0, 0.01, len(rets))  # tipos históricos que oscilan
+    h = History(rets, h.cash_rate, 0, h.drag)
+    mix = Mix("m", {"mon": 0.95})
+    ann = np.array([0.05, 0.05, 0.03, 0.02, 0.019])
+    spec = PolicySpec(targets=mix.vector(), **NO_COST)
+    res = simulate_mix(h, ann, 0.0, mix, spec, n_paths=50, months=24)
+    assert np.std(res.twr[:, 5:]) < 1e-9
