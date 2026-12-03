@@ -79,7 +79,8 @@ def main() -> int:
             findings[f"preregistro:{PREREGS[fam]}"] = audit_prereg(
                 PREREGS[fam], prereg_commits(PREREGS[fam]), first
             )
-    rule_pbo_report(engine, trials)
+    cash = rule_pbo_report(engine, trials)
+    dsr_report(cash)
     bad = 0
     for k, v in findings.items():
         print(("✔ " if not v else "✘ ") + k)
@@ -89,7 +90,7 @@ def main() -> int:
     return bad
 
 
-def rule_pbo_report(engine: sa.Engine, trials: list[Trial]) -> None:
+def rule_pbo_report(engine: sa.Engine, trials: list[Trial]) -> np.ndarray:
     """Proxy histórico de la PBO de la regla del 1.3 (no del Sharpe), con los datos del 1.3."""
     with engine.connect() as conn:
         snap = conn.execute(sa.select(trial_ledger.c.datos).where(
@@ -122,6 +123,43 @@ def rule_pbo_report(engine: sa.Engine, trials: list[Trial]) -> None:
     verdict = "nunca lo rompe" if worst <= lim else "LO ROMPE"
     print(f"  mezcla adoptada (sistema_fase1.yaml): peor caída mensual por bloque {worst:.3f}; "
           f"límite con margen {lim:.3f}: {verdict}")  # fmt: skip
+    return np.asarray(hist.cash_rate.to_numpy() / 12)
+
+
+def dsr_report(cash: np.ndarray, chosen: str = "rv30_bon35_oro15_liq20@moderado") -> None:
+    """DSR de la mezcla ELEGIDA (el 1.3 publicó el de la de mejor Sharpe), con las series históricas
+    en exceso de liquidez que el 1.3 guardó en MLflow (las de la rejilla, sin las alternativas)."""
+    import mlflow
+    import pandas as pd
+
+    from inversion.validation import overfit
+
+    mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
+    df = mlflow.search_runs(experiment_names=["fase1_asignacion"], max_results=5000)
+    assert isinstance(df, pd.DataFrame)
+    grid_runs = df[(df["params.alternativa"].fillna("") == "")
+                   & df["params.pesos_rv_bonos_oro_liq"].notna()]  # fmt: skip
+    cols, names = [], []
+    for _, row in grid_runs.sort_values("tags.configuracion").iterrows():
+        path = mlflow.artifacts.download_artifacts(
+            run_id=row["run_id"], artifact_path="rentabilidades.parquet"
+        )
+        cols.append(pd.read_parquet(path)["r"].to_numpy())
+        names.append(str(row["tags.configuracion"]))
+    r = np.column_stack(cols) - cash[:, None]  # en exceso de liquidez, como `deflate` del 1.3
+    srs = np.array([overfit.sharpe(r[:, i]) for i in range(r.shape[1])])
+    eff = overfit.effective_trials(r)
+    raw_var = float(np.var(srs, ddof=1))
+    eff_var = overfit.cluster_sharpe_variance(r, eff.labels) if eff.n > 1 else raw_var
+    i = names.index(chosen)
+    rank = int((srs > srs[i]).sum()) + 1
+    print(f"DSR de la elegida ({chosen}), {len(names)} series de la rejilla:")
+    print(
+        f"  Sharpe mensual {srs[i]:.3f} (puesto {rank} de {len(names)}; mejor {srs.max():.3f}); "
+        f"PSR {overfit.probabilistic_sharpe(r[:, i]):.3f}; DSR con N bruto "
+        f"{overfit.deflated_sharpe(r[:, i], r.shape[1], raw_var):.3f}; con N efectivo ({eff.n}) "
+        f"{overfit.deflated_sharpe(r[:, i], eff.n, eff_var):.3f}"
+    )
 
 
 if __name__ == "__main__":
