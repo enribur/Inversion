@@ -8,6 +8,9 @@ drawdown:
   mode: reglas                # manual | reglas — "reglas" confirmado por el titular (2026-12-03): solo actúan las acciones validadas del 1.5b
   increase_cooling_days: 30   # espera obligatoria antes de que un aumento de tolerancia entre en vigor
   decided_on: "2026-12-01"
+  # Regla de supervivencia (1.5b, revisión 4): renta variable mínima SOLO en emergencia, cuando la regla lo exige y
+  # mientras dure; fuera de emergencia rige outer_limits.renta_variable.min (titular, 2026-12-03).
+  emergency_min_equity: 0.0
 
 min_liquidity: 0.05           # siempre invertida en letras o monetarios en EUR
 

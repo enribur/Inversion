@@ -214,7 +214,7 @@ El repaso del 1.5a encontró cuatro fallos en el §5 aprobado. Ninguno se puede 
 actuaría en caídas profundas o con volatilidad muy alta, como en marzo de 2020, que es justo cuando vender sale
 más caro. El backtest dirá si compensa; si no compensa, solo quedan los vetos.
 
-## Revisión 4 del 1.5b (2026-12-03, pendiente de aprobación): crítica de la revisión 3
+## Revisión 4 del 1.5b (2026-12-03, aprobada por el titular el mismo día; renta variable mínima en emergencia: 0 %)
 
 Antes de la ejecución que cuenta, una prueba de humo sin registro (mismo código y preregistro) y tres diagnósticos
 con la historia mensual 1972-2026 (`scripts/diagnosticos/`) muestran que la revisión 3 es mala. **No se ejecuta.**

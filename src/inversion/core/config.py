@@ -46,6 +46,8 @@ class MaxDrawdownPolicy(FrozenModel):
     mode: Literal["manual", "reglas"]
     increase_cooling_days: int = Field(ge=0)
     decided_on: str
+    # Renta variable mínima solo en emergencia (regla de supervivencia, hito 1.5b revisión 4).
+    emergency_min_equity: float = Field(ge=0.0, le=1.0, default=0.30)
 
 
 class SpainStocksSleeve(FrozenModel):
