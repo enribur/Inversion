@@ -57,15 +57,13 @@ Auditorías: `scripts/puerta_fase1.py`. Integración: `docs/calidad/2026-12-03_i
   de muestra de verdad es el paper trading.
 - **Con el capital actual, el patrimonio a 5 años lo deciden las aportaciones.** Lo que más importa es lo
   operativo: costes, constancia, fiscalidad y no anular el sistema en una caída.
-- **Prioridad propuesta antes de investigar más: la parte operativa.**
-  - datos diarios y bucle de paper trading;
-  - alertas;
-  - caída medida sobre la cartera real;
-  - IRPF con FIFO;
-  - IBKR.
-- **La Fase 2 como pregunta que puede salir negativa:** ¿elegir valores gana a EUNL después de costes reales con
-  este capital? El benchmark y el número de ensayos se fijan antes de empezar, y se acepta de antemano que la
-  respuesta puede ser «no».
+- **Prioridad propuesta antes de investigar más: la parte operativa**, que es justo la Fase 2 de `docs/diseno.md`
+  §12: Risk Engine con veto, rebalanceo por bandas, guardarraíles, verificador previo a cada operación, kill switch
+  y conexión con IBKR en paper. Hay que añadir la caída medida sobre la cartera real y el IRPF con FIFO.
+- **La selección de acciones es la Fase 6**, no la 2. Se planteará como una pregunta que puede salir negativa:
+  ¿elegir valores gana a EUNL después de costes reales con el capital de entonces? El benchmark y el número de
+  ensayos se fijan antes de empezar. (Corregido el 2026-12-03: una versión anterior de este informe la llamaba
+  Fase 2.)
 
 ## 5. Decisiones del titular para cerrar la Fase 1
 
