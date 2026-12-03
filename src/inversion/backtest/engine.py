@@ -498,7 +498,11 @@ def run_backtest(
             if cfg.costs:
                 tf = costs.tarifas[cfg.tariff.value]
                 fixed = tf.min_eur + tf.fee_eur
-                buffer = (fixed + costs.cambio_divisa.min_eur) * cfg.cost_multiplier
+                # El cambio de divisa solo se reserva si algún instrumento no cotiza en EUR.
+                fx = any(market.info[i].currency != "EUR" for i in ids if i in market.info)
+                buffer = (
+                    fixed + (costs.cambio_divisa.min_eur if fx else 0.0)
+                ) * cfg.cost_multiplier
             orders = make_orders(
                 cfg, day, targets, values, {i: book.qty(i) for i in held()}, prices,
                 st.cash, nav, reserve, buffer,

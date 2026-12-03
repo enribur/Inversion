@@ -69,7 +69,10 @@ def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySp
         limits = {"caps": None, "group_caps": ()}
     kw = {"min_order": task.min_order, **kw}
     wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, task.tariff, **limits, **kw)
-    risk = replace(wealth, commission_min=0.0) if st.pr["riesgo_sin_comision_minima"] else wealth
+    risk = wealth
+    if st.pr["riesgo_sin_comision_minima"]:  # también sin el mínimo de la tarifa fija de España
+        no_min = tuple((j, rate, 0.0, fee) for j, rate, _, fee in wealth.class_commission)
+        risk = replace(wealth, commission_min=0.0, class_commission=no_min)
     return mix, risk, wealth
 
 

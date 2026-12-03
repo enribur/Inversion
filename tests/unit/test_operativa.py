@@ -90,3 +90,12 @@ def test_task_defaults_reproduce_the_1_3_spec_and_money_moves_cash(
     assert np.isclose(w2.targets[CLASSES.index("mon")], 0.15)
     with pytest.raises(ValueError):
         specs(Task("m", (0.3, 0.35, 0.15, 0.2), prof, es_share=0.1, money=0.25), st)
+
+
+def test_risk_spec_drops_every_minimum_commission_including_spain() -> None:
+    st = State(Prereg({"riesgo_sin_comision_minima": True}), None, None, {}, {}, 0.02, {}, 2026)  # type: ignore[arg-type]
+    t = Task("m", (0.3, 0.35, 0.15, 0.2), PR.profiles[0], es_share=0.1, tariff="ibkr_escalonada")
+    _, risk, wealth = specs(t, st)
+    assert wealth.class_commission[0][2] == pytest.approx(3.0)  # España, mínimo de la fija
+    assert risk.commission_min == 0.0
+    assert all(c[2] == 0.0 for c in risk.class_commission)

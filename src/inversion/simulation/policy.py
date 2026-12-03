@@ -195,7 +195,8 @@ def simulate(
             if short.any():
                 negative += short
                 biggest = np.argmax(v, axis=1)
-                need = np.where(short, -cash / (1 - hs[biggest]) + spec.commission_min, 0.0)
+                fee = np.maximum(c_min[biggest], c_rate[biggest] * -cash) + c_fee[biggest]
+                need = np.where(short, -cash / (1 - hs[biggest]) + fee, 0.0)
                 sell(biggest, need)
         # 2. Aportación.
         flow = spec.initial if t == 0 else spec.monthly
