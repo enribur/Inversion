@@ -173,3 +173,16 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
 2. **Coherencia de la configuración.** El test de `sistema_fase1.yaml` encontró dos incoherencias de la regla
    del 1.5b con las bandas del titular: liquidez por encima del 70 % y oro por encima del 15 %. La primera la
    resolvió el titular (liquidez de emergencia hasta el 100 %); la segunda llevó al preregistro 1.5b versión 4.
+3. **Crítica de la regla del 1.5b (diagnóstico `scripts/diagnosticos/diag_lock.py`, sin registro).**
+   - **El criterio de coste del 1.5b era débil.** Medía el patrimonio mediano de todas las trayectorias, y ahí
+     la regla casi nunca pesa (coste mediano del 0,00 %).
+   - **La regla actúa en el 20-21 % de las trayectorias a 10 años.** En ellas el coste es moderado: mediana del
+     −0,3 % y p10 del −2,0 % frente a no tener la regla.
+   - **Encierro en liquidez.** Pasa un tiempo por debajo del escalón 0: mediana de 7 meses, p90 de 35 meses y
+     máximo de 102 meses. Es el defecto conocido de las reglas de suelo: con la renta variable vendida, la
+     cartera tarda en recuperar el máximo.
+   - **Lo que se añade a la integración (§2):** el coste condicionado a que la regla actúe (mediana y p10) y la
+     duración del encierro (p50, p90 y máximo).
+   - **Límite que se declara:** la tabla S es histórica. En un régimen de «diversificación fallida» la S real
+     sería del 33 %, no del 11,6 %. La regla permitiría entonces más riesgo del debido con cada caída. Ajustar
+     S según la correlación bonos-acciones queda como candidata para la Fase 2, con su propia validación.
