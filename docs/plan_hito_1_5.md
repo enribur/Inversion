@@ -165,7 +165,7 @@ previsto), fórmulas (ES de la t, FZ0, Kupiec, Christoffersen, Holm, MCS) y dato
    el sistema en vivo hace falta la previsión del día siguiente al último cierre: se añade en el 1.5b.
 4. **Divisa de las distribuciones** no se comprobaba (todas son en EUR): ahora se exige, con test.
 
-## Revisión 3 del 1.5b (2026-12-03, pendiente de aprobación)
+## Revisión 3 del 1.5b (2026-12-03, aprobada por el titular el mismo día)
 
 El repaso del 1.5a encontró cuatro fallos en el §5 aprobado. Ninguno se puede arreglar sin cambiar el plan:
 

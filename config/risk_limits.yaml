@@ -5,7 +5,7 @@
 drawdown:
   profile: moderado
   max_drawdown: 0.25          # -25 % desde el máximo histórico, medido sobre la rentabilidad (TWR), no en euros (titular, 2026-12-02)
-  mode: manual                # manual | reglas
+  mode: reglas                # manual | reglas — "reglas" confirmado por el titular (2026-12-03): solo actúan las acciones validadas del 1.5b
   increase_cooling_days: 30   # espera obligatoria antes de que un aumento de tolerancia entre en vigor
   decided_on: "2026-12-01"
 
