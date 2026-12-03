@@ -1,0 +1,112 @@
+# Plan de la Fase 2: riesgo, cartera y ejecución — revisión 1 (2026-12-03, propuesta)
+
+Referencia: `docs/diseno.md` §12 (fila Fase 2), §6.3, §7.5, §9, §15.3-15.6 y §18.4. Entrada: el sistema congelado
+de la Fase 1 (`config/sistema_fase1.yaml`) y la puerta cerrada (`docs/calidad/2026-12-03_puerta_fase1.md`).
+
+**Entregables de §12:** Risk Engine con veto y límites exteriores del titular; construcción de cartera y rebalanceo
+por bandas; guardarraíles y verificador previo a cada operación (§15.5); conexión con IBKR en paper.
+
+**Puerta de §12:** backtest de la cartera completa que supera §7.5; límites nunca violados; simulacros de kill switch
+superados.
+
+**Qué NO es esta fase:**
+- No busca rentabilidad nueva, ni elige acciones (eso es la Fase 6).
+- No hace dashboard (Fase 3) ni agente.
+- No usa dinero real.
+- No cambia la mezcla ni la regla. Convierte el sistema congelado en algo que funciona solo, con seguridad y de forma
+  verificable.
+
+## 0. Dos problemas que hay que decidir antes de empezar
+
+### 0.1 Tal como está escrita, la puerta no se puede superar por construcción
+
+§7.5 pide, para la estrategia apta para paper trading, «supera al benchmark mezclado tras costes e impuestos»,
+además de un DSR > 0,95, una PBO < 0,25 y un alfa factorial con t > 2. El benchmark decidido para la cartera es la
+propia mezcla sin la regla. El sistema es esa mezcla más un freno de emergencia que cuesta un 0,08 % de patrimonio
+mediano: **en rentabilidad no puede superarla, y tampoco tiene alfa factorial que medir.** Su valor está en el riesgo
+de cola, no en la rentabilidad.
+
+Además, esta fase no elige nada nuevo. El DSR y la PBO miden el sobreajuste de una selección, y la de la Fase 1 ya
+se midió.
+
+**Propuesta: puerta de la Fase 2 adaptada** (preregistrada en el hito 2.0, antes de ver ningún resultado):
+1. **Fidelidad de implementación.** El pipeline completo (Risk Engine, construcción de cartera, órdenes, verificador
+   y motor) reproduce el sistema congelado en 2010-2026:
+   - TWR anual dentro de ±0,25 pp y caída máxima dentro de ±2 pp del motor de la Fase 1;
+   - mismo número de cambios de escalón que en el control del 1.6, con su límite de control del 17 %.
+2. **Coste frente al benchmark:**
+   - patrimonio neto como mucho un 0,53 % por debajo de la mezcla sin regla (umbral del 1.4);
+   - peor caída igual o menor;
+   - el coste se mide en el motor y en el simulador.
+3. **Límites nunca violados** en el backtest completo ni en los arranques escalonados, con la definición de §0.2.
+4. **Simulacros:** cada guardarraíl y cada kill switch de §15.5 actúa en su prueba de inyección de fallos.
+5. **DSR y PBO:** solo si la fase introduce una elección nueva, por ejemplo el método de redondeo a acciones enteras
+   del hito 2.3. En ese caso, con el N efectivo y el método congelado (decisión del titular).
+
+Es una desviación de §7.5 y se declarará como tal: §7.5 se pensó para estrategias con alfa. Para la Fase 6
+(selección de acciones) volverá a regir entera.
+
+### 0.2 El suelo de la renta variable coincide con el objetivo
+
+- **El choque:** el objetivo de renta variable es el 30 % (27 % global + 3 % España) y el límite exterior del titular
+  es 30-50 %. La banda de no operación es de 5 pp. En cuanto la bolsa baje un poco, el peso **real** queda por debajo
+  del 30 % sin que haya emergencia. Leído sobre el peso real, eso sería una violación del límite en casi cualquier
+  mes malo.
+- **Tal como se ha simulado:** en las simulaciones de la Fase 1 los límites se aplican a los **objetivos**, y el peso
+  real deriva dentro de la banda. Además, el comentario de `risk_limits.yaml` dice «se vigila sobre el peso real».
+- **Propuesta:**
+  - los límites exteriores se aplican a los **pesos objetivo** (el Risk Engine veta cualquier objetivo fuera de
+    banda, salvo en emergencia);
+  - el **peso real** tiene que volver dentro de [límite − banda de rebalanceo, límite + banda] en el siguiente
+    reequilibrio mensual. Esa es la definición de «límite violado» para la puerta.
+- **Alternativa:** subir el objetivo de renta variable para separarlo del suelo. Cambiaría la mezcla y obligaría a
+  volver al 1.3. No la recomiendo.
+- **Quién decide:** la interpretación de `risk_limits.yaml` la fija el titular. Su comentario se cambiaría con su
+  confirmación, igual que `provisional: true`, que hoy sigue en el fichero aunque la Fase 1 ya fijó los valores.
+
+## 1. Hitos
+
+| Hito | Contenido | Termina cuando |
+|---|---|---|
+| **2.0** | Preregistro de la puerta de la Fase 2 (§0.1) y congelación del método del N efectivo (`overfit.effective_trials` y sus parámetros). Familia `fase2_implementacion` en `config/familias.yaml`. Decisiones del titular de §3 | Preregistro en git antes de cualquier ensayo |
+| **2.1** | **Estado de la cartera real:** posiciones, caja y lotes con FIFO, en la base de datos con `valid_from`/`known_at`. IRPF con FIFO y la regla de los dos meses. TWR y caída **medidos sobre la cartera real**, que hasta ahora era una debilidad declarada (la regla medía la caída sobre la cartera de referencia). Aportaciones como flujo externo | Tests a mano: FIFO, dos meses, TWR con aportaciones, no-lookahead |
+| **2.2** | **Risk Engine:** lee `risk_limits.yaml` (solo lectura, con huella sha256 registrada en cada decisión) y `sistema_fase1.yaml`. Calcula el escalón de la regla v4 (decisión mensual) y la vigilancia (modelo E y correlación). **Veta** cualquier objetivo fuera de banda, salvo en emergencia, y cualquier cambio mayor de 10 pp por clase y mes. Se abstiene si los datos están desactualizados. Cada decisión queda registrada con su motivo | Tests de cada veto y de la abstención; la decisión con la caída real coincide con la de la referencia cuando no hay deriva |
+| **2.3** | **Construcción de cartera y órdenes:** objetivos → órdenes con el umbral de 500 €, aportaciones dirigidas a lo infraponderado, ventas solo por banda, límite o regla, ITF y la regla de los dos meses como coste. **Acciones enteras** (§3, D3): si IBKR no permite fracciones de estos ETFs, redondeo con mínimo error de seguimiento, y se mide su coste frente a la simulación con fracciones | Tests; error de seguimiento con acciones enteras medido en el motor |
+| **2.4** | **Guardarraíles (§15.5):** verificador previo a cada operación como **proceso separado**, con código mínimo y su propia lectura de la configuración. Comprueba límites, universo, tamaño máximo, precio frente al último conocido, ITF y liquidez. Si discrepa, la orden no sale. Kill switches con acción definida: pérdida diaria > 4σ, datos desactualizados, reconciliación fallida, tasa de rechazos y hombre muerto. Órdenes limitadas con collar e identificadores idempotentes | Simulacro de inyección de fallos por guardarraíl: precio absurdo, datos corruptos, bróker caído, orden duplicada |
+| **2.5** | **IBKR paper:** `ib_async` con IB Gateway, reconexión y reinicio diario. Si no se confirma el 2FA, abstención y nunca un intento de saltárselo. Reconciliación diaria de posiciones, caja y ejecuciones. Credenciales sin permiso de retirada, en el llavero o en `.env` (600); el titular las introduce y Claude no las ve nunca. Límites preventivos de la cuenta en el propio bróker | Una semana de órdenes de prueba en paper reconciliadas al céntimo |
+| **2.6** | **Operación diaria:** orquestación con Dagster (ingesta → calidad → Risk Engine → órdenes → verificador → envío → reconciliación). Alertas diarias, inmediatas y mensuales (canal en §3, D4). Heartbeat externo. Copias de seguridad de la base de datos y del raw | Dos semanas de ejecución diaria sin intervención, en paper |
+| **2.7** | **Backtest de la puerta y revisión:** el pipeline completo en el motor (2010-2026, 75 arranques escalonados y control de la regla) y en el simulador. Auditorías de registro y preregistros. Revisión independiente del código. Informe de la puerta | Las condiciones de §0.1 |
+
+Orden: 2.0 → 2.1 → 2.2 → 2.3 → 2.4 → 2.7 (backtest), con 2.5-2.6 en paralelo en cuanto exista la cuenta paper.
+**El paper trading que cuenta es la Fase 4**: aquí solo se prueba la conexión.
+
+**Pendiente heredado de la Fase 1 (decisión 5):** buscar si existe un UCITS de tendencia invertible con historia
+propia. Es investigación de escritorio, no se implementa. Si existe, su evaluación sería un hito propio con
+preregistro.
+
+## 2. Riesgos de la fase (crítica)
+
+- **Que la implementación no sea el sistema validado.** Ya pasó una vez: el motor decidía cada día y la regla
+  validada decide cada mes. La condición de fidelidad (§0.1-1) y el control del 1.6 existen por eso.
+- **Acciones enteras con 500 € por compra.** Un EUNL cuesta unos 100 €, SXRP y XEON más de 100 €. Con importes tan
+  pequeños, redondear a acciones enteras puede desviar la mezcla varios puntos. La Fase 1 simuló con fracciones, así
+  que si no hay fracciones el sistema real es otro. Se mide en 2.3 antes de seguir.
+- **Complejidad frente a capital.** Cada guardarraíl es código que puede fallar. Se prioriza lo mínimo de §15.5 y nada
+  más. El verificador es deliberadamente simple y distinto del motor.
+- **El Mac como servidor.** Si se apaga, el hombre muerto evita órdenes, pero también las aportaciones. El heartbeat
+  externo tiene que avisar.
+- **La caída medida sobre la cartera real puede discrepar de la de referencia** (deriva, efectivo pendiente). Si la
+  regla decide con la real, hay que comprobar que eso no cambia lo validado. Se compara en 2.2 y, si difiere, se
+  declara y se decide.
+
+## 3. Decisiones del titular para empezar
+
+- **D1. Puerta adaptada (§0.1).** Propuesta: aprobarla. Se declara como desviación de §7.5.
+- **D2. Límites sobre los objetivos con tolerancia en el peso real (§0.2).** Propuesta: aprobarla. Exige tu
+  confirmación para cambiar el comentario de `risk_limits.yaml` y quitar `provisional: true`.
+- **D3. Acciones enteras o fraccionarias.** Hay que comprobar en IBKR si estos ETFs admiten fracciones; con acceso a
+  la cuenta lo compruebo yo en la API de paper. Propuesta: diseñar para acciones enteras, el caso peor, y usar
+  fracciones solo si existen.
+- **D4. Canal de alertas:** email o Telegram. Propuesta: email, que no exige crear un bot. Las claves, en `.env`.
+- **D5. Cuenta de IBKR.** Para la paper hace falta solicitar una cuenta real. Que yo sepa, IBKR la activa al aprobar
+  esa cuenta; hay que confirmar si además exige fondearla. Lo haces tú cuando quieras; hasta entonces avanzo con 2.0-2.4, que no la necesitan.
