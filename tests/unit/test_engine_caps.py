@@ -138,3 +138,18 @@ def test_spain_above_its_band_plus_tolerance_is_sold_to_target() -> None:
     s = _sales(_cfg(share_caps=SPAIN), {RV: 90, ES: 30, BON: 350, ORO: 150}, 380.0)
     assert set(s) == {ES} and s[ES] == pytest.approx(20.0)
     assert _sales(_cfg(), {RV: 90, ES: 30, BON: 350, ORO: 150}, 380.0) == {}
+
+
+def test_the_system_uses_the_adopted_spain_correction() -> None:
+    """Adoptada con el preregistro 2.7: el sistema la activa y el runtime la recibe."""
+    from inversion.risk.system import load_system
+    from inversion.simulation.validate import owner_config
+
+    sys_ = load_system()
+    assert sys_.spain_cap
+    ids = {c: i for i, c in enumerate(sys_.classes, start=1)}
+    cfg = owner_config(ids, sys_.classes, window=(date(2027, 1, 4), date(2027, 1, 4)),
+                       fractional=False, limits=True, tariff=sys_.tariff,
+                       min_order=sys_.min_order_eur, min_liquidity=sys_.min_cash,
+                       spain_cap=sys_.spain_cap)  # fmt: skip
+    assert cfg.share_caps == ((ids["es"], (ids["rv"], ids["es"]), 0.15),)

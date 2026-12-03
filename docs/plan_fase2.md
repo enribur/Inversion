@@ -357,4 +357,32 @@ no cuenta para el Deflated Sharpe.
   - Quedan 4 bloqueos en 6 años por huecos de más de 5 días en los cierres de SXRP (2012-2014, datos de
     origen). Se reintentan en la sesión siguiente y se publican.
   - Nuevos tests: tope solo en ventas y control tras el lote (verificador) y órdenes GTD (simulacros).
+- **2.7, backtest de la puerta, primera ejecución (2026-12-03; `docs/calidad/2026-12-03_puerta_fase2.md`,
+  registrada):**
+  - ✔ fidelidad 2010-2026: rentabilidad +0,11 pp y caída +0,07 pp frente al motor;
+  - ✔ control de la regla: diferencia de efectos −0,07 pp en rentabilidad y +0,13 pp en caída;
+  - ✔ coste frente al benchmark: 0 % (la regla no actuó con datos reales);
+  - ✘ **límites nunca violados: 22 violaciones del peso real en 9 de los 75 arranques.**
+  - **Causa:** el sistema validado de la Fase 1 no controlaba en sus compras la banda de España, que está definida
+    sobre la renta variable (0-15 %). Con poco patrimonio, una compra entera del ETF del IBEX llevaba a España
+    al 23-27 % de la renta variable. El motor también lo hacía: el 26 % en agosto de 2015 en el arranque de
+    2013-07. El verificador vetaba esas compras y, como rechaza el lote entero, en 2 arranques la renta
+    variable cayó al 22 %.
+- **Corrección preregistrada** (`config/preregistro_2_7.yaml`, escrito antes de medir; titular: «Corregir la
+  política»):
+  - España solo se compra hasta el 15 % de la renta variable; si pasa del 15 % + 7,5 pp, se vende hasta su
+    objetivo dentro de la renta variable (10 %);
+  - en el motor y en el simulador, sin parámetros nuevos.
+  - Los tests destaparon dos fallos de mi primera versión: vendía «hasta su objetivo sobre el patrimonio» (no
+    vendía nada si la renta variable global iba baja) y calculaba el espacio con la renta variable de antes de
+    las ventas del mismo reequilibrio.
+  - **Medida** (`docs/calidad/2026-12-03_espana_fase2.md`, registrada):
+    - España máxima dentro de la renta variable desde 6.667 €: del 26,2 % al 18,5 %; arranques por encima del
+      22,5 %: de 23 a 0;
+    - Δ patrimonio en los 75 arranques: media +0,20 %, p10 −0,33 %, p90 +0,75 % (ruido, no mejora);
+    - simulador: −0,06 %; la peor probabilidad de superar el límite no sube.
+  - **Adoptada** según la regla preregistrada (coste ≤ 0,53 % en el motor y en el simulador; probabilidad sin
+    subir). Activa en `sistema_fase1.yaml` (`operativa.espana_dentro_de_rv`), que comparten el motor, el gemelo
+    y el runtime.
+  - Se repite la puerta con el sistema corregido.
 

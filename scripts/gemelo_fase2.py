@@ -84,7 +84,8 @@ def main(smoke: bool) -> Path:
     res = V.engine_run(market, reader, ids, Mix("sistema_fase1", base), tracker,
                        fractional=False, limits=True, tariff=system.tariff,
                        min_order=system.min_order_eur, configuracion="gemelo_fase2:motor",
-                       window=win, strategy=strat, min_liquidity=system.min_cash)  # fmt: skip
+                       window=win, strategy=strat, min_liquidity=system.min_cash,
+                       spain_cap=system.spain_cap)  # fmt: skip
     t_engine = time.time() - t0
     # Gemelo: base de datos propia en memoria.
     twin_db = sa.create_engine("sqlite://")

@@ -126,7 +126,8 @@ class Gate:
                            self.tracker, fractional=False, limits=True, tariff=self.system.tariff,
                            min_order=self.system.min_order_eur, configuracion=f"puerta_fase2:{tag}",
                            window=win, strategy=strat,
-                           min_liquidity=self.system.min_cash)  # fmt: skip
+                           min_liquidity=self.system.min_cash,
+                           spain_cap=self.system.spain_cap)  # fmt: skip
         return res, strat
 
     # --- Pipeline (gemelo por el circuito real) -------------------------------------------------
