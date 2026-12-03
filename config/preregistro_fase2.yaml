@@ -1,0 +1,52 @@
+# Preregistro de la puerta de la Fase 2 (docs/plan_fase2.md §0.1, revisión 1 aprobada por el titular el 2026-12-03).
+# Puerta ADAPTADA: desviación declarada de docs/diseno.md §7.5, pensado para estrategias con alfa (vuelve a regir
+# entera en la Fase 6). Se sube a git ANTES de cualquier ensayo de la familia fase2_implementacion.
+version: 1
+sistema: config/sistema_fase1.yaml          # no cambia en esta fase
+familia: fase2_implementacion               # seleccion: false (comprueba; no elige)
+
+puerta:                                     # la fase se cierra solo si se cumplen todas
+  - fidelidad:
+      que: "el pipeline completo (estado de cartera real, Risk Engine, órdenes, verificador y motor) frente al
+        motor de la Fase 1 con la estrategia SurvivalWeights, mismo periodo, mismos datos (as_of fijado en la
+        ejecución), misma operativa (decisión 10)"
+      periodo: ["2010-10-01", "2026-11-30"]
+      tolerancias: {twr_anual_pp: 0.25, caida_maxima_pp: 2.0}
+      control_regla: "como el del 1.6 (límite de control 17 %, tabla S fija): efecto de la regla (con − sin) del
+        pipeline frente al del motor de la Fase 1, < 0,25 pp de TWR y < 2 pp de caída. Las fechas de cambio de
+        escalón se publican; pueden diferir porque la caída se mide sobre la cartera REAL (se declara)"
+  - coste_frente_al_benchmark:
+      benchmark: "la misma mezcla sin regla de supervivencia, misma operativa, neta de costes e impuestos (decisión 8)"
+      patrimonio_neto_maximo: 0.0053        # 1 − con regla / sin regla, en el motor (periodo de arriba) y en el simulador del 1.3
+      caida: "peor caída con regla ≤ sin regla + 0,1 pp, en el motor y en el simulador"
+  - limites_nunca_violados:
+      definicion: "risk_limits.yaml leído sobre los pesos OBJETIVO (en emergencia, con los límites de emergencia);
+        el peso REAL vuelve a [min − banda, max + banda] en el siguiente reequilibrio mensual (plan §0.2)"
+      donde: [backtest_completo, arranques_escalonados_2010_10_a_2016_12]
+  - simulacros:                             # cada guardarraíl de diseno.md §15.5 actúa como se espera
+      - {fallo: precio_absurdo, accion: "el verificador rechaza la orden"}
+      - {fallo: datos_desactualizados, accion: "abstención: ninguna orden"}
+      - {fallo: datos_corruptos, accion: "abstención y alerta"}
+      - {fallo: discrepancia_motor_verificador, accion: "la orden no sale"}
+      - {fallo: orden_duplicada_tras_reinicio, accion: "idempotencia: una sola orden"}
+      - {fallo: reconciliacion_fallida, accion: "congelar y alerta"}
+      - {fallo: perdida_diaria_mayor_4_sigma, accion: "congelar y alerta"}
+      - {fallo: broker_caido, accion: "sin órdenes; reintento en la siguiente ventana; alerta"}
+      - {fallo: sin_senal_de_vida, accion: "hombre muerto: ninguna orden nueva y alerta"}
+      - {fallo: tasa_de_rechazos, accion: "congelar y alerta"}
+  - dsr_pbo: "solo si la fase introduce una elección (p. ej., más de un método de redondeo a acciones enteras
+      comparado por resultado). Entonces: familia nueva declarada antes, N EFECTIVO con el método congelado abajo
+      y N bruto publicado; umbrales de §7.5 (DSR > 0,95, PBO < 0,25)"
+
+metodo_n_efectivo:                          # decisión del titular (2026-12-03): congelado antes de la Fase 2
+  funciones:                                # sha256 de inspect.getsource; tests/unit/test_preregistro_fase2.py lo comprueba
+    inversion.validation.overfit.effective_trials: 2252f569ca61eea62998dca95e543968b74af6d2df1469d5d51dc679efa9056d
+    inversion.validation.overfit.cluster_sharpe_variance: ae15af4979902a7d54fc4af694961298abd3537870ab4d9d256f9a9672f14630
+    inversion.validation.overfit.deflated_sharpe: dc0d3ed239bc7c27fd3f0d8f929abd49394250e97d685d0c46de5950d4a1411e
+  descripcion: "distancia sqrt((1 − ρ)/2) entre series de rentabilidad; enlace medio; k de 2 a N − 1 elegido por
+    media/desviación de la silueta; si todas tienen ρ > 0,99, N = 1"
+  publicar_siempre: n_bruto
+
+acciones_enteras:                           # decisión D3: diseño para el caso peor
+  medida: "error de seguimiento de la mezcla real frente a la objetivo y efecto en TWR y caída, con acciones
+    enteras frente a fracciones, en el motor (periodo de arriba); se publica, no decide"
