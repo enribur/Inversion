@@ -33,7 +33,7 @@ from inversion.backtest.config import (
     load_tax,
 )
 from inversion.backtest.costs import spread_bp
-from inversion.backtest.engine import BacktestResult, FixedWeights, run_backtest
+from inversion.backtest.engine import BacktestResult, FixedWeights, Strategy, run_backtest
 from inversion.backtest.market import Market
 from inversion.pit.api import PitReader
 from inversion.simulation.daily import Parts, Shapes
@@ -82,8 +82,12 @@ def engine_run(
     tariff: str = "ibkr_fija",
     min_order: float = 0.0,
     window: tuple[date, date] = (START, END),
+    strategy: Strategy | None = None,
+    min_liquidity: float = MIN_LIQUIDITY,
 ) -> BacktestResult:
-    """Motor con la política del titular. `capital`: inicial sin aportaciones (para el margen).
+    """Motor con la política del titular. `strategy`: otra estrategia sobre las mismas
+    instrucciones (la del Risk Engine del 1.5b); por defecto, los pesos fijos de la mezcla.
+    `capital`: inicial sin aportaciones (para el margen).
     `limits`: con los límites exteriores de `config/risk_limits.yaml` (hito 1.4), igual que el
     simulador con `base_spec` por defecto."""
     money = {} if capital is None else {"initial_capital": capital, "monthly_contribution": 0.0}
@@ -110,12 +114,12 @@ def engine_run(
         rebalance_band=BAND,
         max_orders_per_rebalance=1,
         fractional=fractional,
-        min_liquidity=MIN_LIQUIDITY,
+        min_liquidity=min_liquidity,
         tariff=Tariff(tariff),
         min_order_eur=min_order,
         **lim,
     )
-    strat = FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
+    strat = strategy or FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
     return run_backtest(
         cfg, strat, market, reader, load_costs(), load_tax(), load_delisting(),
         tracker=tracker, configuracion=configuracion or f"simulador_vs_motor:{mix.name}",

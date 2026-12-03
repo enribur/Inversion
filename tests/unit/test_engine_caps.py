@@ -87,3 +87,23 @@ def test_tiered_tariff_charges_spain_the_flat_tariff_like_the_engine() -> None:
                      distribution_yield=None)  # fmt: skip
     res = simulate(np.zeros((1, 1, len(CLASSES))), spec, 0.0)
     assert res.costs[0] == pytest.approx(3.0, abs=0.01)
+
+
+def test_risk_engine_force_sell_and_no_buy() -> None:
+    cfg = _cfg(caps={}, group_caps=())
+    values = {RV: 270, ES: 30, BON: 350, ORO: 150}
+    targets = {**TARGETS, ORO: 0.10}
+    nav = 1000.0 + 200.0
+    # Sin forzar: el oro (12,5 % frente a 10 %) no pasa la banda y no se vende.
+    plain = make_orders(cfg, date(2020, 6, 1), targets, values, dict(values), PRICES, 200.0, nav,
+                        0.0, 0.0)  # fmt: skip
+    assert not [o for o in plain if o.side < 0]
+    forced = make_orders(cfg, date(2020, 6, 1), targets, values, dict(values), PRICES, 200.0, nav,
+                         0.0, 0.0, frozenset(), frozenset({ORO}))  # fmt: skip
+    sells = {o.iid: o.qty for o in forced if o.side < 0}
+    assert sells == pytest.approx({ORO: 150 - 0.10 * nav})
+    # Veto: el más rezagado (oro con objetivo 25 %) no se compra; va al siguiente.
+    t2 = {**TARGETS, ORO: 0.25}
+    buys = make_orders(cfg, date(2020, 6, 1), t2, values, dict(values), PRICES, 200.0, nav,
+                       0.0, 0.0, frozenset({ORO}))  # fmt: skip
+    assert [o.iid for o in buys if o.side > 0] and all(o.iid != ORO for o in buys)

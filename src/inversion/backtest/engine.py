@@ -503,9 +503,12 @@ def run_backtest(
                 buffer = (
                     fixed + (costs.cambio_divisa.min_eur if fx else 0.0)
                 ) * cfg.cost_multiplier
+            # Restricciones del Risk Engine (hito 1.5b), si la estrategia las tiene.
+            constraints = getattr(strategy, "order_constraints", None)
+            no_buy, force_sell = constraints(day) if constraints else (frozenset(), frozenset())
             orders = make_orders(
                 cfg, day, targets, values, {i: book.qty(i) for i in held()}, prices,
-                st.cash, nav, reserve, buffer,
+                st.cash, nav, reserve, buffer, no_buy, force_sell,
             )  # fmt: skip
             approved, vetoed = risk_check(cfg, orders, values, prices, st.cash, nav)
             vetoes.extend(vetoed)

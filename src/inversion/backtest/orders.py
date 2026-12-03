@@ -55,6 +55,10 @@ def make_orders(
     nav: float,
     reserve: float,  # liquidez que no se invierte (impuestos pendientes)
     cost_buffer: float,  # holgura por orden para comisión y spread
+    no_buy: frozenset[int] = frozenset(),  # Risk Engine (1.5b): instrumentos que no se compran
+    force_sell: frozenset[
+        int
+    ] = frozenset(),  # se venden hasta su objetivo aunque no pasen la banda
 ) -> list[Order]:
     orders: list[Order] = []
     # La liquidez objetivo de la mezcla (1 − suma de pesos: el 25 % de la cartera permanente, o lo
@@ -80,6 +84,7 @@ def make_orders(
                 excess > cfg.rebalance_band
                 or w > cfg.caps.get(iid, 1.0) + 1e-12
                 or iid in group_over
+                or iid in force_sell
             )
             if over and excess > 0 and iid in prices_eur:
                 q = min(qty.get(iid, 0.0), _units(excess * nav, prices_eur[iid], cfg.fractional))
@@ -100,7 +105,7 @@ def make_orders(
             break
         if cfg.order_policy is OrderPolicy.COMPLETO and deficit < cfg.rebalance_band * nav:
             continue
-        if deficit <= 0:
+        if deficit <= 0 or iid in no_buy:
             continue
         # Con una sola orden por aportación se compra el más rezagado con toda la liquidez
         # invertible.

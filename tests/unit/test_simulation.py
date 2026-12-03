@@ -480,3 +480,30 @@ def test_money_class_follows_todays_rate_in_bootstrap_paths() -> None:
     spec = PolicySpec(targets=mix.vector(), **NO_COST)
     res = simulate_mix(h, ann, 0.0, mix, spec, n_paths=50, months=24)
     assert np.std(res.twr[:, 5:]) < 1e-9
+
+
+def test_drawdown_overlay_quiet_changes_nothing_and_hot_cuts_gold() -> None:
+    from inversion.simulation.policy import SimOverlay
+
+    rng = np.random.default_rng(3)
+    ret = rng.normal(0.004, 0.03, (50, 36, 3))
+    ret[:, :, 2] = 0.0002  # monetario
+    tg = np.array([0.5, 0.3, 0.2])
+    base = PolicySpec(targets=tg, initial=10_000.0, monthly=200.0, **NO_COST)
+
+    def ov(sigma: float, reduce: bool = True) -> SimOverlay:
+        return SimOverlay(gold=1, money=2, levels=(0.3, 0.2, 0.1, 0.0),
+                          sigma_star=((0.0, sigma), (0.2, sigma)), sigma0=0.03,
+                          reduce=reduce)  # fmt: skip
+
+    plain = simulate(ret, base, 0.0)
+    quiet = simulate(ret, replace(base, risk_overlay=ov(1.0)), 0.0)  # σ* enorme: nunca actúa
+    np.testing.assert_allclose(quiet.nav, plain.nav)
+    assert quiet.over_months is not None and (quiet.over_months == 0).all()
+    hot = simulate(ret, replace(base, risk_overlay=ov(1e-6)), 0.0)  # siempre por encima
+    assert hot.over_months is not None and (hot.over_months == 36).all()
+    assert hot.reduced_months is not None and (hot.reduced_months == 36).all()
+    # El oro (clase 1) acaba a 0 y lo liberado está en el monetario.
+    assert (hot.nav[:, -1] > 0).all()
+    veto_only = simulate(ret, replace(base, risk_overlay=ov(1e-6, reduce=False)), 0.0)
+    assert veto_only.reduced_months is not None and (veto_only.reduced_months == 0).all()

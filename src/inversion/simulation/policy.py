@@ -64,6 +64,25 @@ class PolicySpec:
     # Clases con otra tarifa (índice, porcentaje, mínimo, tasa fija), como `sin_escalonada` del
     # motor: con la escalonada, España (Madrid) paga la fija.
     class_commission: tuple[tuple[int, float, float, float], ...] = ()
+    risk_overlay: SimOverlay | None = None  # regla de caída del 1.5b
+
+
+@dataclass(frozen=True)
+class SimOverlay:
+    """Regla de caída del 1.5b en el simulador mensual (preregistro 1.5b, simulador_mensual).
+    La volatilidad diaria se aproxima con una EWMA de la rentabilidad mensual de la trayectoria
+    (λ = 0,97) dividida por √21; ratio = σ_diaria / σ*(caída). Con ratio > 1: un escalón menos de
+    oro por mes (lo liberado al monetario) y no se compra oro; con ratio < 0,80: un escalón más."""
+
+    gold: int  # índice de la clase reducible
+    money: int  # índice del monetario, que recibe lo liberado
+    levels: tuple[float, ...]  # pesos objetivo del oro por escalón
+    sigma_star: tuple[tuple[float, float], ...]  # (caída, σ* diaria)
+    sigma0: float  # desviación mensual inicial (la histórica de la mezcla)
+    max_dd: float = 0.25
+    lam: float = 0.97
+    reentry_ratio: float = 0.80
+    reduce: bool = True  # False = solo vetos
 
 
 @dataclass(frozen=True)
@@ -77,6 +96,8 @@ class SimResult:
     negative_cash_months: Array  # (P,) meses con liquidez negativa tras pagar el IRPF
     # (P,) caída máxima del TWR con los recorridos diarios de cada mes (plan 1.3 §3); None sin ellos
     daily_dd: Array | None = None
+    over_months: Array | None = None  # (P,) meses con la regla de caída superada (1.5b)
+    reduced_months: Array | None = None  # (P,) meses con el oro por debajo de su objetivo
 
 
 def tax_on(base: Array, scale: tuple[tuple[float | None, float], ...]) -> Array:
@@ -151,6 +172,16 @@ def simulate(
     level = np.ones(p)  # índice TWR a fin del mes anterior
     peak = np.ones(p)
     daily_dd = np.zeros(p)
+    ov = spec.risk_overlay
+    tg2 = np.broadcast_to(tg, (p, k)).copy()
+    step = np.zeros(p, dtype=int)
+    sig2 = np.full(p, ov.sigma0**2) if ov else np.zeros(p)
+    veto = np.zeros(p, dtype=bool)
+    over_months = np.zeros(p)
+    reduced_months = np.zeros(p)
+    if ov:
+        lv = np.asarray(ov.levels)
+        table = dict(ov.sigma_star)
 
     c_rate, c_min, c_fee = (np.full(k, x) for x in (spec.commission_rate, spec.commission_min,
                                                        spec.commission_fee))  # fmt: skip
@@ -205,24 +236,47 @@ def simulate(
         # Base del TWR: patrimonio del mes anterior + aportación. El IRPF pagado en junio cuenta
         # como pérdida, no como salida de dinero, igual que en el motor diario.
         start_nav = nav[:, t] + flow
-        # 3. Venta por banda o por límite exterior.
+        # 2 bis. Regla de caída (1.5b): escalón del oro con la información a fin del mes anterior.
+        forced = np.zeros(p, dtype=bool)
+        if ov:
+            from inversion.risk.limits import normal_ratio_table
+
+            if t > 0:
+                sig2 = ov.lam * sig2 + (1 - ov.lam) * twr[:, t - 1] ** 2
+            dd_now = 1.0 - level / peak
+            ratio = normal_ratio_table(table, dd_now, np.sqrt(sig2 / 21.0), ov.max_dd)
+            veto = ratio > 1.0
+            before = step.copy()
+            if ov.reduce:
+                step = np.where(veto, np.minimum(step + 1, len(lv) - 1), step)
+            step = np.where(ratio < ov.reentry_ratio, np.maximum(step - 1, 0), step)
+            forced = step > before
+            tg2[:, ov.gold] = lv[step]
+            tg2[:, ov.money] = tg[ov.money] + tg[ov.gold] - lv[step]
+            over_months += veto
+            reduced_months += step > 0
+        # 3. Venta por banda o por límite exterior (y la del oro forzada por la regla de caída).
         total = v.sum(1) + cash
         w = np.divide(v, total[:, None], out=np.zeros_like(v), where=total[:, None] > 0)
-        over = (w > tg + spec.band + 1e-12) | (w > caps + 1e-12)
+        over = (w > tg2 + spec.band + 1e-12) | (w > caps + 1e-12)
+        if ov:
+            over[:, ov.gold] |= forced
         for members, cap in spec.group_caps:
             idx = list(members)
             breach = w[:, idx].sum(1) > cap + 1e-12
-            over[:, idx] |= breach[:, None] & (w[:, idx] > tg[idx])
+            over[:, idx] |= breach[:, None] & (w[:, idx] > tg2[:, idx])
         for j in range(k):
             if over[:, j].any():
-                amount = np.where(over[:, j], (w[:, j] - tg[j]) * total, 0.0)
+                amount = np.where(over[:, j], np.maximum(w[:, j] - tg2[:, j], 0.0) * total, 0.0)
                 sell_class(j, amount)
         # 4. Una compra a la clase más rezagada.
         total = v.sum(1) + cash
         reserve = due + (tax_on(base(year_gain, year_income), spec.scale) if spec.taxes else 0.0)
         investable = cash - keep_share * total - reserve
-        deficit = tg * total[:, None] - v
-        deficit[:, tg <= 0] = -np.inf
+        deficit = tg2 * total[:, None] - v
+        deficit[tg2 <= 0] = -np.inf
+        if ov:
+            deficit[veto, ov.gold] = -np.inf
         jb = np.argmax(deficit, axis=1)
         ok = (investable > 0) & (deficit[rows, jb] > 0)
         amount = np.where(ok, investable - commission(investable, jb), 0.0)
@@ -285,6 +339,7 @@ def simulate(
     return SimResult(
         nav, twr, contributed, taxes_paid, costs, final_net, negative,
         daily_dd if shapes is not None else None,
+        over_months if ov else None, reduced_months if ov else None,
     )  # fmt: skip
 
 
