@@ -357,7 +357,7 @@ no cuenta para el Deflated Sharpe.
   - Quedan 4 bloqueos en 6 años por huecos de más de 5 días en los cierres de SXRP (2012-2014, datos de
     origen). Se reintentan en la sesión siguiente y se publican.
   - Nuevos tests: tope solo en ventas y control tras el lote (verificador) y órdenes GTD (simulacros).
-- **2.7, backtest de la puerta, primera ejecución (2026-12-03; `docs/calidad/2026-12-03_puerta_fase2.md`,
+- **2.7, backtest de la puerta, primera ejecución (2026-12-03; `docs/calidad/2026-12-03_puerta_fase2_ejecucion1.md`,
   registrada):**
   - ✔ fidelidad 2010-2026: rentabilidad +0,11 pp y caída +0,07 pp frente al motor;
   - ✔ control de la regla: diferencia de efectos −0,07 pp en rentabilidad y +0,13 pp en caída;
