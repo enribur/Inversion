@@ -47,7 +47,9 @@ def total_returns(
             out[i] = 0.0 if last_day is not None else np.nan
             continue
         if last_day is not None:
-            ratio, amount, _, _ = market.events_between(iid, last_day, d)
+            ratio, amount, ccy, _ = market.events_between(iid, last_day, d)
+            if amount and ccy != "EUR":
+                raise ValueError(f"distribución en {ccy} del instrumento {iid}: añadir conversión")
             out[i] = (bar.close + amount) * ratio / last_close - 1.0
         last_day, last_close = d, bar.close
     return pd.Series(out, index=pd.to_datetime(calendar))

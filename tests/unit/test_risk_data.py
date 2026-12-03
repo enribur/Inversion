@@ -61,3 +61,11 @@ def test_quarantine_closes_only_in_the_declared_sensitivity() -> None:
     alt, q2 = portfolio_returns(m, {"bonos": 2}, None, 1, days[0], days[-1], quarantine=True)
     assert alt["bonos"].tolist() == pytest.approx([0.01, 102 / 101 - 1])
     assert q2.missing["bonos"] == 0
+
+
+def test_foreign_currency_distribution_is_refused() -> None:
+    days = weekdays(date(2024, 1, 1), date(2024, 1, 2))
+    m = Market(info={1: etf(1)}, bars={1: _bars(days, [10.0, 10.0])},
+               distributions={1: {days[1]: (0.1, "USD")}})  # fmt: skip
+    with pytest.raises(ValueError, match="USD"):
+        total_returns(m, 1, days)

@@ -147,3 +147,20 @@ sensibilidad de la cuarentena).
 - Declarado: la muestra común empieza en 2014-02 (no 2012-11) por el calentamiento del GARCH; el GJR-GARCH
   no converge en 23 reestimaciones de los bonos y 121 del monetario (se mantienen los parámetros previos);
   la cartera real del motor pasa al 1.5b.
+
+### Repaso de fallos del 1.5a (2026-12-03)
+
+Revisados lookahead (volatilidades, GARCH, t, ventanas FHS y Ledoit-Wolf: solo filas anteriores al día
+previsto), fórmulas (ES de la t, FZ0, Kupiec, Christoffersen, Holm, MCS) y datos. Ninguno cambia el resultado:
+
+1. **GARCH de bonos y monetario casi degenerado** (persistencia en la frontera de 1, varianza casi constante):
+   efecto de la cuarentena de SXRP y de la volatilidad ínfima de XEON. Los ajustes no estacionarios se
+   rechazan y se mantiene el último válido; no hay explosión de varianza. Declarado.
+2. **McNeil-Frey sin estandarizar**: es lo preregistrado (pérdida − ES), pero el test original estandariza
+   por la volatilidad. Comprobado como información: con residuos estandarizados por el ES previsto, E sigue
+   pasando (p = 0,245; D 0,350; G 0,326; A pasa a 0,032, pero ya no pasaba). Los preregistros futuros
+   usarán la versión estandarizada.
+3. **Etiqueta del «último día»**: la probabilidad de caída y las contribuciones del §4-§5 del informe usan
+   la previsión para el 30-11-2026, hecha con los cierres hasta el 27-11, no la de la sesión siguiente. Para
+   el sistema en vivo hace falta la previsión del día siguiente al último cierre: se añade en el 1.5b.
+4. **Divisa de las distribuciones** no se comprobaba (todas son en EUR): ahora se exige, con test.
