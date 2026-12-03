@@ -198,3 +198,33 @@ Si no la supera, se adopta la alternativa. Las dos salidas son válidas, y la ex
 | La cartera permanente competía aunque pasa el límite exterior del oro | Solo información (§8) |
 | No avisaba de que el sintético puede decidir la asignación, ni de que el perfil dinámico puede quedarse sin mezcla | Se publica qué restricción limita, la elección sin el sintético, y el aviso (§6) |
 | La afirmación "una de cada diez trayectorias recibe un desplome como el de 2020" no estaba comprobada | Eliminada |
+
+## 14. Revisión 3: regla de reserva (aprobada el 2026-12-03)
+
+**Por qué.** La ejecución de la revisión 2 (`docs/calidad/2026-12-02_asignacion.md`) eligió para el dinámico 45/30/10/15. El prudente y el moderado se abstuvieron por una sola restricción, el escenario sintético (bolsa −55 % y bonos −15 % a la vez en 18 meses). Era aritmética:
+- la crisis empieza con la renta variable en el borde de su banda (objetivo + 7,5 pp);
+- los bonos, que son el lastre de esos perfiles, caen a la vez;
+- con el mínimo de renta variable de su banda, ninguna mezcla podía cumplir el límite.
+
+Esta revisión debió hacer esa cuenta antes de la ejecución. Una restricción que nada puede cumplir no ayuda a elegir entre mezclas. Solo dice que el límite del perfil no se puede prometer frente a ese escenario.
+
+**Regla.** Si en un perfil ninguna mezcla de su banda supera el sintético, se elige la que menos pierde en él. Solo compiten las que cumplen todo lo demás:
+- las crisis reales con su recorrido diario;
+- la probabilidad ≤ 5 % en el peor de los cuatro casos;
+- la estabilidad entre primas;
+- la segunda semilla;
+- las mitades cruzadas.
+
+A igualdad de pérdida, gana la de más patrimonio y, después, la de menos renta variable. Si alguna mezcla supera el sintético, la regla de la revisión 2 no cambia, como en el dinámico. En modo de reserva, una alternativa de control se adopta solo si pierde menos en el sintético.
+
+**Descartado:**
+- **El sintético solo como información:** quitaría la única defensa contra una caída conjunta de bolsa y bonos, y relajaría la regla hacia más riesgo después de ver resultados.
+- **Un límite propio para el sintético:** el número sería arbitrario.
+- **Cambiar los límites de los perfiles:** es una decisión del titular, no técnica.
+
+**Declaración honesta.**
+- **El cambio se decide después de ver los resultados.** Va en la dirección de más prudencia, pero antes de aprobarlo ya se conocían las mezclas que menos pierden en el sintético en cada perfil y su probabilidad.
+- **No se simulan mezclas nuevas.** Se reutilizan los 303 ensayos de la versión 1 desde MLflow, con los mismos datos. La revisión cuenta como un ensayo más de la familia.
+- **El límite de cada perfil se cumple en las crisis reales y en el 95 % de las simulaciones, pero no en el sintético.** El titular lo acepta sabiéndolo.
+
+**Ejecución.** `scripts/asignacion_fase1_rev3.py` se niega a ejecutar si el preregistro no está en git, o si no declara esta revisión.

@@ -1,8 +1,20 @@
 # Preregistro del hito 1.3 (docs/plan_hito_1_3.md, revisión 2, aprobado por el titular el 2026-12-02).
 # Se sube a git ANTES del primer ensayo de la familia fase1_asignacion. scripts/asignacion_fase1.py se niega a
 # ejecutar si este fichero no está en git o tiene cambios. Cambiarlo después exige declararlo; cuenta como ensayo.
-version: 1
-plan: "docs/plan_hito_1_3.md (revisión 2)"
+version: 2
+plan: "docs/plan_hito_1_3.md (revisión 2; revisión 3 en su §14)"
+
+# Revisión 3 (aprobada por el titular el 2026-12-03, DESPUÉS de ver la ejecución de la versión 1: es un
+# cambio declarado y cuenta como un ensayo más). Motivo: con el arranque en el borde de la banda, ninguna
+# mezcla del prudente ni del moderado podía superar el sintético (aritmética, docs/calidad/2026-12-02_asignacion.md).
+# Regla de reserva: si en un perfil ninguna mezcla de su banda supera el sintético, se elige la que menos pierde
+# en él entre las que cumplen todo lo demás (crisis reales, probabilidad, segunda semilla, mitades); a igualdad,
+# más patrimonio y menos renta variable. Si alguna lo supera, la regla de la versión 1 no cambia.
+# Las alternativas compiten igual: se adopta una solo si pierde menos en el sintético.
+regla_reserva: true
+revision_3:
+  fecha: "2026-12-03"
+  ensayos_de: daa3430ec52a85556bdeb514634ee422e3769dbe   # commit de la versión 1: se reutilizan sus 303 ensayos
 
 perfiles:              # límite de caída diaria del TWR y banda de renta variable total (global + España)
   prudente: {limite_caida: 0.15, rv_min: 0.15, rv_max: 0.35}
