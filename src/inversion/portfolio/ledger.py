@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time
 from enum import StrEnum
 
 import sqlalchemy as sa
@@ -28,14 +28,16 @@ class Kind(StrEnum):
     COMISION = "comision"  # gasto sin posición (p. ej., mínimo mensual); cash_eur < 0
     IMPUESTO = "impuesto"  # IRPF pagado desde la cuenta; cash_eur < 0
     SPLIT = "split"  # qty = factor (2 = cada título pasa a ser dos)
+    ANULACION = "anulacion"  # anula el movimiento `reverses` (el libro solo admite altas)
 
 
-# Orden dentro de un mismo día: la operación corporativa a la apertura, después el dinero que
-# entra, las ventas antes que las compras (como el motor y la regla de los dos meses) y los cargos
-# al final.
-_ORDER = {k: i for i, k in enumerate(
-    [Kind.SPLIT, Kind.APORTACION, Kind.VENTA, Kind.COMPRA, Kind.DIVIDENDO, Kind.COMISION,
-     Kind.IMPUESTO])}  # fmt: skip
+# Hora sintética para los movimientos sin hora de ejecución: la operación corporativa a la apertura,
+# después el dinero que entra (aportaciones y dividendos cobrados, que pueden pagar compras de ese
+# día), las ventas antes que las compras (como el motor y la regla de los dos meses) y los cargos al
+# final. Una ejecución real del bróker lleva su hora (`executed_at`) y se ordena por ella.
+_SYNTHETIC = {Kind.SPLIT: time(0, 0), Kind.APORTACION: time(0, 1), Kind.DIVIDENDO: time(0, 2),
+              Kind.VENTA: time(0, 3), Kind.COMPRA: time(0, 4), Kind.COMISION: time(23, 58),
+              Kind.IMPUESTO: time(23, 59), Kind.ANULACION: time(0, 0)}  # fmt: skip
 EPS = 1e-9
 
 
@@ -53,12 +55,19 @@ class Event:
     withheld_eur: float = 0.0
     domestic: bool | None = None
     note: str | None = None
+    executed_at: datetime | None = None  # hora de ejecución (con zona); ordena el día
+    reverses: str | None = None  # ANULACION: `ref` del movimiento anulado
+
+    def sort_key(self) -> tuple[date, datetime, str]:
+        at = self.executed_at or datetime.combine(self.valid_from, _SYNTHETIC[self.kind], UTC)
+        return (self.valid_from, at.astimezone(UTC), self.ref)
 
     def economic(self) -> tuple[object, ...]:
         """Lo que define el movimiento (sin `known_at` ni la nota): recargar la misma ejecución
         más tarde no es un cambio."""
         return (self.account, self.ref, self.kind, self.valid_from, self.instrument_id, self.qty,
-                self.cash_eur, self.fee_eur, self.withheld_eur, self.domestic)  # fmt: skip
+                self.cash_eur, self.fee_eur, self.withheld_eur, self.domestic, self.executed_at,
+                self.reverses)  # fmt: skip
 
     def __post_init__(self) -> None:
         # Importes al céntimo y títulos a 8 decimales (lo que guarda la base de datos, Numeric):
@@ -78,6 +87,16 @@ class Event:
             raise ValueError(f"{self.ref}: {self.kind} con efecto en caja de signo erróneo")
         if self.kind == Kind.DIVIDENDO and self.domestic is None:
             raise ValueError(f"{self.ref}: dividendo sin indicar si es nacional")
+        if self.fee_eur < 0 or self.withheld_eur < 0:
+            raise ValueError(f"{self.ref}: gastos y retenciones van en positivo")
+        for name in ("known_at", "executed_at"):
+            v = getattr(self, name)
+            if v is not None and v.tzinfo is None:
+                raise ValueError(f"{self.ref}: {name} sin zona horaria")
+        if (self.kind == Kind.ANULACION) != (self.reverses is not None):
+            raise ValueError(f"{self.ref}: una anulación (y solo ella) indica qué anula")
+        if self.kind == Kind.ANULACION and self.cash_eur != 0:
+            raise ValueError(f"{self.ref}: la anulación no mueve caja; deshace el original")
 
 
 @dataclass
@@ -96,7 +115,12 @@ class State:
 
 
 def ordered(events: Iterable[Event]) -> list[Event]:
-    return sorted(events, key=lambda e: (e.valid_from, _ORDER[e.kind]))
+    """Orden de aplicación determinista (fecha valor, hora, `ref`), sin los anulados ni las
+    anulaciones: el FIFO y el IRPF no dependen del orden en que la base devuelve las filas."""
+    evs = list(events)
+    gone = {e.reverses for e in evs if e.kind == Kind.ANULACION}
+    return sorted((e for e in evs if e.kind != Kind.ANULACION and e.ref not in gone),
+                  key=Event.sort_key)  # fmt: skip
 
 
 def apply(state: State, e: Event) -> None:
@@ -112,9 +136,12 @@ def apply(state: State, e: Event) -> None:
         state.tax.sell(e.instrument_id, e.valid_from, e.qty, e.cash_eur)
     elif e.kind == Kind.DIVIDENDO:
         assert e.domestic is not None
-        state.tax.add_income(e.valid_from, e.cash_eur + e.withheld_eur, e.withheld_eur, e.domestic)
+        treaty = 1.0 if e.domestic else state.tax.cfg.limite_convenio
+        state.tax.add_income(e.valid_from, e.cash_eur + e.withheld_eur, e.withheld_eur, e.domestic,
+                             treaty)  # fmt: skip
     state.cash += e.cash_eur
-    state.fees += e.fee_eur + (-e.cash_eur if e.kind == Kind.COMISION else 0.0)
+    # Una comisión suelta es todo gasto (su caja); en compras y ventas el gasto es `fee_eur`.
+    state.fees += -e.cash_eur if e.kind == Kind.COMISION else e.fee_eur
     if e.kind == Kind.APORTACION:
         state.contributed += e.cash_eur
     elif e.kind == Kind.IMPUESTO:
@@ -138,53 +165,76 @@ def replay(events: Iterable[Event], tax_cfg: TaxConfig, until: date | None = Non
 # --- Base de datos ------------------------------------------------------------------------------
 
 
-def append(conn: sa.Connection, events: Sequence[Event]) -> int:
-    """Da de alta los movimientos nuevos. Los que ya existen (misma cuenta y `ref`) se ignoran si
-    son económicamente idénticos, aunque se conozcan en otro momento, y fallan si difieren (una
-    corrección es un movimiento nuevo). Devuelve el número de altas."""
+def append(conn: sa.Connection, events: Sequence[Event], tax_cfg: TaxConfig) -> int:
+    """Da de alta los movimientos nuevos, en la misma transacción que `conn`.
+
+    - Los que ya existen (misma cuenta y `ref`) se ignoran si son económicamente idénticos, aunque
+      se conozcan en otro momento, y fallan si difieren.
+    - Antes de insertar se REPRODUCE el libro completo con los nuevos: si quedara irreproducible
+      (venta sin títulos, descubierto, anulación de algo que no existe), no se inserta nada. Un
+      libro solo de altas no se puede reparar después, así que se impide antes.
+    - Para corregir, se da de alta una ANULACION del movimiento erróneo y, si hace falta, el bueno.
+
+    Devuelve el número de altas."""
     if not events:
         return 0
     accounts = {e.account for e in events}
+    if len(accounts) != 1:
+        raise ValueError("un alta por cuenta")
+    account = next(iter(accounts))
     rows = conn.execute(sa.select(portfolio_event).where(
-        portfolio_event.c.account.in_(accounts),
-        portfolio_event.c.ref.in_([e.ref for e in events]))).mappings().all()  # fmt: skip
-    existing = {(r["account"], r["ref"]): _from_row(r) for r in rows}
+        portfolio_event.c.account == account)).mappings().all()  # fmt: skip
+    book = {r["ref"]: _from_row(r) for r in rows}
     new = []
     for e in events:
-        old = existing.get((e.account, e.ref))
+        old = book.get(e.ref)
         if old is None:
             new.append(e)
-            existing[(e.account, e.ref)] = e
+            book[e.ref] = e
         elif old.economic() != e.economic():
-            raise ValueError(f"{e.ref}: ya existe con otros datos; corrija con un movimiento nuevo")
-    if new:
-        conn.execute(portfolio_event.insert(), [_to_row(e) for e in new])
+            raise ValueError(f"{e.ref}: ya existe con otros datos; anúlelo y dé de alta el bueno")
+    for e in new:
+        if e.kind == Kind.ANULACION and (
+            e.reverses not in book
+            or e.reverses == e.ref
+            or book[str(e.reverses)].kind == Kind.ANULACION
+        ):
+            raise ValueError(f"{e.ref}: anula {e.reverses}, que no existe o no se puede anular")
+    if not new:
+        return 0
+    replay(book.values(), tax_cfg)  # falla (y no inserta) si el libro quedara irreproducible
+    conn.execute(portfolio_event.insert(), [_to_row(e) for e in new])
     return len(new)
 
 
 def load(conn: sa.Connection, account: str, as_of: datetime) -> list[Event]:
-    """Movimientos de la cuenta conocidos hasta `as_of`, en orden de aplicación."""
+    """Movimientos de la cuenta conocidos hasta `as_of` (anulaciones incluidas), en orden
+    determinista; `replay` y `valuations` descartan los anulados."""
     rows = conn.execute(sa.select(portfolio_event).where(
         portfolio_event.c.account == account,
         portfolio_event.c.known_at <= as_of)).mappings().all()  # fmt: skip
-    return ordered(_from_row(r) for r in rows)
+    return sorted((_from_row(r) for r in rows), key=Event.sort_key)
 
 
 def _to_row(e: Event) -> dict[str, object]:
     return {"account": e.account, "ref": e.ref, "kind": e.kind.value, "valid_from": e.valid_from,
             "known_at": e.known_at, "instrument_id": e.instrument_id, "qty": e.qty,
             "cash_eur": e.cash_eur, "fee_eur": e.fee_eur, "withheld_eur": e.withheld_eur,
-            "domestic": e.domestic, "note": e.note}  # fmt: skip
+            "domestic": e.domestic, "note": e.note, "executed_at": e.executed_at,
+            "reverses": e.reverses}  # fmt: skip
+
+
+def _utc(v: datetime | None) -> datetime | None:
+    """SQLite pierde la zona: se guardó en UTC."""
+    return v.replace(tzinfo=UTC) if v is not None and v.tzinfo is None else v
 
 
 def _from_row(r: sa.RowMapping) -> Event:
-    known = r["known_at"]
-    if known.tzinfo is None:  # SQLite pierde la zona: se guardó en UTC
-        from datetime import UTC
-
-        known = known.replace(tzinfo=UTC)
+    known = _utc(r["known_at"])
+    assert known is not None
     return Event(account=r["account"], ref=r["ref"], kind=Kind(r["kind"]),
                  valid_from=r["valid_from"], known_at=known, cash_eur=float(r["cash_eur"]),
                  instrument_id=r["instrument_id"], qty=float(r["qty"]),
                  fee_eur=float(r["fee_eur"]), withheld_eur=float(r["withheld_eur"]),
-                 domestic=r["domestic"], note=r["note"])  # fmt: skip
+                 domestic=r["domestic"], note=r["note"], executed_at=_utc(r["executed_at"]),
+                 reverses=r["reverses"])  # fmt: skip

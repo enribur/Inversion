@@ -1,16 +1,23 @@
-"""Risk Engine del runtime (hito 2.2): decide los pesos objetivo y puede vetarlos.
+"""Risk Engine del runtime (hito 2.2, revisado): decide los pesos objetivo y puede vetarlos.
 
 Cada sesión, al cierre:
-1. **Abstención** si falta el precio de alguna clase o es más antiguo de lo permitido: no hay
-   decisión y se mantienen los objetivos vigentes (no se inventan datos).
-2. **Regla de supervivencia v4**, solo en la primera sesión del mes y con la caída de la cartera
-   REAL al cierre anterior (la regla validada decide cada mes; plan de la Fase 2, hito 2.2).
-3. **Veto**: los objetivos tienen que estar dentro de `risk_limits.yaml` leído sobre objetivos
-   (en emergencia, cuando la regla actúa, con los límites de emergencia), la banda de España, la
-   liquidez mínima y el cambio máximo por clase y mes. Si algo falla, se mantienen los objetivos
-   vigentes y la decisión queda registrada con el motivo. El veto no se puede saltar desde aquí.
+1. **Abstención** si falta el precio de alguna clase, es más antiguo de lo permitido en el
+   calendario de SU bolsa o ese calendario no llega al día: no hay decisión y se mantienen los
+   objetivos vigentes (no se inventan datos).
+2. **Regla de supervivencia v4, una vez por mes y por clave de mes.** La decisión del mes queda
+   pendiente hasta la primera sesión del mes con datos válidos (una abstención el día 1 no se salta
+   la regla todo el mes) y se toma con la caída de la cartera REAL al cierre anterior. Otra llamada
+   en el mismo mes no hace nada: relanzar el proceso no avanza dos escalones.
+3. **Veto**: objetivos dentro de `risk_limits.yaml` leído sobre objetivos (en emergencia, con los
+   límites de emergencia), banda de España, liquidez mínima y cambio máximo por clase y mes (el más
+   estricto entre el sistema y el titular).
+4. **Configuración incoherente** con el sistema congelado (un escalón fuera de los límites, o un
+   salto entre escalones mayor que el tope mensual del titular): ni arreglos ni aumentos de riesgo;
+   la regla solo puede reducirlo (con el tope del sistema validado, para que un tope más estricto no
+   la bloquee), y cada día se alerta. Esa reducción no pasa por el veto: es deliberado.
 
-Cada decisión lleva la huella de la configuración con la que se tomó.
+El estado (escalón, objetivos y último mes decidido) se guarda en `risk_decision` (solo altas) y se
+reconstruye desde ahí con `RiskEngine.restore`: un reinicio no devuelve el motor al escalón 0.
 """
 
 from __future__ import annotations
@@ -20,14 +27,20 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
+import sqlalchemy as sa
 from numpy.typing import NDArray
 
 from inversion.core.enums import AssetClass
+from inversion.db.schema import risk_decision
 from inversion.risk.survival import move, required_step
 from inversion.risk.system import System
 
 Array = NDArray[np.float64]
 TOL = 1e-9
+
+
+def month_key(day: date) -> str:
+    return f"{day.year:04d}-{day.month:02d}"
 
 
 @dataclass(frozen=True)
@@ -41,6 +54,7 @@ class Decision:
     changed: bool = False
     reason: str = ""
     config_sha: str = ""
+    month: str | None = None  # mes cuya decisión mensual se tomó aquí
 
 
 @dataclass
@@ -49,80 +63,78 @@ class RiskEngine:
     max_age_sessions: int = 0
     step: int = 0
     targets: dict[str, float] | None = None  # objetivos vigentes
+    decided_month: str | None = None  # último mes con decisión mensual tomada
     log: list[Decision] = field(default_factory=list)
+
+    @property
+    def cap(self) -> float:
+        """Tope de cambio por clase y mes: el más estricto entre el sistema y el titular."""
+        return min(self.system.max_change, self.system.limits.max_monthly_change_per_class)
 
     def decide(
         self,
         day: date,
-        monthly: bool,
         drawdown_prev: float,
         s_table: Array | None,
         data_dates: Mapping[str, date],
         sessions: Mapping[str, Sequence[date]],
     ) -> Decision:
-        """`drawdown_prev`: caída (≥ 0) de la cartera real al cierre anterior. `data_dates`: fecha
-        del último precio de cada clase. `sessions[clase]`: sesiones de SU bolsa (calendarios
-        distintos: un festivo solo en Madrid no deja antiguo el precio de LYXIB)."""
+        """`drawdown_prev`: caída (≥ 0) de la cartera real al cierre anterior. `s_table`: tabla S
+        del mes (historia anterior al mes). `data_dates`: fecha del último precio de cada clase.
+        `sessions[clase]`: calendario publicado de SU bolsa, que tiene que llegar al menos a `day`
+        (las sesiones futuras conocidas cuentan: así un festivo local no parece un calendario
+        desactualizado)."""
         sys = self.system
+        month = month_key(day)
+        due = self.decided_month != month or self.targets is None
         stale = self._stale(day, data_dates, sessions)
         if stale:
-            return self._record(
-                Decision(
-                    day,
-                    self.step,
-                    dict(self.targets or {}),
-                    self.step > 0,
-                    abstain=stale,
-                    reason="abstención por datos",
-                    config_sha=sys.config_sha,
-                )
-            )
-        step = self.step
-        reason = "sin cambios"
-        if monthly or self.targets is None:
-            if s_table is None:
-                raise KeyError(f"sin tabla S para {day:%Y-%m}: la regla no puede quedar inactiva")
-            target = required_step(s_table, drawdown_prev, sys.max_dd)
-            step, _ = move(
-                self.step, target, list(sys.steps), np.zeros(len(sys.classes)), sys.max_change
-            )
-            reason = (
-                f"caída {drawdown_prev:.3f}: escalón requerido {target}, alcanzable {step}"
-                if step != self.step or target != self.step
-                else "regla: sin cambios"
-            )
+            why = "abstención por datos" + ("; decisión del mes pendiente" if due else "")
+            return self._record(Decision(day, self.step, dict(self.targets or {}), self.step > 0,
+                                         abstain=stale, reason=why,
+                                         config_sha=sys.config_sha))  # fmt: skip
         incoherent = self.incoherences()
+        alert = ("configuración incoherente: " + " | ".join(incoherent)) if incoherent else ""
+        if not due:
+            assert self.targets is not None
+            return self._record(Decision(day, self.step, dict(self.targets), self.step > 0,
+                                         vetoes=(alert,) if alert else (),
+                                         reason="mes ya decidido",
+                                         config_sha=sys.config_sha))  # fmt: skip
+        if s_table is None:
+            raise KeyError(f"sin tabla S para {month}: la regla no puede quedar inactiva")
+        target = required_step(s_table, drawdown_prev, sys.max_dd)
+        cap = sys.max_change if incoherent else self.cap
+        step, _ = move(self.step, target, list(sys.steps), np.zeros(len(sys.classes)), cap)
+        reason = f"caída {drawdown_prev:.3f}: escalón requerido {target}, alcanzable {step}"
         if incoherent and self.targets is not None:
-            # Configuración incoherente con el sistema congelado (p. ej., el titular endurece un
-            # límite): bajar por la escalera para «arreglarlo» liquidaría clases que no tienen
-            # nada que ver (un oro máximo del 10 % llevaría a vender toda la renta variable). Solo
-            # se permite reducir riesgo por la regla; ni arreglos ni aumentos. Alerta diaria.
-            alert = "configuración incoherente: " + " | ".join(incoherent)
+            self.decided_month = month
             if step > self.step:
                 self.step, self.targets = step, sys.weights(step)
                 return self._record(Decision(day, step, dict(self.targets), True, changed=True,
                                              vetoes=(alert,), reason=f"{reason}; solo reducción",
-                                             config_sha=sys.config_sha))  # fmt: skip
+                                             config_sha=sys.config_sha, month=month))  # fmt: skip
             return self._record(Decision(day, self.step, dict(self.targets), self.step > 0,
-                                         abstain=alert, vetoes=(alert,),
-                                         config_sha=sys.config_sha))  # fmt: skip
+                                         abstain=alert, vetoes=(alert,), reason=reason,
+                                         config_sha=sys.config_sha, month=month))  # fmt: skip
         proposal = sys.weights(step)
         vetoes = self.check(proposal, step > 0, self.targets)
         if vetoes:
-            return self._record(self._on_veto(day, vetoes))
+            if self.targets is None:
+                # Sin objetivos vigentes no hay nada que mantener: el mes sigue pendiente.
+                return self._record(Decision(day, self.step, {}, False,
+                                             abstain="veto sin objetivos vigentes",
+                                             vetoes=tuple(vetoes),
+                                             config_sha=sys.config_sha))  # fmt: skip
+            self.decided_month = month
+            return self._record(Decision(day, self.step, dict(self.targets), self.step > 0,
+                                         vetoes=tuple(vetoes), reason="veto: se mantienen",
+                                         config_sha=sys.config_sha, month=month))  # fmt: skip
         changed = self.targets is None or step != self.step
-        self.step, self.targets = step, proposal
-        return self._record(
-            Decision(
-                day,
-                step,
-                dict(proposal),
-                step > 0,
-                changed=changed,
-                reason=reason,
-                config_sha=sys.config_sha,
-            )
-        )
+        self.step, self.targets, self.decided_month = step, proposal, month
+        return self._record(Decision(day, step, dict(proposal), step > 0, changed=changed,
+                                     reason=reason, config_sha=sys.config_sha,
+                                     month=month))  # fmt: skip
 
     def check(
         self, targets: Mapping[str, float], emergency: bool, previous: Mapping[str, float] | None
@@ -159,30 +171,25 @@ class RiskEngine:
         if previous:
             for c in targets:
                 d = abs(targets[c] - previous.get(c, 0.0))
-                if d > lim.max_monthly_change_per_class + TOL:
-                    out.append(f"{c}: cambio de {d:.4f} > {lim.max_monthly_change_per_class}")
+                if d > self.cap + TOL:
+                    out.append(f"{c}: cambio de {d:.4f} > {self.cap}")
         return out
 
     def incoherences(self) -> list[str]:
-        """Escalones del sistema congelado que no cumplen los límites vigentes (la mezcla con los
-        normales; los demás, con los de emergencia). Vacía si la configuración es coherente."""
+        """Contradicciones entre el sistema congelado y los límites vigentes: escalones fuera de
+        límites (la mezcla con los normales; los demás, con los de emergencia) y saltos entre
+        escalones consecutivos mayores que el tope mensual. Vacía si es coherente."""
+        sys = self.system
         out = []
-        for i in range(len(self.system.steps)):
-            bad = self.check(self.system.weights(i), i > 0, None)
+        for i in range(len(sys.steps)):
+            bad = self.check(sys.weights(i), i > 0, None)
             if bad:
                 out.append(f"escalón {i}: {'; '.join(bad)}")
+        for i in range(len(sys.steps) - 1):
+            jump = float(np.abs(np.asarray(sys.steps[i + 1]) - np.asarray(sys.steps[i])).max())
+            if jump > self.cap + TOL:
+                out.append(f"salto {i}→{i + 1} de {jump:.4f} > tope mensual {self.cap}")
         return out
-
-    def _on_veto(self, day: date, vetoes: list[str]) -> Decision:
-        """Veto de una propuesta: se mantienen los objetivos vigentes. Con la configuración
-        coherente, una propuesta de la escalera solo puede vetarse por el tope de cambio."""
-        sys = self.system
-        if self.targets is None:
-            return Decision(day, self.step, {}, False, abstain="veto sin objetivos vigentes",
-                            vetoes=tuple(vetoes), config_sha=sys.config_sha)  # fmt: skip
-        keep = "veto: se mantienen los vigentes"
-        return Decision(day, self.step, dict(self.targets), self.step > 0, vetoes=tuple(vetoes),
-                        reason=keep, config_sha=sys.config_sha)  # fmt: skip
 
     def _stale(
         self, day: date, data_dates: Mapping[str, date], sessions: Mapping[str, Sequence[date]]
@@ -193,10 +200,10 @@ class RiskEngine:
         old = []
         for c in self.system.classes:
             d, cal = data_dates[c], sessions.get(c, ())
-            if not cal:
-                old.append(f"{c} (sin calendario)")
+            if not cal or max(cal) < day:
+                # Un calendario que no llega al día haría pasar un precio antiguo por fresco.
+                old.append(f"{c} (calendario sin cubrir el {day})")
                 continue
-            # Sesiones de su bolsa posteriores al dato y no posteriores al día: las que faltan.
             age = sum(1 for x in cal if d < x <= day)
             if d > day or age > self.max_age_sessions:
                 old.append(f"{c} ({d})")
@@ -205,3 +212,29 @@ class RiskEngine:
     def _record(self, d: Decision) -> Decision:
         self.log.append(d)
         return d
+
+    # --- Persistencia ---------------------------------------------------------------------------
+
+    @classmethod
+    def restore(
+        cls, system: System, conn: sa.Connection, account: str, max_age_sessions: int = 0
+    ) -> RiskEngine:
+        """Motor con el estado de las decisiones guardadas de la cuenta (nuevo si no hay)."""
+        eng = cls(system, max_age_sessions)
+        rows = conn.execute(sa.select(risk_decision).where(risk_decision.c.account == account)
+                            .order_by(risk_decision.c.id)).mappings().all()  # fmt: skip
+        for r in rows:
+            if r["targets"]:
+                eng.step = int(r["step"])
+                eng.targets = {k: float(v) for k, v in r["targets"].items()}
+            if r["month"] is not None:
+                eng.decided_month = str(r["month"])
+        return eng
+
+
+def save(conn: sa.Connection, account: str, d: Decision) -> None:
+    """Guarda una decisión (solo altas; una decisión mensual por mes y cuenta)."""
+    conn.execute(risk_decision.insert().values(
+        account=account, day=d.day, month=d.month, step=d.step, targets=d.targets,
+        emergency=d.emergency, abstain=d.abstain, vetoes=list(d.vetoes), changed=d.changed,
+        reason=d.reason, config_sha=d.config_sha))  # fmt: skip

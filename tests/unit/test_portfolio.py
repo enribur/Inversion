@@ -19,6 +19,7 @@ from inversion.portfolio.performance import (
 )
 
 A = "paper"
+TAX = load_tax()
 T0 = datetime(2027, 1, 4, 18, 0, tzinfo=UTC)
 
 
@@ -46,6 +47,48 @@ def test_replay_cash_positions_and_fifo_tax() -> None:
     # FIFO: se venden los 5 del primer lote (coste 503) por 597 netos → ganancia 94
     assert st.tax.realized[-1].gain == pytest.approx(94.0)
     assert st.tax.cost_basis(1) == pytest.approx(303.0)
+
+
+def test_dividend_cashed_the_same_day_can_pay_a_purchase() -> None:
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 90.0),
+        ev("d1", Kind.DIVIDENDO, D2, 10.0, instrument_id=9, domestic=True),
+        ev("c1", Kind.COMPRA, D2, -100.0, instrument_id=1, qty=1),
+    ]
+    assert replay(evs, TAX).cash == pytest.approx(0.0)
+
+
+def test_execution_time_orders_a_same_day_round_trip() -> None:
+    """Compra y venta el mismo día de lo comprado ese día (deshacer una orden errónea): con la
+    hora de ejecución se aplica en su orden real; sin ella, las ventas irían antes y fallaría."""
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 500.0),
+        ev("c1", Kind.COMPRA, D2, -500.0, instrument_id=1, qty=5, executed_at=t),
+        ev("v1", Kind.VENTA, D2, 495.0, instrument_id=1, qty=5, executed_at=t + timedelta(hours=1)),
+    ]
+    st = replay(evs, TAX)
+    assert st.cash == pytest.approx(495.0) and st.positions() == {}
+
+
+def test_fifo_is_deterministic_whatever_the_row_order() -> None:
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 1000.0),
+        ev("c-a", Kind.COMPRA, D1, -100.0, instrument_id=1, qty=1),
+        ev("c-b", Kind.COMPRA, D1, -200.0, instrument_id=1, qty=1),
+        ev("v1", Kind.VENTA, D2, 150.0, instrument_id=1, qty=1),
+    ]
+    gains = {replay(order, TAX).tax.realized[-1].gain for order in (evs, evs[::-1])}
+    assert gains == {50.0}  # desempate por `ref`: c-a antes que c-b
+
+
+def test_commission_counted_once_and_negative_fees_rejected() -> None:
+    evs = [ev("a1", Kind.APORTACION, D1, 10.0), ev("f1", Kind.COMISION, D1, -3.0, fee_eur=3.0)]
+    assert replay(evs, TAX).fees == pytest.approx(3.0)
+    with pytest.raises(ValueError, match="positivo"):
+        ev("c1", Kind.COMPRA, D1, -10.0, instrument_id=1, qty=1, fee_eur=-1.0)
+    with pytest.raises(ValueError, match="zona horaria"):
+        Event(A, "x", Kind.APORTACION, D1, datetime(2027, 1, 4, 18), 1.0)  # noqa: DTZ001
 
 
 def test_same_day_sales_before_purchases_and_overdraft_fails() -> None:
@@ -123,12 +166,12 @@ def test_append_is_idempotent_and_refuses_edits() -> None:
     eng = _engine()
     e = ev("exec-1", Kind.APORTACION, D1, 250.0)
     with eng.begin() as conn:
-        assert append(conn, [e]) == 1
-        assert append(conn, [e]) == 0  # recargar la misma ejecución no la duplica
+        assert append(conn, [e], TAX) == 1
+        assert append(conn, [e], TAX) == 0  # recargar la misma ejecución no la duplica
         later = Event(A, "exec-1", Kind.APORTACION, D1, e.known_at + timedelta(days=3), 250.004)
-        assert append(conn, [later]) == 0  # recargada otro día (y con ruido de coma flotante)
-        with pytest.raises(ValueError, match="movimiento nuevo"):
-            append(conn, [ev("exec-1", Kind.APORTACION, D1, 300.0)])
+        assert append(conn, [later], TAX) == 0  # recargada otro día (y con ruido de coma flotante)
+        with pytest.raises(ValueError, match="anúlelo"):
+            append(conn, [ev("exec-1", Kind.APORTACION, D1, 300.0)], TAX)
 
 
 def test_load_has_no_lookahead_on_known_at() -> None:
@@ -138,9 +181,39 @@ def test_load_has_no_lookahead_on_known_at() -> None:
     late = ev("div-1", Kind.DIVIDENDO, D1, 8.0, instrument_id=1, withheld_eur=2.0, domestic=False,
               known_at=T0 + timedelta(days=10))  # fmt: skip
     with eng.begin() as conn:
-        append(conn, [ev("a1", Kind.APORTACION, D1, 100.0), late])
+        append(conn, [ev("a1", Kind.APORTACION, D1, 100.0), late], TAX)
         before = load(conn, A, T0 + timedelta(days=1))
         after = load(conn, A, T0 + timedelta(days=11))
     assert [x.ref for x in before] == ["a1"]
     assert {x.ref for x in after} == {"a1", "div-1"}
     assert after[[x.ref for x in after].index("div-1")] == late
+
+
+def test_append_refuses_a_book_that_could_not_be_replayed_and_cancellation_repairs() -> None:
+    """Una venta sin títulos no entra (el libro solo de altas no podría repararse). Un error que
+    sí entró (compra con cantidad equivocada) se corrige anulándolo y dando de alta el bueno."""
+    eng = _engine()
+    with eng.begin() as conn:
+        append(conn, [ev("a1", Kind.APORTACION, D1, 1000.0)], TAX)
+        with pytest.raises(ValueError, match="venta"):
+            append(conn, [ev("v1", Kind.VENTA, D2, 100.0, instrument_id=1, qty=1)], TAX)
+        assert [e.ref for e in load(conn, A, T0 + timedelta(days=5))] == ["a1"]
+        append(conn, [ev("c1", Kind.COMPRA, D2, -500.0, instrument_id=1, qty=50)], TAX)
+        fix = [ev("x1", Kind.ANULACION, D2, 0.0, reverses="c1"),
+               ev("c1b", Kind.COMPRA, D2, -500.0, instrument_id=1, qty=5)]  # fmt: skip
+        assert append(conn, fix, TAX) == 2
+        st = replay(load(conn, A, T0 + timedelta(days=5)), TAX)
+        assert st.positions() == {1: pytest.approx(5.0)} and st.cash == pytest.approx(500.0)
+        with pytest.raises(ValueError, match="no existe"):
+            append(conn, [ev("x2", Kind.ANULACION, D2, 0.0, reverses="nada")], TAX)
+        with pytest.raises(ValueError, match="descubierto"):  # anular la aportación: descubierto
+            append(conn, [ev("x3", Kind.ANULACION, D2, 0.0, reverses="a1")], TAX)
+
+
+def test_amounts_roundtrip_through_the_database() -> None:
+    eng = _engine()
+    e = ev("a1", Kind.APORTACION, D1, 0.1 + 0.2)
+    with eng.begin() as conn:
+        append(conn, [e], TAX)
+        (got,) = load(conn, A, T0 + timedelta(days=1))
+    assert got == e and got.cash_eur == 0.3

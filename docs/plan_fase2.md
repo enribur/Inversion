@@ -134,5 +134,46 @@ preregistro.
   - Tiene test de no-lookahead.
   - **Parámetro nuevo** `config/operacion.yaml: datos.antiguedad_maxima_sesiones = 0`: el precio tiene que ser del
     día. Solo puede hacer el sistema más prudente; no es un límite del titular.
-  - **Pendiente para el 2.7:** medir cuánto difiere la caída real (con deriva y efectivo pendiente) de la de
-    referencia, y si eso cambia las fechas de los escalones.
+  - Caída real frente a la de referencia: medida (abajo). Ya no queda pendiente para el 2.7.
+- **Medidas adelantadas (2026-12-03, `docs/calidad/2026-12-03_medidas_fase2.md`, familia `fase2_implementacion`,
+  sin selección):**
+  - **Acciones enteras frente a fracciones.** Las enteras no empeoran nada que importe:
+    - TWR 5,06 % frente a 5,01 % (2010-2026, con 4GLD) y 5,41 % frente a 5,42 % (2020-2026, con 8PSG).
+    - Neto: −0,6 % y −1,1 %.
+    - Siguen la mezcla igual o mejor: desviación en régimen de 3,5 % frente a 4,2 %, y de 3,4 % frente a 6,0 %.
+      Con fracciones, el sobrante de una compra de 500 € se queda en efectivo hasta el mes siguiente; con enteras,
+      la compra del infraponderado absorbe más.
+    - Caída máxima: entre 0,5 y 0,9 pp más.
+    - **Decisión de diseño:** se diseña para acciones enteras, y las fracciones no son un requisito. Lo que sí
+      tarda es el arranque: 16-17 meses hasta que la mezcla se desvía ≤ 5 % (con 100 € de inicio y 200-300 €/mes,
+      es inevitable). El arranque se publica aparte en el 2.7.
+  - **Caída real frente a la de referencia.**
+    - Con la regla del sistema (25 %): diferencia media de 0,33 pp y máxima de 2,2 pp, en 193 meses; ningún mes
+      exige otro escalón.
+    - En el control del 17 %, donde la regla actúa: 7 de 193 meses exigen otro escalón. Es la cartera real la que
+      la regla validada medía (simulador del 1.5), así que la Fase 2 la usa.
+- **Revisión independiente del 2.1-2.2 (2026-12-03), hallazgos corregidos (migración 0010):**
+  1. Un tope mensual del titular más estricto que el salto entre escalones bloqueaba para siempre las reducciones.
+     Ahora el tope efectivo es el mínimo de los dos, y un salto que no cabe es una incoherencia: se alerta y la
+     regla reduce con el tope del sistema validado.
+  2. Una abstención el día 1 se saltaba la regla todo el mes. Ahora la decisión se toma por clave de mes y queda
+     pendiente hasta la primera sesión con datos.
+  3. El estado solo vivía en memoria: un reinicio volvía al escalón 0. Ahora existe el registro `risk_decision`,
+     solo de altas y con una decisión mensual por mes, y `RiskEngine.restore`.
+  4. Dos llamadas en el mismo mes avanzaban dos escalones. Ahora la segunda no hace nada.
+  5. El libro aceptaba movimientos que lo hacían irreproducible y no había forma de corregirlos. Ahora `append`
+     reproduce el libro antes de insertar, y existe el movimiento `anulacion`.
+  6. El orden fijo por tipo rompía una compra y una venta del mismo día, y una compra pagada con el dividendo del
+     día. Ahora se ordena por `executed_at` (la hora sintética solo cuando falta, con los dividendos antes de las
+     compras).
+  7. El FIFO dependía del orden de las filas. Ahora se desempata por `ref`.
+  8. Una comisión se contaba dos veces. Ahora se rechazan gastos negativos y fechas sin zona horaria, y se aplica el
+     límite del convenio a las retenciones extranjeras.
+  - Un calendario que no llega al día ahora causa abstención; los calendarios publicados incluyen las sesiones
+    futuras.
+  - **Pendiente, anotado:**
+    - Valoración en festivos de una sola bolsa: quien llama pasa el último cierre con fecha ≤ día, y se hará en el
+      2.4.
+    - Test de extremo a extremo libro → caída → decisión: en el 2.7.
+    - Retiradas e intereses de caja: antes de la Fase 5.
+    - Vigilancia (modelo E y correlación): 2.4.

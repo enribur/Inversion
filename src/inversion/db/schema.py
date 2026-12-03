@@ -350,12 +350,44 @@ portfolio_event = sa.Table(
     sa.Column("withheld_eur", sa.Numeric(18, 2), nullable=False, server_default="0"),
     sa.Column("domestic", sa.Boolean, nullable=True),
     sa.Column("note", sa.Text, nullable=True),
+    sa.Column("executed_at", TS, nullable=True),  # hora de ejecución: ordena el día (0010)
+    sa.Column("reverses", sa.String(128), nullable=True),  # anulación: `ref` anulado (0010)
     sa.UniqueConstraint("account", "ref", name="uq_portfolio_event_ref"),
     sa.CheckConstraint(
-        "kind IN ('aportacion', 'compra', 'venta', 'dividendo', 'comision', 'impuesto', 'split')",
+        "kind IN ('aportacion', 'compra', 'venta', 'dividendo', 'comision', 'impuesto', 'split',"
+        " 'anulacion')",
         name="portfolio_event_kind",
     ),
     sa.Index("ix_portfolio_event_account_valid", "account", "valid_from"),
+)
+
+# Registro de decisiones del Risk Engine (revisión del hito 2.2, migración 0010): solo altas. El
+# estado del motor (escalón, objetivos y último mes decidido) se reconstruye desde aquí tras un
+# reinicio: un proceso nuevo no vuelve al escalón 0 en plena caída. `month` = mes cuya decisión
+# mensual se tomó en esta fila (una sola por mes y cuenta).
+risk_decision = sa.Table(
+    "risk_decision",
+    metadata,
+    sa.Column(
+        "id",
+        sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    ),
+    sa.Column("account", sa.String(32), nullable=False),
+    sa.Column("day", sa.Date, nullable=False),
+    sa.Column("month", sa.String(7), nullable=True),
+    sa.Column("step", sa.Integer, nullable=False),
+    sa.Column("targets", sa.JSON, nullable=False),
+    sa.Column("emergency", sa.Boolean, nullable=False),
+    sa.Column("abstain", sa.Text, nullable=True),
+    sa.Column("vetoes", sa.JSON, nullable=False),
+    sa.Column("changed", sa.Boolean, nullable=False),
+    sa.Column("reason", sa.Text, nullable=False),
+    sa.Column("config_sha", sa.String(64), nullable=False),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.UniqueConstraint("account", "month", name="uq_risk_decision_month"),
+    sa.Index("ix_risk_decision_account_day", "account", "day"),
 )
 
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
