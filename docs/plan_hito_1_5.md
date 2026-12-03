@@ -1,82 +1,132 @@
-# Plan del hito 1.5: modelo de riesgo y backtest del VaR/ES (revisión 1, pendiente de aprobación)
+# Plan del hito 1.5: modelo de riesgo diario completo y backtest del VaR/ES (revisión 2, pendiente de aprobación)
 
-**Para qué sirve.** Es la puerta 2 de la Fase 1 (`docs/plan_fase1.md` §0): un modelo de riesgo diario de la cartera total, validado con un backtest del VaR/ES (Kupiec y Christoffersen) de 2010 a 2026. Será la base del Risk Engine de la Fase 2, que podrá vetar operaciones. En `docs/diseno.md` §6.3, el ES 97,5 % diario es un límite **duro**. No elige la cartera ni cambia nada de lo decidido.
+**Para qué sirve.** Es la puerta 2 de la Fase 1 (`docs/plan_fase1.md` §0). Es el modelo de riesgo diario de la cartera total y la base del Risk Engine, que en la Fase 2 vetará operaciones y reducirá riesgo **sin intervención del titular**.
 
-## 1. Cartera que se mide
+**Principio (titular, 2026-12-03): el sistema actúa solo.**
+- El titular fija los parámetros exteriores de `config/risk_limits.yaml`: caída máxima del −25 %, bandas por clase y liquidez mínima.
+- Todo lo operativo se deriva de esos parámetros con reglas preregistradas y validadas: límites de ES, alertas, vetos y reducciones de riesgo. Ningún paso pide una decisión al titular.
+- Si algo falla (datos o modelo), el sistema se protege solo (§6).
 
-- **Principal:** la mezcla moderada con la forma de invertir decidida (decisión 10), con pesos objetivo reequilibrados cada día. Es la forma estándar de validar un modelo de riesgo: separa el modelo de la deriva de los pesos.
-  - Renta variable global: EUNL, 27 %.
-  - España: LYXIB, 3 %, con dividendos reinvertidos.
-  - Bonos: SXRP, 35 %.
-  - Oro: 15 %.
-  - Monetario: XEON, 15 %.
-  - Efectivo: 5 %, rentabilidad 0.
-- **Oro:** 4GLD en todo el periodo, porque es la historia más larga. Desde 2020-04 se repite con 8PSG, como información.
-- **Secundaria (información):** la cartera real del motor diario con la política del titular, con la deriva de pesos, las aportaciones y el umbral de 500 €. Comprueba que el modelo también funciona con los pesos que se tendrán de verdad.
-- **Periodo:** previsiones de 2010-10 a 2026-11, unas 4.100 sesiones. Las ventanas de estimación usan datos desde 2009-11; donde no alcancen, la previsión espera a tener la ventana completa y se declara.
+## 1. Fallos de la revisión 1
 
-## 2. Modelos candidatos (parámetros fijados de antemano, de la literatura; nada se ajusta con estos datos)
-
-| Modelo | Qué es | Parámetros |
+| # | Fallo | Arreglo |
 |---|---|---|
-| A. Histórico | Simulación histórica sobre las rentabilidades de la cartera | Ventana de 500 sesiones |
-| B. EWMA normal | Covarianza EWMA (RiskMetrics) y VaR/ES paramétricos normales | λ = 0,94 |
-| C. Histórico filtrado (FHS) | Rentabilidades de cada activo divididas por su volatilidad EWMA, remuestreadas de forma conjunta (conserva las correlaciones) y escaladas a la volatilidad de hoy | λ = 0,94, ventana de 500 sesiones |
-| D. Contracción y dos ventanas | Covarianza de Ledoit-Wolf con una ventana corta (63 sesiones) y otra larga (750); se usa la mayor varianza de las dos. Recoge que la correlación entre bonos y acciones cambia de signo (§6 del plan de la fase) | 63 / 750 sesiones |
-| E. Combinado | El mayor de C y B en cada día: es la propuesta de `docs/diseno.md` §6.2 («FHS + paramétrico») | — |
+| 1 | Previsiones desde 2010-10 con ventanas de 500 y 750 sesiones y datos desde 2009-11: es imposible. Además, cada modelo empezaría en una fecha distinta y las comparaciones no serían justas | Muestra común: todas las previsiones empiezan cuando todos los modelos tienen su ventana completa (≈ 2012-11). Unas 3.500 sesiones. Se declara |
+| 2 | Unos 9 tests por modelo al 5 %: un modelo correcto fallaría alguno ≈ 1 de cada 3 veces | Corrección de Holm por modelo (5 % para el conjunto de sus tests) |
+| 3 | Elegir por un orden fijo ignora la precisión | Comparación con una función de pérdida estrictamente consistente para el VaR y el ES juntos (FZ0 de Fissler-Ziegel, Patton et al. 2019), que premia acertar, no dar poco riesgo, y conjunto de confianza de modelos (MCS). El orden solo desempata |
+| 4 | El límite de ES lo decidía el titular: contradice que el sistema actúe solo | Se deriva automáticamente del −25 % (§5) |
+| 5 | Incompleto: sin descomposición del riesgo, sin horizontes largos, sin estrés, sin relación con la caída del −25 % y sin acciones | Añadido (§2-§6) |
+| 6 | Solo un modelo paramétrico, y normal, que subestima las colas | Student-t, GARCH con asimetría y FHS filtrado con GARCH |
+| 7 | Una sola cartera | También la cartera real del motor, cada instrumento y 8PSG desde 2020-04 (información) |
 
-- **Niveles:** VaR 97,5 % y 99 %, y ES 97,5 %, a un día.
-- **Punto en el tiempo:** la previsión para la sesión t+1 usa solo cierres hasta t, publicados al cierre de t (`known_at`).
+## 2. Qué mide el modelo (todo diario, punto en el tiempo: la previsión de t+1 usa solo cierres hasta t)
 
-## 3. Tests (preregistrados)
+1. **Volatilidad de cada activo:**
+   - EWMA (λ = 0,94 y 0,97).
+   - GJR-GARCH(1,1) con asimetría. Se reestima cada mes solo con datos pasados, en una ventana de 2.000 sesiones o la que haya.
+2. **Dependencia:**
+   - Correlación EWMA.
+   - Covarianza de Ledoit-Wolf con ventana corta (63) y larga (750).
+   - Vigilancia del signo de la correlación entre bonos y acciones (cambio de régimen: en 2022 bonos y acciones cayeron juntos).
+3. **Cola de la distribución:** normal; Student-t con grados de libertad estimados solo con el pasado; histórica filtrada (FHS), que conserva las colas reales.
+4. **Medidas:**
+   - VaR 95 %, 97,5 % y 99 %, y ES 97,5 % a un día.
+   - VaR y ES a 10 días por simulación de trayectorias con FHS.
+   - **Probabilidad de que la cartera supere el −25 % desde su máximo en los próximos 21 y 63 días**, dada la caída actual. Es el puente entre el modelo y el parámetro del titular.
+5. **Descomposición del riesgo:** contribución de cada clase al ES (Euler: marginal y por componente). La necesitarán los límites por contribución (por ejemplo, el cripto en la Fase 8).
+6. **Estrés:**
+   - Repeticiones diarias de crisis con datos: 2011 (euro), 2013 (taper), 2015-08, 2016 (Brexit), 2018-T4, 2020-03 y 2022.
+   - Choques hipotéticos: renta variable −20 % y −35 %; tipos +200 pb (bonos 3-7 años ≈ −10 %); oro −25 %; caída conjunta de bonos y acciones.
+   - Estrés inverso: qué choque llevaría la cartera actual al −25 %.
+   - Los escenarios de 1973-74, 2000-03 y 2007-09 siguen en el simulador mensual.
+7. **Liquidez:** días para deshacer cada posición sin pasar del 20 % del volumen medio diario.
 
-- **VaR:**
-  - Kupiec: proporción de excepciones, en las dos colas. Un modelo demasiado prudente también falla.
-  - Christoffersen: independencia de las excepciones y cobertura condicional.
-  - Nivel de significación: 5 %.
-- **ES:** test de los residuos de las excepciones de McNeil y Frey, con bootstrap: deben tener media cero. El Z2 de Acerbi y Székely se publica como información.
-- **Información** (no decide):
-  - semáforo de Basilea con el VaR 99 % por años;
-  - las mismas pruebas en dos mitades (2010-2017 y 2018-2026);
-  - comportamiento en las crisis de 2020-03 y 2022;
-  - pruebas por instrumento.
+## 3. Modelos candidatos (parámetros fijados de antemano, de la literatura)
 
-## 4. Regla de elección (antes de ejecutar)
+| Modelo | Volatilidad / dependencia | Cola |
+|---|---|---|
+| A. Histórico (control) | — (ventana de 500 sesiones) | Histórica |
+| B. EWMA normal | EWMA 0,94 | Normal |
+| C. EWMA t | EWMA 0,94 | Student-t |
+| D. FHS-EWMA | EWMA 0,94 por activo; remuestreo conjunto de 500 sesiones | Histórica filtrada |
+| E. FHS-GARCH | GJR-GARCH por activo; remuestreo conjunto | Histórica filtrada |
+| F. Ledoit-Wolf con dos ventanas | La mayor varianza de las dos ventanas | Normal |
+| G. Combinado | El mayor de E y C cada día (`docs/diseno.md` §6.2: «FHS + paramétrico») | — |
 
-- **Adopción:** se adopta el primer modelo, en el orden E, C, B, D, A, que pase todos los tests en la cartera principal (VaR 97,5 %, VaR 99 % y ES 97,5 %).
-- **Por qué ese orden:** E y C son los que propone el diseño. B y D son más sencillos. A es el control.
-- **Si ninguno pasa,** la puerta 2 no se supera. Lo declaro y te propongo qué cambiar, como una revisión declarada que cuenta como ensayo.
-- **Por qué no elijo el que dé menos riesgo:** sería un incentivo a subestimarlo.
-- **Registro:** familia `fase1_riesgo` (`seleccion: true`) y `config/preregistro_1_5.yaml` en un commit anterior a la primera ejecución. Cada modelo y nivel cuenta como ensayo.
+## 4. Validación y elección (preregistradas)
 
-## 5. Límite de ES (decisión tuya, no automática)
+- **Cartera principal:** la mezcla moderada con la forma de invertir decidida (decisión 10; liquidez en XEON según la revisión 2 del 1.4), reequilibrada cada día.
+- **Tests de cada modelo:**
+  - Kupiec y Christoffersen (cobertura condicional) al 97,5 % y al 99 %.
+  - Residuos del ES de McNeil-Frey con bootstrap.
+  - Holm al 5 % sobre los cinco tests.
+  - Información: Z2 de Acerbi-Székely, semáforo de Basilea por años, mitades, crisis, cada instrumento, cartera real del motor y 8PSG.
+- **Elección:**
+  - Entre los modelos que pasan, conjunto de confianza (MCS al 90 %) sobre la pérdida FZ0.
+  - Dentro del conjunto, el primero en el orden E, D, G, C, B, F, A (robustez de las colas primero; el control al final).
+- **Si ninguno pasa:** la puerta 2 no se supera y se declara. El sistema no puede pasar a la Fase 2 con ese modelo.
+- **Calibración de la probabilidad de caída:** las probabilidades previstas frente a la frecuencia real de caídas de entre el 5 % y el 10 % (umbrales con suficientes casos en 2012-2026). Es información para el §5; el −25 % no se ha dado en el periodo.
+- **Registro:** familia `fase1_riesgo` (`seleccion: true`) y `config/preregistro_1_5.yaml` en un commit anterior a la primera ejecución. Cada modelo cuenta como ensayo.
 
-- **Qué hace el informe:** publica la distribución del ES 97,5 % diario de la cartera en 2010-2026 y su relación con las caídas.
-- **Qué te propongo:** un valor para el límite duro de `docs/diseno.md` §6.3, con su justificación.
-- **Quién lo cambia:** `config/risk_limits.yaml` solo cambia con tu confirmación.
+## 5. Límites operativos derivados del −25 % (automáticos)
 
-## 6. Código (con tests de casos a mano)
+- **Presupuesto de caída:** P = 25 % − caída actual desde el máximo (TWR).
+- **Límite de ES:** el ES 97,5 % diario de la cartera no puede pasar de P / k. El factor k se fija con la regla preregistrada siguiente: el menor k tal que, en el simulador mensual del 1.3 (10.000 trayectorias, las condiciones del perfil) **y** en el motor diario de 2010 a 2026, aplicar el límite deja la probabilidad de superar el −25 % por debajo del 5 % (la `prob_maxima` del titular). k se calcula, no se elige mirando la rentabilidad.
+- **Probabilidad de caída:** si la probabilidad prevista de superar el −25 % en 63 días pasa del 5 %, se activa la misma reducción.
+- **Qué hace el sistema** (en la Fase 2; aquí se diseñan y se backtestean):
+  - veta las compras que suban el ES por encima del límite;
+  - si el límite se supera, reduce la renta variable y el oro hacia el mínimo de sus bandas en escalones, hasta volver dentro;
+  - vuelve a entrar con reglas fijas cuando el ES baja del 80 % del límite durante 10 sesiones.
+- **Validación de estas acciones:** cambian la rentabilidad, así que no se adoptan sin validación estadística (CLAUDE.md).
+  - Backtest en el motor diario de 2010 a 2026 y en el simulador.
+  - Se adoptan si reducen la probabilidad de superar el −25 % y no cuestan más que el umbral validado del 1.4 (0,53 % del patrimonio a 10 años).
+  - Si cuestan más, el informe lo publica y el sistema usa solo los vetos de compra.
+  - Familia propia: `fase1_limites`.
+
+## 6. Protección automática ante fallos
+
+- **Datos que faltan, precios congelados o saltos anómalos** (controles de Pandera): el modelo usa la última estimación válida, con la volatilidad aumentada un 50 %. Si faltan más de 5 sesiones, no se compra nada con riesgo y se alerta.
+- **Modelo degradado:** el semáforo de Basilea en rojo en los últimos 250 días o el test de Kupiec rechazado en una ventana móvil de 500 sesiones. El Risk Engine pasa al modelo más prudente del conjunto (G) y lo registra. Volver atrás exige superar los tests de nuevo.
+- **Cambios de modelo:** cualquier cambio de modelo o parámetro pasa por un preregistro y su validación. La reestimación mensual del GARCH es automática, pero sus reglas son fijas.
+
+## 7. Código (con tests de casos a mano y de no-lookahead por variable)
 
 - **`src/inversion/risk/`:**
-  - `covariance.py`: EWMA y Ledoit-Wolf con dos ventanas. Test frente a scikit-learn.
-  - `var_es.py`: los cinco modelos.
-  - `backtests.py`: Kupiec, Christoffersen y McNeil-Frey. Test con valores conocidos de la chi cuadrado y series fabricadas.
-- **Test de no-lookahead por variable:** cambiar los datos posteriores a t no cambia la previsión de t.
-- **Test del FHS:** con volatilidad constante, reproduce la simulación histórica.
-- **`scripts/riesgo_fase1.py`:** escribe `docs/calidad/<fecha>_riesgo.md` y registra en MLflow.
+  - `data.py`: rentabilidades diarias en EUR con dividendos, empalme del oro y controles.
+  - `volatility.py`: EWMA y GJR-GARCH.
+  - `dependence.py`: correlación EWMA y Ledoit-Wolf.
+  - `models.py`: los modelos A a G.
+  - `measures.py`: VaR, ES, horizonte de 10 días, probabilidad de caída y contribuciones.
+  - `stress.py`: estrés histórico, hipotético e inverso.
+  - `backtests.py`: Kupiec, Christoffersen, McNeil-Frey, Acerbi-Székely, FZ0, MCS y Holm.
+  - `limits.py`: presupuesto de caída, límite de ES y acciones.
+- **Tests:**
+  - valores conocidos de la chi cuadrado y de la literatura;
+  - EWMA a mano;
+  - Ledoit-Wolf frente a scikit-learn;
+  - el FHS con volatilidad constante reproduce el histórico;
+  - en cada variable, cambiar los datos posteriores a t no cambia la previsión de t.
+- **Dependencias:** probablemente `arch` (GARCH) y `scipy`. Se añaden con uv y se declaran.
+- **Scripts:** `scripts/riesgo_fase1.py` (validación y elección) y `scripts/limites_fase1.py` (k y acciones). Escriben `docs/calidad/<fecha>_riesgo.md` y `_limites.md`.
 
-## 7. Riesgos y sesgos
+## 8. Riesgos y sesgos
 
 | Riesgo | Cómo se trata |
 |---|---|
-| Ajustar el modelo a los datos del test | Parámetros fijos de la literatura y regla preregistrada; mitades como información |
-| Demasiados tests (5 modelos × 3 medidas) | Todos se publican y se registran; la regla elige por orden fijo, no por el mejor p-valor |
-| Las colas reales son más gordas que las del modelo | Por eso el ES y el FHS; además, los escenarios de estrés y los límites exteriores son independientes del modelo |
-| Pocas excepciones al 99 % (≈ 41 esperadas) | Se declara la potencia del test; el 97,5 % da ≈ 103 |
-| Historia de 16 años con dos crisis (2020 y 2022) | Se declara; los escenarios de 1973-74, 2000-03 y 2007-09 siguen en el simulador |
-| Cartera reequilibrada a diario frente a cartera real | La real se mide como información |
+| Ajustar el modelo a los datos del test | Parámetros fijos o estimados solo con el pasado; reglas preregistradas; mitades como información |
+| Muchos modelos y tests | Holm por modelo, MCS y orden fijo; todo se publica y se registra |
+| Colas reales más gordas que las del modelo | FHS, Student-t, ES, estrés y límites exteriores independientes del modelo |
+| Pocas excepciones al 99 % (≈ 35 esperadas) | Se declara la potencia; el 97,5 % da ≈ 88 |
+| Desde 2012 no hay ninguna caída del −25 % para validar la probabilidad de caída | Se calibra con caídas menores y con el simulador del 1.3, que incluye 1973-74, 2000-03 y 2007-09; se declara |
+| Las reducciones de riesgo venden tarde y compran tarde (coste) | Se validan con coste real y solo se adoptan si no cuestan más que el umbral |
+| Complejidad (más código, más fallos) | Cada pieza con tests; el modelo más sencillo que pase sigue en el informe como control |
 
-## 8. Lo que necesito que decidas
+## 9. Hitos internos
 
-1. ¿Apruebas este plan?
-2. La liquidez mínima (§1): ver la comprobación de errores. Según lo que decidas, la cartera que se mide tiene el 5 % en efectivo o en XEON.
+- **1.5a:** datos, modelos, backtest y elección (puerta 2).
+- **1.5b:** límites derivados del −25 % y backtest de las acciones (`fase1_limites`).
+- El 1.6 recoge las dos en el informe de la puerta.
+
+## 10. Lo que necesito
+
+Solo la aprobación del plan. No hay ninguna decisión operativa para ti: los límites se derivan de tus parámetros.
