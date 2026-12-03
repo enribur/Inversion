@@ -454,3 +454,15 @@ def test_buy_threshold_accumulates_cash_like_the_engine_min_order() -> None:
     thr = simulate(rets, replace(spec, min_order=500.0), 0.0)
     assert every.costs[0] == pytest.approx(24.0)
     assert thr.costs[0] == pytest.approx(6.0)
+
+
+def test_rolling_windows_are_75_ten_year_windows() -> None:
+    from datetime import date
+
+    from inversion.simulation.validate import rolling_windows
+
+    w = rolling_windows()
+    assert len(w) == 75
+    assert w[0] == (date(2010, 10, 1), date(2020, 9, 30))
+    assert w[-1] == (date(2016, 12, 1), date(2026, 11, 30))
+    assert all((b.year - a.year) * 12 + b.month - a.month + 1 == 120 for a, b in w)

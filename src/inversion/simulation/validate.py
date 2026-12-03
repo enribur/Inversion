@@ -81,6 +81,7 @@ def engine_run(
     configuracion: str | None = None,
     tariff: str = "ibkr_fija",
     min_order: float = 0.0,
+    window: tuple[date, date] = (START, END),
 ) -> BacktestResult:
     """Motor con la política del titular. `capital`: inicial sin aportaciones (para el margen).
     `limits`: con los límites exteriores de `config/risk_limits.yaml` (hito 1.4), igual que el
@@ -102,8 +103,8 @@ def engine_run(
         }  # fmt: skip
         variant += "_con_limites"
     cfg = BacktestConfig(
-        start=START,
-        end=END,
+        start=window[0],
+        end=window[1],
         **money,
         order_policy=OrderPolicy.APORTACIONES_CON_BANDA,
         rebalance_band=BAND,
@@ -185,9 +186,10 @@ def sim_history_run(
     limits: bool = False,
     tariff: str = "ibkr_fija",
     min_order: float = 0.0,
+    window: tuple[date, date] = (START, END),
 ) -> tuple[pd.Series, float, float]:
     """(índice TWR mensual, IRPF pagado, patrimonio final) del simulador con la historia real."""
-    rets = history.returns.loc[pd.Timestamp(START) : pd.Timestamp(END), list(CLASSES)]
+    rets = history.returns.loc[pd.Timestamp(window[0]) : pd.Timestamp(window[1]), list(CLASSES)]
     rate = history.cash_rate.loc[rets.index]
     # Una sola escala del IRPF (la de 2016: 19/21/23 %); el motor aplica la de cada año. Con bases
     # del ahorro por debajo de 50.000 € los tramos que se usan coinciden desde 2016 (declarado).
@@ -197,7 +199,7 @@ def sim_history_run(
         mix, half_spread_bp, 2016, tariff, distribution_yield=None,
         min_liquidity=MIN_LIQUIDITY, band=BAND, min_order=min_order, **no_limits,
     )  # fmt: skip
-    res = simulate(rets.to_numpy()[None], spec, rate.to_numpy(), start_month=START.month)
+    res = simulate(rets.to_numpy()[None], spec, rate.to_numpy(), start_month=window[0].month)
     index = pd.Series(
         np.concatenate([[1.0], np.cumprod(1 + res.twr[0])]),
         index=[
@@ -217,10 +219,11 @@ def compare(
     limits: bool = False,
     tariff: str = "ibkr_fija",
     min_order: float = 0.0,
+    window: tuple[date, date] = (START, END),
 ) -> EngineComparison:
     eng = twr_series(engine_res)
     sim, tax_sim, final_sim = sim_history_run(history, mix, half_spread_bp, limits, tariff,
-                                              min_order)  # fmt: skip
+                                              min_order, window)  # fmt: skip
     last = engine_res.records[-1]
     return EngineComparison(
         mix.name,
@@ -373,3 +376,18 @@ def without_etfs(
 ) -> dict[str, list[tuple[str, pd.Timestamp, Parts]]]:
     """Las mismas fuentes sin los ETFs: mide en 2010-2026 cuánto se equivocan los sustitutos."""
     return {k: [x for x in v if x[0] not in ETF_SOURCES] for k, v in sources.items()}
+
+
+def rolling_windows(
+    first: date = START, last_end: date = END, months: int = 120
+) -> list[tuple[date, date]]:
+    """Ventanas de `months` meses que empiezan el día 1 de cada mes desde `first` y terminan, como
+    tarde, el último día del mes de `last_end` (plan 1.4, §6.2 bis)."""
+    out = []
+    start = pd.Timestamp(first).to_period("M")
+    stop = pd.Timestamp(last_end).to_period("M")
+    while start + months - 1 <= stop:
+        end = (start + months - 1).to_timestamp(how="end").date()
+        out.append((start.to_timestamp().date(), end))
+        start += 1
+    return out
