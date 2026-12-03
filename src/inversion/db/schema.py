@@ -320,6 +320,43 @@ quality_event = sa.Table(
     sa.Column("raw_file_id", sa.BigInteger, sa.ForeignKey("raw_file.id"), nullable=True),
 )
 
+# Libro de movimientos de la cartera (hito 2.1): solo altas, como trial_ledger (migración 0008).
+# Una corrección es un movimiento nuevo que compensa, nunca una edición. `ref` es único por cuenta:
+# volver a cargar la misma ejecución del bróker no la duplica. `valid_from` = fecha valor;
+# `known_at` = cuándo lo supo el sistema (el estado a una fecha solo usa lo conocido hasta
+# entonces).
+portfolio_event = sa.Table(
+    "portfolio_event",
+    metadata,
+    sa.Column(
+        "id",
+        sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    ),
+    sa.Column("account", sa.String(32), nullable=False),  # backtest | paper | real
+    sa.Column("ref", sa.String(128), nullable=False),
+    sa.Column("kind", sa.String(16), nullable=False),
+    sa.Column("valid_from", sa.Date, nullable=False),
+    sa.Column("known_at", TS, nullable=False),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Column(
+        "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=True
+    ),
+    sa.Column("qty", sa.Float, nullable=False, server_default="0"),
+    sa.Column("cash_eur", sa.Float, nullable=False),  # efecto en caja, con signo y neto de gastos
+    sa.Column("fee_eur", sa.Float, nullable=False, server_default="0"),
+    sa.Column("withheld_eur", sa.Float, nullable=False, server_default="0"),
+    sa.Column("domestic", sa.Boolean, nullable=True),
+    sa.Column("note", sa.Text, nullable=True),
+    sa.UniqueConstraint("account", "ref", name="uq_portfolio_event_ref"),
+    sa.CheckConstraint(
+        "kind IN ('aportacion', 'compra', 'venta', 'dividendo', 'comision', 'impuesto', 'split')",
+        name="portfolio_event_kind",
+    ),
+    sa.Index("ix_portfolio_event_account_valid", "account", "valid_from"),
+)
+
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
 # TRUNCATE (migración 0007): el contador de intentos no puede bajar.
 trial_ledger = sa.Table(

@@ -1,0 +1,139 @@
+"""Hito 2.1: libro de movimientos y estado de la cartera real. Casos calculados a mano."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from inversion.backtest.config import load_tax
+from inversion.db.schema import instrument, portfolio_event
+from inversion.portfolio.ledger import Event, Kind, append, load, replay
+from inversion.portfolio.performance import (
+    MissingPrice,
+    drawdown,
+    max_drawdown,
+    twr_index,
+    valuations,
+)
+
+A = "paper"
+T0 = datetime(2027, 1, 4, 18, 0, tzinfo=UTC)
+
+
+def ev(ref: str, kind: Kind, day: date, cash: float, **kw: object) -> Event:
+    known = kw.pop("known_at", datetime(day.year, day.month, day.day, 18, 0, tzinfo=UTC))
+    return Event(A, ref, kind, day, known, cash, **kw)  # type: ignore[arg-type]
+
+
+D1, D2, D3 = date(2027, 1, 4), date(2027, 1, 5), date(2027, 1, 6)
+
+
+def test_replay_cash_positions_and_fifo_tax() -> None:
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 1000.0),
+        ev("c1", Kind.COMPRA, D1, -503.0, instrument_id=1, qty=5, fee_eur=3.0),  # 100 €/título
+        # 2,5 títulos a 120 € → 300 € + 3 € de gastos: efecto en caja −303
+        ev("c2", Kind.COMPRA, D2, -303.0, instrument_id=1, qty=2.5, fee_eur=3.0),
+        ev("v1", Kind.VENTA, D3, 597.0, instrument_id=1, qty=5, fee_eur=3.0),  # 5 × 120 − 3
+    ]
+    st = replay(evs, load_tax())
+    assert st.cash == pytest.approx(1000 - 503 - 303 + 597)
+    assert st.positions() == {1: pytest.approx(2.5)}
+    assert st.contributed == 1000.0
+    assert st.fees == pytest.approx(9.0)
+    # FIFO: se venden los 5 del primer lote (coste 503) por 597 netos → ganancia 94
+    assert st.tax.realized[-1].gain == pytest.approx(94.0)
+    assert st.tax.cost_basis(1) == pytest.approx(303.0)
+
+
+def test_same_day_sales_before_purchases_and_overdraft_fails() -> None:
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 500.0),
+        ev("c1", Kind.COMPRA, D1, -500.0, instrument_id=1, qty=5),
+        ev("c2", Kind.COMPRA, D2, -400.0, instrument_id=2, qty=4),  # se paga con la venta
+        ev("v1", Kind.VENTA, D2, 450.0, instrument_id=1, qty=5),
+    ]
+    assert replay(evs, load_tax()).cash == pytest.approx(50.0)
+    with pytest.raises(ValueError, match="descubierto"):
+        replay([*evs, ev("c3", Kind.COMPRA, D3, -100.0, instrument_id=2, qty=1)], load_tax())
+
+
+def test_two_month_rule_defers_a_loss_on_repurchase() -> None:
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 1000.0),
+        ev("c1", Kind.COMPRA, D1, -1000.0, instrument_id=1, qty=10),
+        ev("v1", Kind.VENTA, date(2027, 2, 1), 800.0, instrument_id=1, qty=10),  # pierde 200
+        ev("c2", Kind.COMPRA, date(2027, 3, 1), -800.0, instrument_id=1, qty=10),  # recompra
+    ]
+    st = replay(evs, load_tax())
+    assert st.tax.realized[-1].deferred == pytest.approx(-200.0)
+    assert st.tax.realized[-1].gain == pytest.approx(0.0)
+
+
+def test_events_validate_signs_and_instruments() -> None:
+    with pytest.raises(ValueError, match="signo"):
+        ev("x", Kind.COMPRA, D1, 100.0, instrument_id=1, qty=1)
+    with pytest.raises(ValueError, match="sin instrumento"):
+        ev("x", Kind.VENTA, D1, 100.0, qty=1)
+    with pytest.raises(ValueError, match="nacional"):
+        ev("x", Kind.DIVIDENDO, D1, 10.0, instrument_id=1)
+
+
+def test_unit_value_twr_excludes_contributions() -> None:
+    """Día 1: 1.000 € y compra de 10 títulos a 100. Día 2: el precio sube a 110 (+10 %) y entran
+    1.000 € más (en caja). Día 3: el precio vuelve a 100."""
+    evs = [
+        ev("a1", Kind.APORTACION, D1, 1000.0),
+        ev("c1", Kind.COMPRA, D1, -1000.0, instrument_id=1, qty=10),
+        ev("a2", Kind.APORTACION, D2, 1000.0),
+    ]
+    px = {D1: {1: 100.0}, D2: {1: 110.0}, D3: {1: 100.0}}
+    vals = valuations(evs, px, [D1, D2, D3], load_tax())
+    assert [v.nav for v in vals] == pytest.approx([1000.0, 2100.0, 2000.0])
+    idx = twr_index(vals)
+    # D2: participación 1,10 (el flujo no cuenta). D3: (2.000) / (1.000 + 1.000/1,10) → 1,0476…
+    assert idx.iloc[1] == pytest.approx(1.10)
+    assert idx.iloc[2] == pytest.approx(1.10 * 2000.0 / 2100.0)
+    assert max_drawdown(idx) == pytest.approx(1 - 2000.0 / 2100.0)
+    assert drawdown(idx) == pytest.approx(1 - 2000.0 / 2100.0)
+
+
+def test_missing_price_of_a_held_instrument_abstains() -> None:
+    evs = [ev("a1", Kind.APORTACION, D1, 100.0),
+           ev("c1", Kind.COMPRA, D1, -100.0, instrument_id=1, qty=1)]  # fmt: skip
+    with pytest.raises(MissingPrice):
+        valuations(evs, {D1: {}}, [D1], load_tax())
+
+
+def _engine() -> sa.Engine:
+    eng = sa.create_engine("sqlite://")
+    instrument.create(eng)
+    portfolio_event.create(eng)
+    return eng
+
+
+def test_append_is_idempotent_and_refuses_edits() -> None:
+    eng = _engine()
+    e = ev("exec-1", Kind.APORTACION, D1, 250.0)
+    with eng.begin() as conn:
+        assert append(conn, [e]) == 1
+        assert append(conn, [e]) == 0  # recargar la misma ejecución no la duplica
+        with pytest.raises(ValueError, match="movimiento nuevo"):
+            append(conn, [ev("exec-1", Kind.APORTACION, D1, 300.0)])
+
+
+def test_load_has_no_lookahead_on_known_at() -> None:
+    """Un movimiento con fecha valor pasada que el sistema conoció después (p. ej., un dividendo
+    comunicado tarde) no aparece en el estado a una fecha anterior a su `known_at`."""
+    eng = _engine()
+    late = ev("div-1", Kind.DIVIDENDO, D1, 8.0, instrument_id=1, withheld_eur=2.0, domestic=False,
+              known_at=T0 + timedelta(days=10))  # fmt: skip
+    with eng.begin() as conn:
+        append(conn, [ev("a1", Kind.APORTACION, D1, 100.0), late])
+        before = load(conn, A, T0 + timedelta(days=1))
+        after = load(conn, A, T0 + timedelta(days=11))
+    assert [x.ref for x in before] == ["a1"]
+    assert {x.ref for x in after} == {"a1", "div-1"}
+    assert after[[x.ref for x in after].index("div-1")] == late
