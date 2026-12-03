@@ -36,6 +36,8 @@ class System:
     horizon: int
     max_change: float
     min_order_eur: float
+    tariff: str  # operativa.tarifa
+    min_cash: float  # operativa.liquidez_minima_efectivo
     limits: RiskLimits
     config_sha: str  # sha256 de sistema_fase1.yaml + risk_limits.yaml
 
@@ -67,5 +69,7 @@ def load_system(directory: Path | None = None) -> System:
         spain="es", instruments=dict(doc["instrumentos"]),
         max_dd=float(doc["riesgo"]["caida_maxima"]), horizon=int(rule["horizonte_meses"]),
         max_change=max_change, min_order_eur=float(doc["operativa"]["umbral_compra_eur"]),
+        tariff=str(doc["operativa"]["tarifa"]),
+        min_cash=float(doc["operativa"]["liquidez_minima_efectivo"]),
         limits=limits, config_sha=hashlib.sha256(raw).hexdigest(),
     )  # fmt: skip

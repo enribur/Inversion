@@ -177,3 +177,27 @@ preregistro.
     - Test de extremo a extremo libro → caída → decisión: en el 2.7.
     - Retiradas e intereses de caja: antes de la Fase 5.
     - Vigilancia (modelo E y correlación): 2.4.
+- **2.3 (hecho, 2026-12-03):** `portfolio/orders.py`.
+  - **Sin lógica de órdenes nueva:** llama a `make_orders` y `risk_check` del motor con la configuración de
+    `simulation.validate.owner_config`, la misma función que usa la validación (`engine_run`, extraída sin cambiar
+    su resultado). Lo que cambia es la entrada: la cartera sale del libro de movimientos.
+  - **Test de fidelidad** (`tests/unit/test_orders_runtime.py`):
+    - el motor corre 24 meses con la regla v4 y una caída fuerte;
+    - en cada una de las 24 decisiones mensuales, el runtime reconstruye la cartera desde el libro y propone
+      exactamente las mismas órdenes, con la misma caja, patrimonio, reserva de IRPF, precios y ventas forzosas;
+    - el periodo tiene 12 compras y 9 meses con venta forzosa;
+    - dos mutaciones (sin ventas forzosas, sin reserva de IRPF) hacen fallar el test.
+  - **Lo que se añade, sin cambiar órdenes:**
+    - coste estimado con la tarifa real (ITF incluido);
+    - aviso de pérdidas diferidas por la regla de los dos meses (en ventas y en compras);
+    - aviso si el coste estimado no cabe;
+    - referencia idempotente por orden, para el 2.4.
+  - Solo hay órdenes en la decisión mensual y sin abstención, como en el motor.
+  - El error de seguimiento con acciones enteras está medido arriba (medidas adelantadas). Cumple la condición de
+    cierre.
+  - **Observación crítica, no aplicada:** las ventas forzosas de la regla mueven importes de 1-2 títulos (en
+    torno a 140-200 €) con 3 € de comisión mínima. Ese coste ya está en la validación, así que no cambia lo
+    validado. Un umbral mínimo de venta sería un cambio de política: exigiría preregistro y contaría para el
+    Deflated Sharpe. Se deja como candidato, no como cambio.
+  - Las aportaciones que lleguen a mitad de mes esperan a la siguiente decisión mensual, como en el motor.
+

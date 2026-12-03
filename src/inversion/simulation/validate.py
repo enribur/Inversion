@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -68,6 +68,48 @@ def half_spreads(
     return out
 
 
+def owner_config(
+    cls_ids: Mapping[str, int],
+    classes: Iterable[str],
+    *,
+    window: tuple[date, date],
+    fractional: bool,
+    limits: bool,
+    tariff: str,
+    min_order: float,
+    min_liquidity: float,
+    capital: float | None = None,
+) -> BacktestConfig:
+    """Configuración del motor con la política del titular. La usan la validación (`engine_run`) y
+    el runtime (`portfolio.orders`, hito 2.3): una sola definición, así el sistema que opera es el
+    validado por construcción."""
+    money = {} if capital is None else {"initial_capital": capital, "monthly_contribution": 0.0}
+    lim: dict[str, object] = {}
+    if limits:
+        caps, groups = outer_limits()
+        lim = {
+            "caps": {cls_ids[k]: float(caps[CLASSES.index(k)]) for k in classes
+                     if caps[CLASSES.index(k)] < 1.0},
+            "group_caps": tuple(
+                (tuple(cls_ids[CLASSES[i]] for i in members if CLASSES[i] in cls_ids), cap)
+                for members, cap in groups
+            ),
+        }  # fmt: skip
+    return BacktestConfig(
+        start=window[0],
+        end=window[1],
+        **money,
+        order_policy=OrderPolicy.APORTACIONES_CON_BANDA,
+        rebalance_band=BAND,
+        max_orders_per_rebalance=1,
+        fractional=fractional,
+        min_liquidity=min_liquidity,
+        tariff=Tariff(tariff),
+        min_order_eur=min_order,
+        **lim,
+    )
+
+
 def engine_run(
     market: Market,
     reader: PitReader,
@@ -90,35 +132,14 @@ def engine_run(
     `capital`: inicial sin aportaciones (para el margen).
     `limits`: con los límites exteriores de `config/risk_limits.yaml` (hito 1.4), igual que el
     simulador con `base_spec` por defecto."""
-    money = {} if capital is None else {"initial_capital": capital, "monthly_contribution": 0.0}
     variant = "fracciones" if fractional else "titulos_enteros"
     if capital is not None:
         variant = f"margen_capital_{capital:.0f}"
-    lim: dict[str, object] = {}
     if limits:
-        caps, groups = outer_limits()
-        lim = {
-            "caps": {cls_ids[k]: float(caps[CLASSES.index(k)]) for k in mix.weights
-                     if caps[CLASSES.index(k)] < 1.0},
-            "group_caps": tuple(
-                (tuple(cls_ids[CLASSES[i]] for i in members if CLASSES[i] in cls_ids), cap)
-                for members, cap in groups
-            ),
-        }  # fmt: skip
         variant += "_con_limites"
-    cfg = BacktestConfig(
-        start=window[0],
-        end=window[1],
-        **money,
-        order_policy=OrderPolicy.APORTACIONES_CON_BANDA,
-        rebalance_band=BAND,
-        max_orders_per_rebalance=1,
-        fractional=fractional,
-        min_liquidity=min_liquidity,
-        tariff=Tariff(tariff),
-        min_order_eur=min_order,
-        **lim,
-    )
+    cfg = owner_config(cls_ids, mix.weights, window=window, fractional=fractional, limits=limits,
+                       tariff=tariff, min_order=min_order, min_liquidity=min_liquidity,
+                       capital=capital)  # fmt: skip
     strat = strategy or FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
     return run_backtest(
         cfg, strat, market, reader, load_costs(), load_tax(), load_delisting(),
