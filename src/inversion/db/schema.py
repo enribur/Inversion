@@ -426,6 +426,69 @@ order_plan = sa.Table(
     ),
 )
 
+
+def _id() -> sa.Column[int]:
+    return sa.Column(
+        "id",
+        sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+
+
+# Envíos de órdenes al bróker (hito 2.4, migración 0012): solo altas, una fila por cambio de estado.
+# `enviando` se escribe ANTES de llamar al bróker: tras un reinicio, una orden en `enviando` sin
+# respuesta se busca en el bróker por su referencia antes de reenviarla (nunca dos veces).
+order_submission = sa.Table(
+    "order_submission",
+    metadata,
+    _id(),
+    sa.Column("account", sa.String(32), nullable=False),
+    sa.Column("order_ref", sa.String(64), nullable=False),
+    sa.Column("day", sa.Date, nullable=False),
+    sa.Column("status", sa.String(16), nullable=False),
+    sa.Column("detail", sa.Text, nullable=True),
+    sa.Column("broker_id", sa.String(64), nullable=True),
+    sa.Column("order", sa.JSON, nullable=True),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.CheckConstraint(
+        "status IN ('enviando', 'enviada', 'rechazada', 'no_enviada', 'vetada')",
+        name="order_submission_status",
+    ),
+    sa.Index("ix_order_submission_ref", "account", "order_ref"),
+)
+
+# Sucesos de los guardarraíles (hito 2.4): congelar (total: ninguna orden), congelar_riesgo (sin
+# riesgo nuevo: solo ventas y compras de liquidez, como dice diseno.md §15.5), descongelar (SOLO el
+# titular, con su nombre en `by`) y señal de vida del proceso diario. Solo altas.
+guard_event = sa.Table(
+    "guard_event",
+    metadata,
+    _id(),
+    sa.Column("account", sa.String(32), nullable=False),
+    sa.Column("kind", sa.String(16), nullable=False),
+    sa.Column("reason", sa.Text, nullable=False),
+    sa.Column("by", sa.String(32), nullable=False),
+    sa.Column("at", TS, nullable=False),
+    sa.CheckConstraint(
+        "kind IN ('congelar', 'congelar_riesgo', 'descongelar', 'vida')", name="guard_event_kind"
+    ),
+    sa.Index("ix_guard_event_account_at", "account", "at"),
+)
+
+# Alertas para el titular (hito 2.4; el envío por email, decisión D4, en el 2.6). Solo altas.
+alert = sa.Table(
+    "alert",
+    metadata,
+    _id(),
+    sa.Column("account", sa.String(32), nullable=False),
+    sa.Column("level", sa.String(12), nullable=False),
+    sa.Column("kind", sa.String(48), nullable=False),
+    sa.Column("message", sa.Text, nullable=False),
+    sa.Column("at", TS, nullable=False),
+    sa.CheckConstraint("level IN ('info', 'aviso', 'urgente')", name="alert_level"),
+)
+
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
 # TRUNCATE (migración 0007): el contador de intentos no puede bajar.
 trial_ledger = sa.Table(

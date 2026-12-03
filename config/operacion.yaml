@@ -3,3 +3,26 @@
 version: 1
 datos:
   antiguedad_maxima_sesiones: 0     # el precio de cada clase tiene que ser del día de la decisión; si no, abstención
+
+# Verificador previo a cada orden (hito 2.4, docs/plan_fase2.md §2.4 rediseñado). Solo puede impedir órdenes.
+verificador:
+  limite_precio: 0.01               # precio límite de la orden: último cierre × (1 ± 1 %)
+  collar: 0.03                      # el verificador rechaza un límite a más de un 3 % del último cierre
+  salto_maximo_cierre: 0.20         # cierre a más de un 20 % de la mediana de las 5 sesiones anteriores: precio anómalo
+  orden_maxima_eur: 1500            # tope por orden: el mayor entre esto y la fracción del patrimonio
+  orden_maxima_fraccion: 0.35       # (la mayor orden del sistema en 2010-2026 fue de 1.337 €; ninguna superó ambos)
+  margen_costes: {fraccion: 0.01, eur: 5.0}   # holgura sobre el valor de una compra al comprobar la caja
+  tolerancia_peso_real: 0.075       # banda de rebalanceo validada (simulation.validate.BAND; un test lo comprueba)
+  discrepancia_maxima: 0.005        # patrimonio y caja del plan frente a la foto del verificador
+  instrumentos_permitidos: etf      # solo ETF/ETC: el ITF no aplica (impuesto sobre acciones españolas)
+
+# Kill switches (preregistro_fase2.yaml, simulacros). Solo el titular descongela.
+kill_switches:
+  perdida_diaria_sigmas: 4.0
+  perdida_diaria_ventana: 250       # sesiones de la cartera real para la volatilidad
+  perdida_diaria_minimo_datos: 60   # con menos historia, no se evalúa (se dice en la alerta diaria)
+  rechazos_maximos: 3               # rechazos del bróker en las últimas 20 sesiones → congelar
+  rechazos_ventana: 20
+  hombre_muerto_horas: 36           # sin señal de vida del proceso diario en 36 h: ninguna orden nueva
+  ventana_reintento_sesiones: 5     # un plan no enviado (bróker caído) se reintenta hasta 5 sesiones (caducidad del motor)
+  conciliacion: {titulos: 0.0, caja_eur: 1.0}

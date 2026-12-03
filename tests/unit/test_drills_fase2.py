@@ -1,0 +1,270 @@
+"""Simulacros preregistrados de la Fase 2 (config/preregistro_fase2.yaml, `simulacros`).
+
+Un test por fallo, con la acción comprometida en el preregistro. El escenario: el runtime real
+recorre un mercado sintético hasta un plan mensual con órdenes; al día siguiente se envía al
+bróker simulado con todos los guardarraíles delante (`runtime.submit`), con el verificador en un
+proceso aparte.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import pandas as pd
+import pytest
+import sqlalchemy as sa
+import yaml
+from test_orders_runtime import IDS, _market
+
+from inversion.backtest.config import load_costs, load_tax
+from inversion.backtest.engine import decision_as_of
+from inversion.backtest.market import Bar, Market
+from inversion.backtest.synthetic import pit_reader
+from inversion.core.config import config_dir
+from inversion.db.schema import (
+    alert,
+    guard_event,
+    instrument,
+    order_plan,
+    order_submission,
+    portfolio_event,
+    risk_decision,
+)
+from inversion.guard import killswitch as K
+from inversion.portfolio.ledger import load, replay
+from inversion.risk.risk_engine import month_key
+from inversion.risk.system import load_system
+from inversion.runtime.daily import Context, run_day
+from inversion.runtime.submit import PaperBroker, submit_plan
+from inversion.runtime.twin import run_twin
+
+SYS = load_system()
+TAX, COSTS = load_tax(), load_costs()
+CFG = K.load_guard_config()
+A = "paper"
+_PRE = yaml.safe_load((config_dir() / "preregistro_fase2.yaml").read_text("utf-8"))
+DRILLS = {d["fallo"] for d in _PRE["puerta"][3]["simulacros"]}
+
+
+def _db() -> sa.Engine:
+    eng = sa.create_engine("sqlite://")
+    for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
+              guard_event, alert):  # fmt: skip
+        t.create(eng)
+    return eng
+
+
+def _ctx(market: Market, **kw: Any) -> Context:
+    days = market.sessions(date(1900, 1, 1), date(2100, 1, 1))
+    import numpy as np
+
+    tables = {month_key(d): np.zeros(len(SYS.steps)) for d in days}
+    return Context(market, pit_reader(market), IDS, COSTS, TAX, tables, guard=CFG, **kw)
+
+
+class Setup:
+    """Runtime hasta un plan con órdenes (día P); bróker simulado con lo mismo que el libro."""
+
+    def __init__(self) -> None:
+        self.market, rets = _market()
+        self.days = sorted(rets)
+        probe = _db()
+        outs = run_twin(probe, A, SYS, _ctx(self.market), self.days[:140], 100.0, 250.0)
+        p = max(i for i, o in enumerate(outs) if o.plan is not None and o.plan.orders
+                and len({x.side for x in o.plan.orders}) >= 1 and i > 60)  # fmt: skip
+        self.plan_day, self.today = self.days[p], self.days[p + 1]
+        self.db = _db()
+        run_twin(self.db, A, SYS, _ctx(self.market), self.days[: p + 1], 100.0, 250.0)
+        with self.db.connect() as conn:
+            st = replay(load(conn, A, decision_as_of(self.plan_day)), TAX)
+        sym = {IDS[c]: s for c, s in SYS.instruments.items()}
+        self.broker = PaperBroker({sym[i]: q for i, q in st.positions().items()}, st.cash)
+        self.now = decision_as_of(self.plan_day) + timedelta(hours=10)
+
+    def submit(self, market: Market | None = None, day: date | None = None,
+               prev: date | None = None, now: datetime | None = None) -> Any:  # fmt: skip
+        with self.db.begin() as conn:
+            return submit_plan(conn, A, SYS, self.broker, market or self.market, IDS,
+                               day or self.today, prev or self.plan_day, now or self.now, CFG,
+                               TAX)  # fmt: skip
+
+    def rows(self, table: sa.Table) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            return [dict(r) for r in conn.execute(sa.select(table)).mappings()]
+
+
+@pytest.fixture(scope="module")
+def base() -> Setup:
+    return Setup()
+
+
+@pytest.fixture
+def s(base: Setup) -> Setup:
+    """Cada simulacro con su propia base de datos (copia del escenario) y su bróker."""
+    import copy
+
+    new = copy.copy(base)
+    new.db = _db()
+    with base.db.connect() as src, new.db.begin() as dst:
+        for t in (portfolio_event, risk_decision, order_plan, order_submission, guard_event,
+                  alert):  # fmt: skip
+            rows = [dict(r) for r in src.execute(sa.select(t)).mappings()]
+            if rows:
+                dst.execute(t.insert(), rows)
+    new.broker = copy.deepcopy(base.broker)
+    return new
+
+
+def _scaled(market: Market, day: date, cls: str, factor: float) -> Market:
+    iid = IDS[cls]
+    bars = {i: dict(b) for i, b in market.bars.items()}
+    b = bars[iid][day]
+    bars[iid][day] = Bar(b.open, b.close * factor, b.volume)
+    return replace(market, bars=bars)
+
+
+def test_every_preregistered_drill_has_a_test() -> None:
+    names = {n.removeprefix("test_drill_") for n in globals() if n.startswith("test_drill_")}
+    assert names == DRILLS
+
+
+def test_normal_day_sends_the_plan(s: Setup) -> None:
+    out = s.submit()
+    assert out.blocked is None and out.sent and s.broker.calls == len(out.sent)
+
+
+def test_drill_precio_absurdo(s: Setup) -> None:
+    sym_cls = next(o["asset_class"] for o in s.rows(order_plan)[-1]["orders"])
+    out = s.submit(market=_scaled(s.market, s.plan_day, sym_cls, 10.0))
+    assert not out.sent and s.broker.calls == 0
+    assert any("anómalo" in r for r in out.reasons)
+    assert {r["status"] for r in s.rows(order_submission)} == {"vetada"}
+
+
+def test_drill_datos_desactualizados(s: Setup) -> None:
+    day = s.today
+    ctx = _ctx(
+        s.market, data_dates=lambda d: {c: d for c in SYS.classes} | {"oro": d - timedelta(days=7)}
+    )
+    with s.db.begin() as conn:
+        out = run_day(conn, A, SYS, ctx, day)
+    assert out.decision.abstain and out.plan is None
+
+
+def test_drill_datos_corruptos(s: Setup) -> None:
+    day = s.today
+    bad = _scaled(s.market, day, "bonos", 0.0001)
+    with s.db.begin() as conn:
+        out = run_day(conn, A, SYS, _ctx(bad), day)
+    assert out.decision.abstain and "bonos" in out.decision.abstain and out.plan is None
+    assert any(a["kind"] == "datos_corruptos" for a in s.rows(alert))
+
+
+def test_drill_discrepancia_motor_verificador(s: Setup) -> None:
+    """El motor valoró con otros precios que los que ve el verificador (3 %: no es un salto
+    anómalo, pero lo invertido no cuadra): la orden no sale."""
+    held = {s.rows(order_plan)[-1]["orders"][0]["asset_class"]} | {
+        c for c, i in IDS.items() if s.broker.positions.get(SYS.instruments[c], 0) > 0
+    }
+    m = s.market
+    for c in held:
+        m = _scaled(m, s.plan_day, c, 1.03)
+    out = s.submit(market=m)
+    assert not out.sent and any("discrepancia" in r for r in out.reasons)
+
+
+def test_drill_orden_duplicada_tras_reinicio(s: Setup) -> None:
+    first = s.submit()
+    calls = s.broker.calls
+    again = s.submit()  # reinicio: se vuelve a lanzar el envío
+    assert first.sent and not again.sent and s.broker.calls == calls
+    assert set(again.skipped) == set(first.sent)
+
+
+def test_duplicate_after_a_restart_in_the_middle_of_sending(s: Setup) -> None:
+    """Caída entre «enviando» y la respuesta: el bróker sí la recibió. Al reiniciar se pregunta
+    por la referencia y no se reenvía."""
+    o = s.rows(order_plan)[-1]["orders"][0]
+    with s.db.begin() as conn:
+        conn.execute(order_submission.insert().values(account=A, order_ref=o["order_ref"],
+                                                      day=s.today, status="enviando"))  # fmt: skip
+    s.broker.orders[o["order_ref"]] = {"broker_id": "B-previa"}
+    s.submit()
+    assert s.broker.calls == len(s.rows(order_plan)[-1]["orders"]) - 1
+    assert any(r["detail"].startswith("recuperada") for r in s.rows(order_submission)
+               if r["detail"])  # fmt: skip
+
+
+def test_drill_reconciliacion_fallida(s: Setup) -> None:
+    sym = next(iter(s.broker.positions))
+    s.broker.positions[sym] += 1
+    out = s.submit()
+    assert not out.sent and out.blocked == "reconciliación fallida" and s.broker.calls == 0
+    s.broker.positions[sym] -= 1  # aunque se arregle, sigue congelado hasta el titular
+    assert s.submit().blocked.startswith("congelado")
+    with s.db.begin() as conn, pytest.raises(PermissionError):
+        K.unfreeze(conn, A, "sistema", "intento automático", s.now)
+    with s.db.begin() as conn:
+        K.unfreeze(conn, A, "titular", "revisado: era un error del simulacro", s.now)
+    assert s.submit().sent
+
+
+def test_drill_perdida_diaria_mayor_4_sigma(s: Setup) -> None:
+    """σ ex ante de la cartera de ayer (60 % bolsa con σ diaria del 1 %): −3 % es más de 4σ. Se
+    congela SIN RIESGO NUEVO: las compras de clases con riesgo se retienen; las ventas y las compras
+    de liquidez siguen (una congelación en plena caída no bloquea las reducciones de la regla)."""
+    import numpy as np
+
+    rng = np.random.default_rng(1)
+    rets = pd.DataFrame({"eq": rng.normal(0, 0.01, 250), "liq": rng.normal(0, 0.0001, 250)})
+    w = {"eq": 0.6, "liq": 0.4}
+    why = K.daily_loss(-0.03, w, rets, CFG)
+    assert why and "ex ante" in why
+    assert K.daily_loss(-0.01, w, rets, CFG) is None  # dentro de lo esperable
+    assert K.daily_loss(-0.03, w, rets.iloc[:30], CFG) is None  # sin historia suficiente
+    with s.db.begin() as conn:
+        K.freeze(conn, A, why, s.now, K.RISK)
+    out = s.submit()
+    plan = s.rows(order_plan)[-1]["orders"]
+    liquid = {SYS.instruments[c] for c in SYS.classes if SYS.limit_class[c].value == "liquidez"}
+    sym = {IDS[c]: SYS.instruments[c] for c in SYS.classes}
+    allowed = {o["order_ref"] for o in plan if o["side"] < 0 or sym[o["instrument_id"]] in liquid}
+    assert set(out.sent) == allowed and allowed  # el plan del escenario tiene venta y compra de mon
+    held = [r for r in s.rows(order_submission) if r["status"] == "vetada"]
+    assert all("sin riesgo nuevo" in r["detail"] for r in held)
+
+
+def test_drill_broker_caido(s: Setup) -> None:
+    s.broker.down = True
+    out = s.submit()
+    assert not out.sent and "bróker caído" in (out.blocked or "")
+    assert any(a["kind"] == "broker_caido" for a in s.rows(alert))
+    with s.db.connect() as conn:
+        assert K.frozen(conn, A) is None  # no congela: reintenta en la siguiente ventana
+    s.broker.down = False
+    nxt = s.days[s.days.index(s.today) + 1]
+    with s.db.begin() as conn:
+        K.heartbeat(conn, A, s.now + timedelta(days=1))
+    retry = s.submit(day=nxt, prev=s.today, now=s.now + timedelta(days=1))
+    assert retry.sent
+
+
+def test_drill_sin_senal_de_vida(s: Setup) -> None:
+    out = s.submit(now=s.now + timedelta(hours=CFG.dead_man_hours + 1))
+    assert not out.sent and "hombre muerto" in (out.blocked or "") and s.broker.calls == 0
+    assert any(a["kind"] == "hombre_muerto" for a in s.rows(alert))
+
+
+def test_drill_tasa_de_rechazos(s: Setup) -> None:
+    with s.db.begin() as conn:
+        for n in range(CFG.max_rejections - 1):
+            row = {"account": A, "order_ref": f"vieja-{n}", "day": s.plan_day,
+                   "status": "rechazada"}  # fmt: skip
+            conn.execute(order_submission.insert().values(**row))
+    s.broker.reject = True
+    out = s.submit()
+    assert not out.sent and out.reasons
+    with s.db.connect() as conn:
+        assert "rechazos" in (K.frozen(conn, A) or "")

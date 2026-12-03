@@ -264,4 +264,38 @@ real:
 Se comprueba que la reducción, las ventas forzosas, el tope mensual y la vuelta a subir funcionan de extremo a
 extremo, con fallos inyectados (datos atrasados, reinicios). Es información de implementación, no selección:
 no cuenta para el Deflated Sharpe.
+- **2.4 (hecho, 2026-12-03; migración 0012):**
+  - **Verificador** (`guard/verifier.py`):
+    - solo biblioteca estándar y yaml, con su propia lectura de la configuración; un test falla si se le añade
+      una importación del motor;
+    - corre en un proceso aparte (`python -I`) con la foto del BRÓKER, no la del motor;
+    - comprueba universo (solo ETF/ETC, así que el ITF no aplica), títulos enteros, collar del 3 %, precio
+      anómalo (salto > 20 % frente a la mediana de 5 sesiones), tope por orden (máx(1.500 €, 35 % del
+      patrimonio); la mayor orden de 2010-2026 fue de 1.337 €), caja con margen de costes, ninguna orden que
+      aleje una clase de su banda (con la tolerancia validada), España, liquidez mínima y discrepancia con lo
+      invertido según el motor;
+    - un fallo rechaza el lote entero; las órdenes ya enviadas se omiten, y si aún no se han ejecutado cuentan
+      para la caja.
+  - **Envío** (`runtime/submit.py`), en este orden: congelación, hombre muerto, plan (con reintento hasta 5
+    sesiones, la caducidad del motor), conciliación, verificador y envío idempotente (`enviando` antes de llamar
+    al bróker; tras un reinicio se pregunta al bróker por la referencia).
+  - **Kill switches** (`guard/killswitch.py`) y alertas (tablas `order_submission`, `guard_event` y `alert`, solo
+    altas). Solo el titular descongela.
+  - **Dos modos de congelación** (desviación declarada en la interpretación de «congelar» del preregistro):
+    - **total:** conciliación fallida y tasa de rechazos;
+    - **sin riesgo nuevo** (diseno.md §15.5): pérdida diaria > 4σ. Siguen las ventas y las compras de liquidez,
+      para que congelar en plena caída no bloquee las reducciones de la regla.
+  - **σ ex ante:** la de los pesos de ayer con la covarianza de sus instrumentos. El simulacro destapó que una σ
+    histórica de la cartera disparaba en falso durante el arranque.
+  - **Simulacros:** `tests/unit/test_drills_fase2.py`, uno por fallo preregistrado (10), con un test que exige
+    que estén todos. Verificador: `tests/unit/test_verifier.py`.
+  - **Frecuencia con datos reales** (2020-04 → 2026-11, gemelo con guardarraíles, informativo):
+    - 0 alertas de datos corruptos;
+    - 2 abstenciones por datos;
+    - **7 congelaciones por pérdida diaria > 4σ** (una al año): 24-01-2022, 13-06-2022, 15-12-2022,
+      02-08-2024, 03 y 04-04-2025, 19-03-2026. Cada una retiene las compras hasta que el titular revise:
+      **decisión pendiente del titular** (§4).
+  - **Pendiente de la cuenta (2.5):** adaptador de IBKR para el envío y la foto (API) y para la conciliación (Flex),
+    con los límites preventivos en el propio bróker y el redondeo del precio límite al tick de cada bolsa. Email
+    de las alertas en el 2.6.
 

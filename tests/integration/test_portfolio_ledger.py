@@ -101,3 +101,25 @@ def test_order_plans_are_append_only_with_one_success_per_month(engine: sa.Engin
         save_plan(conn, "plan", "2027-02", ok, targets)
     with pytest.raises(sa.exc.DBAPIError, match="solo admite altas"), engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM order_plan"))
+
+
+@pytest.mark.parametrize("table", ["order_submission", "guard_event", "alert"])
+def test_guardrail_tables_are_append_only(engine: sa.Engine, table: str) -> None:
+    from datetime import UTC, datetime
+
+    from inversion.db.schema import alert, guard_event, order_submission
+
+    at = datetime(2027, 1, 4, tzinfo=UTC)
+    rows = {
+        "order_submission": (order_submission, {"account": "g", "order_ref": "r",
+                                                "day": date(2027, 1, 4), "status": "enviada"}),
+        "guard_event": (guard_event, {"account": "g", "kind": "vida", "reason": "x",
+                                      "by": "sistema", "at": at}),
+        "alert": (alert, {"account": "g", "level": "info", "kind": "x", "message": "x", "at": at}),
+    }  # fmt: skip
+    t, row = rows[table]
+    with engine.begin() as conn:
+        conn.execute(t.insert().values(**row))
+    for stmt in (f"UPDATE {table} SET account = 'h'", f"DELETE FROM {table}", f"TRUNCATE {table}"):
+        with pytest.raises(sa.exc.DBAPIError, match="solo admite altas"), engine.begin() as conn:
+            conn.execute(sa.text(stmt))
