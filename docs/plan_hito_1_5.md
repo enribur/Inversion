@@ -164,3 +164,52 @@ previsto), fórmulas (ES de la t, FZ0, Kupiec, Christoffersen, Holm, MCS) y dato
    la previsión para el 30-11-2026, hecha con los cierres hasta el 27-11, no la de la sesión siguiente. Para
    el sistema en vivo hace falta la previsión del día siguiente al último cierre: se añade en el 1.5b.
 4. **Divisa de las distribuciones** no se comprobaba (todas son en EUR): ahora se exige, con test.
+
+## Revisión 3 del 1.5b (2026-12-03, pendiente de aprobación)
+
+El repaso del 1.5a encontró cuatro fallos en el §5 aprobado. Ninguno se puede arreglar sin cambiar el plan:
+
+| # | Fallo del §5 | Por qué importa |
+|---|---|---|
+| 1 | «El menor k tal que la probabilidad de superar el −25 % quede por debajo del 5 %» | El moderado ya da 1,9 % **sin límites** (1.4): el menor k cumple siempre y el límite no actuaría nunca. La regla es degenerada |
+| 2 | Medir esa probabilidad «en el motor diario de 2010 a 2026» | Es una sola trayectoria y su peor caída es del −12,9 %: no da una probabilidad |
+| 3 | Aplicar un límite de ES diario en el simulador mensual | El simulador no tiene rentabilidades diarias: hace falta una aproximación declarada |
+| 4 | «Reducir renta variable y oro hacia el mínimo de sus bandas» | La renta variable del moderado (30 %) **ya está en su mínimo** (`risk_limits.yaml`): solo se puede reducir el oro (15 % → 0 %, como mucho 10 puntos al mes) |
+
+**Cambios propuestos:**
+
+1. **Regla condicional en lugar de k global.** En cada sesión, la probabilidad prevista de llegar al −25 % desde el
+   máximo en las próximas 63 sesiones, dada la caída actual, no puede pasar del 5 % (`prob_maxima` aplicada en
+   cada momento, no solo de media). El límite de ES es su equivalente: ES* (caída actual) = el ES 97,5 % diario
+   con el que esa probabilidad vale justo el 5 %, calculado por simulación FHS con el modelo E. Así k = P / ES*
+   sale del modelo para cada nivel de caída y no se elige mirando la rentabilidad.
+2. **Corrección de la subestimación a varios días** (hallazgo del 1.5a): la volatilidad de las trayectorias se
+   multiplica por el menor factor c ∈ {1,00; 1,05; …; 2,00} con el que la probabilidad prevista de caídas del
+   5 % en 63 sesiones no queda por debajo de la frecuencia real, calculado solo con arranques ya resueltos (punto
+   en el tiempo, mínimo 36; antes, c = 1,25 declarado).
+3. **Acciones dentro de las bandas del titular:**
+   - Vetar compras de renta variable, España y oro que suban el ES por encima del límite; esas aportaciones van a
+     XEON y bonos.
+   - Si el límite se supera, bajar el oro en escalones hacia el 0 %, respetando el cambio máximo de 10 puntos al mes.
+   - La renta variable no baja de su mínimo del 30 %: si aun así se supera el límite, el sistema alerta y lo
+     publica. Bajar ese mínimo es decisión del titular, no del sistema.
+   - Reentrada fija: cuando el ES lleva 10 sesiones por debajo del 80 % del límite.
+4. **Validación:**
+   - Motor diario 2010-2026 con costes reales: cuánto cuesta (rentabilidad y patrimonio final) y cuántas veces actúa.
+   - Simulador mensual del 1.3 (10.000 trayectorias, con 1973-74, 2000-03 y 2007-09): la volatilidad diaria se
+     aproxima con una EWMA de las rentabilidades mensuales de la trayectoria dividida por √21 (declarado). Mide la
+     probabilidad de superar el −25 % con y sin acciones y el coste mediano.
+   - Adopción como en el §5: si reducen esa probabilidad y no cuestan más del 0,53 % del patrimonio a 10 años. Si
+     cuestan más, solo vetos de compra.
+   - Familia `fase1_limites`; preregistro `config/preregistro_1_5b.yaml` antes de la primera ejecución.
+5. **Lo que faltaba del plan:**
+   - Protección ante fallos del §6: datos congelados o ausentes → última estimación con volatilidad × 1,5, y más de
+     5 sesiones sin datos → sin compras con riesgo; modelo degradado (Basilea en rojo en 250 sesiones o Kupiec
+     rechazado en 500) → pasa al G.
+   - Previsión del día siguiente al último cierre (la que usa el sistema en vivo).
+   - Vigilancia del signo de la correlación entre bonos y acciones en el informe.
+   - Las siete crisis históricas del §2.6 como información.
+
+**Expectativa honesta:** hoy el límite estaría lejos (ES 1,9 % frente a un ES* de en torno al 3 % sin caída). Solo
+actuaría en caídas profundas o con volatilidad muy alta, como en marzo de 2020, que es justo cuando vender sale
+más caro. El backtest dirá si compensa; si no compensa, solo quedan los vetos.
