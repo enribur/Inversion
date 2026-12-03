@@ -482,28 +482,28 @@ def test_money_class_follows_todays_rate_in_bootstrap_paths() -> None:
     assert np.std(res.twr[:, 5:]) < 1e-9
 
 
-def test_drawdown_overlay_quiet_changes_nothing_and_hot_cuts_gold() -> None:
-    from inversion.simulation.policy import SimOverlay
+def test_survival_ladder_quiet_changes_nothing_and_deep_fall_derisks() -> None:
+    from inversion.simulation.policy import SimLadder
 
     rng = np.random.default_rng(3)
     ret = rng.normal(0.004, 0.03, (50, 36, 3))
     ret[:, :, 2] = 0.0002  # monetario
+    ret[:, 3:9, 0] = -0.08  # crac: −40 % en seis meses en la clase 0
     tg = np.array([0.5, 0.3, 0.2])
     base = PolicySpec(targets=tg, initial=10_000.0, monthly=200.0, **NO_COST)
-
-    def ov(sigma: float, reduce: bool = True) -> SimOverlay:
-        return SimOverlay(gold=1, money=2, levels=(0.3, 0.2, 0.1, 0.0),
-                          sigma_star=((0.0, sigma), (0.2, sigma)), sigma0=0.03,
-                          reduce=reduce)  # fmt: skip
-
+    steps = ((0.5, 0.3, 0.2), (0.4, 0.3, 0.3), (0.3, 0.3, 0.4), (0.0, 0.0, 1.0))
+    quiet = ret.copy()
+    quiet[:, 3:9, 0] = 0.004  # sin crac: la caída nunca llega al −25 %
+    zero = SimLadder(steps, (0.0, 0.0, 0.0, 0.0))
+    calm = simulate(quiet, replace(base, risk_overlay=zero), 0.0)
+    np.testing.assert_allclose(calm.nav, simulate(quiet, base, 0.0).nav)  # S = 0: no actúa
     plain = simulate(ret, base, 0.0)
-    quiet = simulate(ret, replace(base, risk_overlay=ov(1.0)), 0.0)  # σ* enorme: nunca actúa
-    np.testing.assert_allclose(quiet.nav, plain.nav)
-    assert quiet.over_months is not None and (quiet.over_months == 0).all()
-    hot = simulate(ret, replace(base, risk_overlay=ov(1e-6)), 0.0)  # siempre por encima
-    assert hot.over_months is not None and (hot.over_months == 36).all()
-    assert hot.reduced_months is not None and (hot.reduced_months == 36).all()
-    # El oro (clase 1) acaba a 0 y lo liberado está en el monetario.
-    assert (hot.nav[:, -1] > 0).all()
-    veto_only = simulate(ret, replace(base, risk_overlay=ov(1e-6, reduce=False)), 0.0)
-    assert veto_only.reduced_months is not None and (veto_only.reduced_months == 0).all()
+    assert calm.reduced_months is not None and (calm.reduced_months == 0).all()
+    tight = SimLadder(steps, (0.20, 0.15, 0.10, 0.0), max_change=0.10)
+    hot = simulate(ret, replace(base, risk_overlay=tight), 0.0)
+    assert hot.max_step is not None and (hot.max_step >= 1).all()
+    assert hot.reduced_months is not None and hot.reduced_months.max() > 0
+    # Con el crac, la regla corta pérdidas: la caída máxima mediana es menor.
+    assert np.median(max_drawdown(hot.twr)) > np.median(max_drawdown(plain.twr))
+    with pytest.raises(ValueError, match="escalera"):
+        simulate(ret, replace(base, risk_overlay=SimLadder(steps[1:], (0.1, 0.1, 0.0))), 0.0)

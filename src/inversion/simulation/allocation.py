@@ -56,6 +56,8 @@ class Task:
     # Liquidez mínima en efectivo; None = la de config/risk_limits.yaml. 0 cuando la cubre el
     # monetario (revisión 2 del preregistro 1.4: «siempre invertida en letras o monetarios»).
     min_liquidity: float | None = None
+    # Hito 1.5b: regla de caída en el simulador (policy.SimOverlay); None = sin acciones.
+    risk_overlay: Any = None
 
 
 def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySpec]:
@@ -73,6 +75,8 @@ def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySp
     kw = {"min_order": task.min_order, **kw}
     if task.min_liquidity is not None:
         kw = {"min_liquidity": task.min_liquidity, **kw}
+    if task.risk_overlay is not None:
+        kw = {"risk_overlay": task.risk_overlay, **kw}
     wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, task.tariff, **limits, **kw)
     risk = wealth
     if st.pr["riesgo_sin_comision_minima"]:  # también sin el mínimo de la tarifa fija de España

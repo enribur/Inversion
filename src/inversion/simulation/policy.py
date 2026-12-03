@@ -64,25 +64,20 @@ class PolicySpec:
     # Clases con otra tarifa (índice, porcentaje, mínimo, tasa fija), como `sin_escalonada` del
     # motor: con la escalonada, España (Madrid) paga la fija.
     class_commission: tuple[tuple[int, float, float, float], ...] = ()
-    risk_overlay: SimOverlay | None = None  # regla de caída del 1.5b
+    risk_overlay: SimLadder | None = None  # regla de supervivencia del 1.5b
 
 
 @dataclass(frozen=True)
-class SimOverlay:
-    """Regla de caída del 1.5b en el simulador mensual (preregistro 1.5b, simulador_mensual).
-    La volatilidad diaria se aproxima con una EWMA de la rentabilidad mensual de la trayectoria
-    (λ = 0,97) dividida por √21; ratio = σ_diaria / σ*(caída). Con ratio > 1: un escalón menos de
-    oro por mes (lo liberado al monetario) y no se compra oro; con ratio < 0,80: un escalón más."""
+class SimLadder:
+    """Regla de supervivencia del 1.5b (revisión 4) en el simulador mensual. A principio de cada
+    mes, con la caída desde el máximo (diario si hay recorridos), se busca el escalón más arriesgado
+    cuya peor caída histórica S cabe en el colchón y se avanza hacia él sin pasar de `max_change`
+    por clase. Lo que baja de objetivo se vende hasta él."""
 
-    gold: int  # índice de la clase reducible
-    money: int  # índice del monetario, que recibe lo liberado
-    levels: tuple[float, ...]  # pesos objetivo del oro por escalón
-    sigma_star: tuple[tuple[float, float], ...]  # (caída, σ* diaria)
-    sigma0: float  # desviación mensual inicial (la histórica de la mezcla)
+    steps: tuple[tuple[float, ...], ...]  # (L, K) pesos de cada escalón; el 0 = la política
+    s: tuple[float, ...]  # (L,) peor caída histórica de cada escalón
     max_dd: float = 0.25
-    lam: float = 0.97
-    reentry_ratio: float = 0.80
-    reduce: bool = True  # False = solo vetos
+    max_change: float = 0.10
 
 
 @dataclass(frozen=True)
@@ -96,8 +91,8 @@ class SimResult:
     negative_cash_months: Array  # (P,) meses con liquidez negativa tras pagar el IRPF
     # (P,) caída máxima del TWR con los recorridos diarios de cada mes (plan 1.3 §3); None sin ellos
     daily_dd: Array | None = None
-    over_months: Array | None = None  # (P,) meses con la regla de caída superada (1.5b)
-    reduced_months: Array | None = None  # (P,) meses con el oro por debajo de su objetivo
+    reduced_months: Array | None = None  # (P,) meses por debajo del escalón 0 (regla del 1.5b)
+    max_step: Array | None = None  # (P,) escalón más bajo alcanzado
 
 
 def tax_on(base: Array, scale: tuple[tuple[float | None, float], ...]) -> Array:
@@ -175,13 +170,13 @@ def simulate(
     ov = spec.risk_overlay
     tg2 = np.broadcast_to(tg, (p, k)).copy()
     step = np.zeros(p, dtype=int)
-    sig2 = np.full(p, ov.sigma0**2) if ov else np.zeros(p)
-    veto = np.zeros(p, dtype=bool)
-    over_months = np.zeros(p)
     reduced_months = np.zeros(p)
+    max_step = np.zeros(p, dtype=int)
     if ov:
-        lv = np.asarray(ov.levels)
-        table = dict(ov.sigma_star)
+        lad = np.asarray(ov.steps, dtype=float)
+        s_tab = np.asarray(ov.s, dtype=float)
+        if lad.shape != (len(ov.s), k) or not np.allclose(lad[0], tg):
+            raise ValueError("la escalera no encaja con la política (escalón 0 = objetivos)")
 
     c_rate, c_min, c_fee = (np.full(k, x) for x in (spec.commission_rate, spec.commission_min,
                                                        spec.commission_fee))  # fmt: skip
@@ -236,31 +231,37 @@ def simulate(
         # Base del TWR: patrimonio del mes anterior + aportación. El IRPF pagado en junio cuenta
         # como pérdida, no como salida de dinero, igual que en el motor diario.
         start_nav = nav[:, t] + flow
-        # 2 bis. Regla de caída (1.5b): escalón del oro con la información a fin del mes anterior.
-        forced = np.zeros(p, dtype=bool)
+        # 2 bis. Regla de supervivencia (1.5b): escalón con la caída a fin del mes anterior.
+        forced = np.zeros((p, k), dtype=bool)
         if ov:
-            from inversion.risk.limits import normal_ratio_table
+            from inversion.risk.survival import cushion
 
-            if t > 0:
-                sig2 = ov.lam * sig2 + (1 - ov.lam) * twr[:, t - 1] ** 2
-            dd_now = 1.0 - level / peak
-            ratio = normal_ratio_table(table, dd_now, np.sqrt(sig2 / 21.0), ov.max_dd)
-            veto = ratio > 1.0
+            c_now = cushion(1.0 - level / peak, ov.max_dd)
+            fits = s_tab[None, :] <= np.asarray(c_now)[:, None] + 1e-12
+            req = np.where(fits.any(axis=1), fits.argmax(axis=1), len(s_tab) - 1)
+            used = np.zeros((p, k))
             before = step.copy()
-            if ov.reduce:
-                step = np.where(veto, np.minimum(step + 1, len(lv) - 1), step)
-            step = np.where(ratio < ov.reentry_ratio, np.maximum(step - 1, 0), step)
-            forced = step > before
-            tg2[:, ov.gold] = lv[step]
-            tg2[:, ov.money] = tg[ov.money] + tg[ov.gold] - lv[step]
-            over_months += veto
+            for _ in range(len(s_tab)):
+                go = step != req
+                if not go.any():
+                    break
+                nxt = np.where(req > step, step + 1, step - 1)
+                delta = np.abs(lad[nxt] - lad[step])
+                ok = go & (used + delta <= ov.max_change + 1e-12).all(axis=1)
+                if not ok.any():
+                    break
+                used = np.where(ok[:, None], used + delta, used)
+                step = np.where(ok, nxt, step)
+            new_tg = lad[step]
+            forced = new_tg < lad[before] - 1e-12
+            tg2 = new_tg.copy()
             reduced_months += step > 0
+            max_step = np.maximum(max_step, step)
         # 3. Venta por banda o por límite exterior (y la del oro forzada por la regla de caída).
         total = v.sum(1) + cash
         w = np.divide(v, total[:, None], out=np.zeros_like(v), where=total[:, None] > 0)
         over = (w > tg2 + spec.band + 1e-12) | (w > caps + 1e-12)
-        if ov:
-            over[:, ov.gold] |= forced
+        over |= forced
         for members, cap in spec.group_caps:
             idx = list(members)
             breach = w[:, idx].sum(1) > cap + 1e-12
@@ -275,8 +276,6 @@ def simulate(
         investable = cash - keep_share * total - reserve
         deficit = tg2 * total[:, None] - v
         deficit[tg2 <= 0] = -np.inf
-        if ov:
-            deficit[veto, ov.gold] = -np.inf
         jb = np.argmax(deficit, axis=1)
         ok = (investable > 0) & (deficit[rows, jb] > 0)
         amount = np.where(ok, investable - commission(investable, jb), 0.0)
@@ -339,7 +338,7 @@ def simulate(
     return SimResult(
         nav, twr, contributed, taxes_paid, costs, final_net, negative,
         daily_dd if shapes is not None else None,
-        over_months if ov else None, reduced_months if ov else None,
+        reduced_months if ov else None, max_step if ov else None,
     )  # fmt: skip
 
 

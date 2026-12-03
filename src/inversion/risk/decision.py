@@ -47,7 +47,7 @@ class RuleParams:
     max_missing: int = 5
     basel_window: int = 250
     basel_red: int = 10
-    kupiec_window: int = 500
+    kupiec_window: int = 0  # revisión 4: solo Basilea (el Kupiec diario daba falsas alarmas)
     alpha: float = 0.05
     window: int = 500
 
@@ -68,7 +68,8 @@ class RuleParams:
             max_missing=int(f["sesiones_sin_dato_maximas"]),
             basel_window=int(d["basilea_roja"]["ventana"]),
             basel_red=int(d["basilea_roja"]["excepciones_99_minimas"]),
-            kupiec_window=int(d["kupiec_975"]["ventana"]), alpha=float(d["kupiec_975"]["alfa"]),
+            kupiec_window=int(d["kupiec_975"]["ventana"]) if "kupiec_975" in d else 0,
+            alpha=float(d["kupiec_975"]["alfa"]) if "kupiec_975" in d else 0.05,
             window=fhs_window,
         )  # fmt: skip
 

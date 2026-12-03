@@ -9,7 +9,7 @@ después 8PSG.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 import numpy as np
@@ -61,6 +61,7 @@ class Quality:
     jumps: dict[str, list[str]]  # clase → fechas con |rentabilidad| > JUMP
     missing: dict[str, int]  # clase → días sin cierre usable (rentabilidad 0 por calendario)
     quarantine: dict[str, int]  # de ellos, días con fila en cuarentena (volumen 0)
+    own: pd.DataFrame | None = None  # (día, clase) cierre usable ese día
 
 
 def quality(returns: pd.DataFrame, own_bar: pd.DataFrame, has_row: pd.DataFrame) -> Quality:
@@ -107,4 +108,6 @@ def portfolio_returns(
             own[k] = own[k].where(~after, new_own)
             rows[k] = rows[k].where(~after, new_row)
     df = pd.DataFrame(cols).dropna()
-    return df, quality(df, pd.DataFrame(own).loc[df.index], pd.DataFrame(rows).loc[df.index])
+    own_df = pd.DataFrame(own).loc[df.index].astype(bool)
+    q = quality(df, own_df, pd.DataFrame(rows).loc[df.index].astype(bool))
+    return df, replace(q, own=own_df)

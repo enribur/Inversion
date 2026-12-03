@@ -1,68 +1,83 @@
-"""Estrategia del motor diario con la regla de caída del 1.5b (Risk Engine en el backtest).
+"""Estrategia del motor diario con la regla de supervivencia del 1.5b (revisión 4).
 
-Envuelve los pesos fijos de la decisión 10. Cada sesión, al cierre, lee la fila de decisión ya
-calculada punto en el tiempo (`decision.decision_row`), avanza la máquina de estados del oro y,
-si cambia el escalón, rebalancea ese día. Supuesto declarado: la regla mide la cartera de
-referencia (pesos objetivo reequilibrados cada día), no los pesos reales con deriva.
+Cada sesión, al cierre, actualiza la caída desde el máximo de la cartera con los pesos objetivo
+vigentes y las rentabilidades del día; con la tabla S del mes (historia mensual hasta el mes
+anterior, punto en el tiempo) busca el escalón más arriesgado que cabe en el colchón y avanza
+hacia él sin pasar del cambio máximo por clase y mes. Si cambia de escalón, rebalancea ese día y
+vende lo que baja de objetivo aunque no pase la banda. Supuesto declarado: la caída se mide sobre
+la cartera de referencia (pesos objetivo reequilibrados cada día), no sobre la real con deriva.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
 
 from inversion.backtest.engine import first_session_of_month
 from inversion.pit.api import PitView
-from inversion.risk.limits import GoldOverlay, gold_weights
+from inversion.risk.survival import move, required_step
+
+Array = NDArray[np.float64]
 
 
 @dataclass
-class RiskLimitedWeights:
-    base: dict[str, float]  # pesos objetivo por clase (decisión 10)
+class SurvivalWeights:
+    classes: Sequence[str]
     ids: dict[str, int]  # clase → instrumento
-    rows: Mapping[date, Mapping[str, Any]]  # decisión de cada día (al cierre)
-    overlay: GoldOverlay
-    act: bool = True  # False = «sin acciones»: solo registra
-    name: str = "moderado_con_limites"
+    steps: Sequence[Array]  # escalera (pesos por clase, en el orden de `classes`)
+    daily_returns: Mapping[date, Array]  # rentabilidad de cada clase el día
+    s_by_month: Mapping[tuple[int, int], Array]  # (año, mes) → S de cada escalón
+    max_dd: float = 0.25
+    max_change: float = 0.10
+    act: bool = True
+    name: str = "moderado_supervivencia"
     tables: frozenset[str] = frozenset({"price_daily"})
-    veto: bool = False
-    no_data: bool = False
-    _force: bool = False
-    days_over: int = 0
-    days_no_data: int = 0
-    alerts: list[str] = field(default_factory=list)
+    step: int = 0
+    level: float = 1.0
+    peak: float = 1.0
+    _month: tuple[int, int] = (0, 0)
+    _used: Array = field(default_factory=lambda: np.zeros(0))
+    _force: frozenset[int] = frozenset()
+    log: list[tuple[str, int, float]] = field(default_factory=list)
+    days_reduced: int = 0
+    worst_dd: float = 0.0
 
     def is_rebalance_day(self, day: date, prev: date | None) -> bool:
-        row = self.rows.get(day)
+        r = self.daily_returns.get(day)
+        if r is not None:
+            self.level *= 1.0 + float(self.steps[self.step] @ r)
+            self.peak = max(self.peak, self.level)
+        dd = 1.0 - self.level / self.peak
+        self.worst_dd = max(self.worst_dd, dd)
+        month = (day.year, day.month)
+        if month != self._month or len(self._used) == 0:
+            self._month, self._used = month, np.zeros(len(self.classes))
         changed = False
-        if row is not None and self.act:
-            before = self.overlay.idx
-            ratios = [float(row[f"ratio_{g}"]) for g in self.overlay.levels]
-            self.veto = self.overlay.update(str(day), (day.year, day.month), ratios)
-            self.no_data = bool(row["sin_datos"])
-            changed = self.overlay.idx != before
-            self._force = self._force or self.overlay.idx > before
-            self.days_over += self.veto
-            self.days_no_data += self.no_data
-            if self.veto and self.overlay.idx == len(self.overlay.levels) - 1:
-                self.alerts.append(f"{day}: límite superado con el oro a 0; la renta variable "
-                                   "está en su mínimo")  # fmt: skip
+        s = self.s_by_month.get(month)
+        if self.act and s is not None:
+            before = self.step
+            target = required_step(s, dd, self.max_dd)
+            self.step, self._used = move(self.step, target, self.steps, self._used,
+                                         self.max_change)  # fmt: skip
+            if self.step != before:
+                changed = True
+                old, new = self.steps[before], self.steps[self.step]
+                self._force = frozenset(self.ids[c] for j, c in enumerate(self.classes)
+                                        if new[j] < old[j] - 1e-12)  # fmt: skip
+                self.log.append((str(day), self.step, dd))
+        self.days_reduced += self.step > 0
         return first_session_of_month(day, prev) or changed
 
     def target_weights(self, view: PitView, day: date) -> dict[int, float]:
         del view, day
-        w = gold_weights(self.base, self.overlay.gold)
-        return {self.ids[k]: v for k, v in w.items() if v > 0 or k == "oro"}
+        w = self.steps[self.step]
+        return {self.ids[c]: float(w[j]) for j, c in enumerate(self.classes)}
 
     def order_constraints(self, day: date) -> tuple[frozenset[int], frozenset[int]]:
         del day
-        no_buy: set[int] = set()
-        if self.veto:
-            no_buy.add(self.ids["oro"])
-        if self.no_data:
-            no_buy |= {i for k, i in self.ids.items() if k != "mon"}
-        force = frozenset({self.ids["oro"]}) if self._force else frozenset()
-        self._force = False
-        return frozenset(no_buy), force
+        force, self._force = self._force, frozenset()
+        return frozenset(), force

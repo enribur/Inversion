@@ -6,15 +6,12 @@ import numpy as np
 import pytest
 
 from inversion.risk.limits import (
-    GoldOverlay,
     breach_probability,
     calibration_factor,
     degraded_flags,
-    gold_weights,
     max_drawdown_scaled,
     min_breach_scale,
     missing_runs,
-    normal_ratio_table,
     ratio_from_scales,
 )
 from inversion.risk.measures import max_drawdown_paths
@@ -57,32 +54,3 @@ def test_degraded_flags_and_missing_runs() -> None:
     assert flags[249] and flags[299]
     own = np.array([[True, True], [False, True], [False, False], [True, False]])
     assert missing_runs(own).tolist() == [[0, 0], [1, 0], [2, 1], [0, 2]]
-
-
-def test_gold_overlay_steps_month_cap_and_reentry() -> None:
-    ov = GoldOverlay((0.15, 0.10, 0.05, 0.0))
-    over = [2.0, 2.0, 2.0, 2.0]
-    assert ov.update("d1", (2020, 3), over) and ov.gold == 0.10
-    ov.update("d2", (2020, 3), over)
-    ov.update("d3", (2020, 3), over)  # tope de 2 escalones en el mes
-    assert ov.gold == 0.05
-    ov.update("d4", (2020, 4), over)  # mes nuevo
-    assert ov.gold == 0.0
-    calm = [0.5, 0.5, 0.5, 0.5]
-    for i in range(9):
-        assert not ov.update(f"c{i}", (2020, 5), calm)
-    assert ov.gold == 0.0
-    ov.update("c9", (2020, 5), calm)  # décima sesión seguida por debajo del 80 %
-    assert ov.gold == 0.05
-    veto_only = GoldOverlay((0.15, 0.10), reduce=False)
-    assert veto_only.update("d", (2020, 3), [2.0, 2.0]) and veto_only.gold == 0.15
-
-
-def test_gold_weights_and_monthly_table() -> None:
-    w = gold_weights({"rv": 0.27, "oro": 0.15, "mon": 0.20}, 0.05)
-    assert w == pytest.approx({"rv": 0.27, "oro": 0.05, "mon": 0.30})
-    table = {0.0: 0.02, 0.10: 0.01}
-    r = normal_ratio_table(table, np.array([0.0, 0.05, 0.175, 0.30]),
-                           np.array([0.01, 0.015, 0.005, 0.001]), 0.25)  # fmt: skip
-    assert r[0] == pytest.approx(0.5) and r[1] == pytest.approx(1.0)
-    assert r[2] == pytest.approx(0.005 / 0.005) and np.isinf(r[3])

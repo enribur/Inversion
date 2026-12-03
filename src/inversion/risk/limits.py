@@ -10,7 +10,6 @@ ratio ES / ES* = 1 / s*. Supuesto declarado: la caída máxima crece con la esca
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -93,7 +92,7 @@ def degraded_flags(
         a = max(0, t + 1 - basel_window)
         red = t + 1 >= basel_window and c99[t + 1] - c99[a] >= basel_red
         rej = False
-        if t + 1 >= kupiec_window:
+        if kupiec_window and t + 1 >= kupiec_window:  # 0 = sin Kupiec (revisión 4)
             rej = kupiec(hits975[t + 1 - kupiec_window : t + 1], 0.025)[1] < alpha
         out[t] = red or rej
     return out
@@ -106,69 +105,3 @@ def missing_runs(own: NDArray[np.bool_]) -> NDArray[np.int64]:
         prev = run[t - 1] if t else 0
         run[t] = np.where(own[t], 0, prev + 1)
     return run
-
-
-@dataclass
-class GoldOverlay:
-    """Máquina de estados diaria de la reducción del oro (preregistro 1.5b, acciones)."""
-
-    levels: tuple[float, ...]
-    reduce: bool = True  # False = variante «solo vetos»
-    max_steps_month: int = 2
-    reentry_ratio: float = 0.80
-    reentry_days: int = 10
-    idx: int = 0
-    _month: tuple[int, int] = (0, 0)
-    _steps: int = 0
-    _below: int = 0
-    log: list[tuple[str, str, int]] = field(default_factory=list)
-
-    @property
-    def gold(self) -> float:
-        return self.levels[self.idx]
-
-    def update(self, day: str, month: tuple[int, int], ratios: Sequence[float]) -> bool:
-        """Avanza un día con los ratios de cada escalón. Devuelve si hay veto de compras."""
-        if month != self._month:
-            self._month, self._steps = month, 0
-        r = ratios[self.idx]
-        if r > 1:
-            self._below = 0
-            if (
-                self.reduce
-                and self.idx < len(self.levels) - 1
-                and self._steps < self.max_steps_month
-            ):
-                self.idx += 1
-                self._steps += 1
-                self.log.append((day, "baja", self.idx))
-        elif r < self.reentry_ratio:
-            self._below += 1
-            if self._below >= self.reentry_days and self.idx > 0:
-                self.idx -= 1
-                self._below = 0
-                self.log.append((day, "sube", self.idx))
-        else:
-            self._below = 0
-        return bool(ratios[self.idx] > 1)
-
-
-def gold_weights(base: dict[str, float], gold: float) -> dict[str, float]:
-    """Pesos objetivo con el oro en `gold`: lo liberado va a XEON (mon)."""
-    out = dict(base)
-    freed = out["oro"] - gold
-    out["oro"] = gold
-    out["mon"] = out.get("mon", 0.0) + freed
-    return out
-
-
-def normal_ratio_table(
-    sigma_star: dict[float, float], dd: Array, sigma_d: Array, max_dd: float
-) -> Array:
-    """Simulador mensual: ratio = σ_diaria / σ*(caída), interpolando linealmente la tabla
-    σ*(caída) del modelo E entre su última fila y σ* = 0 en la caída máxima."""
-    grid = np.array([*sorted(sigma_star), max_dd])
-    vals = np.array([*(sigma_star[g] for g in sorted(sigma_star)), 0.0])
-    s_star = np.interp(np.minimum(dd, max_dd), grid, vals)
-    out: Array = np.divide(sigma_d, s_star, out=np.full_like(sigma_d, np.inf), where=s_star > 0)
-    return out
