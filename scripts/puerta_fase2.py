@@ -127,7 +127,8 @@ class Gate:
                            min_order=self.system.min_order_eur, configuracion=f"puerta_fase2:{tag}",
                            window=win, strategy=strat,
                            min_liquidity=self.system.min_cash,
-                           spain_cap=self.system.spain_cap)  # fmt: skip
+                           spain_cap=self.system.spain_cap,
+                           class_cap=self.system.class_cap)  # fmt: skip
         return res, strat
 
     # --- Pipeline (gemelo por el circuito real) -------------------------------------------------
@@ -398,8 +399,11 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
     lc = R["limites"]["completo"]
     st = R["limites"]["arranques"]
     a(f"Peso real comprobado desde {lc['umbral']:,.0f} € de patrimonio (desviación declarada).")
-    a("Se comprueba cuando terminan las órdenes de cada plan mensual: ejecutadas todas o caducadas "
-      "a las 5 sesiones (corrección de la medida declarada en `config/preregistro_2_7b.yaml`).")
+    a(
+        "Se comprueba cuando terminan las órdenes de cada plan mensual: ejecutadas todas o "
+        "caducadas a las 5 sesiones (corrección de la medida declarada en "
+        "`config/preregistro_2_7b.yaml`)."
+    )
     a("")
     a("| Caso | Objetivos fuera de límites | Planes con peso real comprobado | Peso real fuera | "
       "Fuera por debajo del umbral (se publica) | Bloqueos del envío |")  # fmt: skip

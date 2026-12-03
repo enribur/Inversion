@@ -385,4 +385,25 @@ no cuenta para el Deflated Sharpe.
     subir). Activa en `sistema_fase1.yaml` (`operativa.espana_dentro_de_rv`), que comparten el motor, el gemelo
     y el runtime.
   - Se repite la puerta con el sistema corregido.
+- **2.7, segunda ejecución de la puerta** (`docs/calidad/2026-12-03_puerta_fase2_ejecucion2.md`, registrada) con la
+  corrección de España: ✔ fidelidad, ✔ control, ✔ coste; ✘ límites: 2 violaciones (antes 22), las dos de la
+  renta variable al 22,1 % (mínimo 30 % − 7,5 pp).
+  - Arranque 2013-02: una compra de oro con límite no se ejecutó en enero de 2015 (el oro subió > 1 % en 5
+    sesiones); en marzo la política metió toda la caja en oro (23 % > 15 % + 7,5), el verificador vetó el lote
+    repetidamente y la cartera quedó descompensada. El motor nunca pasa el máximo al comprar (0 casos en 75
+    arranques), pero la operación real con órdenes limitadas sí puede llegar.
+  - Arranque 2015-10: la medida comprobaba el peso la sesión siguiente al plan, antes de que se ejecutara la
+    orden GTD (defecto de la medida, no del sistema).
+- **Preregistro 2.7b** (`config/preregistro_2_7b.yaml`, antes de medir; titular: «Sí, A y B»):
+  - A: las compras no pasan el máximo de su clase ni de su grupo; si lo que cabe no llega a la compra mínima, va a
+    la siguiente más rezagada. **v2, antes de medir:** desde 6.667 € (con menos, la compra mínima de 500 € ya pasa
+    el máximo de cualquier clase y todo iría al monetario; es el umbral del verificador).
+  - B: la puerta mide el peso real cuando terminan las órdenes del plan (ejecutadas o caducadas a las 5 sesiones).
+  - **Medida de A** (`docs/calidad/2026-12-03_maximos_fase2.md`, registrada): Δ patrimonio en 75 arranques media
+    −0,05 %, mediana −0,00 %, p10 −0,86 %, p90 +0,56 %; simulador +0,19 %; probabilidad sin cambio. Peor exceso
+    tras una compra: del +6,6 % al +1,2 %; por encima del máximo + 7,5 pp: 0 y 0. Ojo: la métrica «arranques por
+    encima del máximo» (75 en ambos) cuenta cualquier clase sobre su máximo en un día con compras, aunque no sea la
+    comprada (deriva de precios entre ventas mensuales, o ejecución a otro precio): es descriptiva, no una
+    violación. **Adoptada** y activa en `sistema_fase1.yaml` (`operativa.compras_hasta_maximo`).
+  - Tercera ejecución de la puerta con el sistema corregido.
 

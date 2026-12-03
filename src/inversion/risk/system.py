@@ -39,6 +39,7 @@ class System:
     tariff: str  # operativa.tarifa
     min_cash: float  # operativa.liquidez_minima_efectivo
     spain_cap: bool  # operativa.espana_dentro_de_rv (preregistro 2.7)
+    class_cap: bool  # operativa.compras_hasta_maximo (preregistro 2.7b)
     limits: RiskLimits
     config_sha: str  # sha256 de sistema_fase1.yaml + risk_limits.yaml
 
@@ -73,5 +74,6 @@ def load_system(directory: Path | None = None) -> System:
         tariff=str(doc["operativa"]["tarifa"]),
         min_cash=float(doc["operativa"]["liquidez_minima_efectivo"]),
         spain_cap=bool(doc["operativa"].get("espana_dentro_de_rv", False)),
+        class_cap=bool(doc["operativa"].get("compras_hasta_maximo", False)),
         limits=limits, config_sha=hashlib.sha256(raw).hexdigest(),
     )  # fmt: skip

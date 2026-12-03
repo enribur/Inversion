@@ -58,7 +58,8 @@ def test_twin_makes_exactly_the_validated_engine_trades() -> None:
                             SYS.max_change)  # fmt: skip
     cfg = owner_config(IDS, SYS.classes, window=(days[0], days[-1]), fractional=False,
                        limits=True, tariff=SYS.tariff, min_order=SYS.min_order_eur,
-                       min_liquidity=SYS.min_cash, spain_cap=SYS.spain_cap)  # fmt: skip
+                       min_liquidity=SYS.min_cash, spain_cap=SYS.spain_cap,
+                       class_cap=SYS.class_cap)  # fmt: skip
     res = E.run_backtest(cfg, strat, market, pit_reader(market), COSTS, TAX, load_delisting(),
                          tracker=SinRegistro("gemelo"))  # fmt: skip
     # Gemelo

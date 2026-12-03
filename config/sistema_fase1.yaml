@@ -25,6 +25,7 @@ operativa:                                # hito 1.4 rev. 2 (docs/calidad/2026-1
   umbral_compra_eur: 500
   liquidez_minima_efectivo: 0.0
   ventas_por_banda_y_limite: mensual
+  compras_hasta_maximo: true              # preregistro 2.7b, adoptada (docs/calidad/2026-12-03_maximos_fase2.md): desde 6.667 €
   espana_dentro_de_rv: true               # preregistro 2.7, adoptada (docs/calidad/2026-12-03_espana_fase2.md): banda de España en las compras
 
 riesgo:
