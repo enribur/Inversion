@@ -295,7 +295,8 @@ def render(v: dict[str, Any]) -> str:
     if v["smoke"]:
         a("**PRUEBA (smoke): no registrada en MLflow, no cuenta.**")
         a("")
-    a(f"Preregistro `{PREREG_PATH}` versión 2, bloque `revision_4` (commit `{v['sha'][:10]}`). "
+    a(f"Preregistro `{PREREG_PATH}` versión {v['full']['version']}, bloque `revision_4` "
+      f"(commit `{v['sha'][:10]}`). "
       f"Tiempo: {v['elapsed'] / 60:.1f} min."
       + (f" Ensayos en `{FAMILY}`: {v['trials']}." if v["trials"] else ""))  # fmt: skip
     a("")
