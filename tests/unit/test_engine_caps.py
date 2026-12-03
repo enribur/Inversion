@@ -153,3 +153,31 @@ def test_the_system_uses_the_adopted_spain_correction() -> None:
                        min_order=sys_.min_order_eur, min_liquidity=sys_.min_cash,
                        spain_cap=sys_.spain_cap)  # fmt: skip
     assert cfg.share_caps == ((ids["es"], (ids["rv"], ids["es"]), 0.15),)
+
+
+def _buys(cfg: BacktestConfig, tg: dict[int, float], values: dict[int, float], cash: float,
+          ) -> dict[int, float]:  # fmt: skip
+    nav = sum(values.values()) + cash
+    orders = make_orders(cfg, date(2020, 6, 1), tg, values, dict(values), PRICES, cash, nav,
+                         0.0, 0.0)  # fmt: skip
+    return {o.iid: o.qty for o in orders if o.side > 0}
+
+
+def test_a_buy_does_not_take_its_class_above_its_max() -> None:
+    """Preregistro 2.7b (el caso de 2015 en la puerta): con 1.700 € invertibles y el oro rezagado,
+    el oro solo se compra hasta su 15 %; si lo que cabe no llega a la compra mínima, compra bonos;
+    por debajo del umbral de patrimonio no se recorta."""
+    vals = {RV: 2700.0, ES: 300.0, BON: 3000.0, ORO: 300.0}  # patrimonio 10.000 con 3.700 de caja
+    assert _buys(_cfg(), TARGETS, vals, 3700.0) == {ORO: pytest.approx(1700.0)}
+    assert _buys(_cfg(buy_caps_from=6667.0), TARGETS, vals, 3700.0) == {ORO: pytest.approx(1200.0)}
+    assert _buys(_cfg(buy_caps_from=6667.0, min_order_eur=1300.0), TARGETS, vals, 3700.0) == {
+        BON: pytest.approx(1700.0)}  # fmt: skip
+    assert _buys(_cfg(buy_caps_from=20000.0), TARGETS, vals, 3700.0) == {ORO: pytest.approx(1700.0)}
+
+
+def test_a_buy_does_not_take_its_group_above_its_max() -> None:
+    # Renta variable 46 % con su máximo del 50 %: la global solo se compra 400 € de los 700.
+    tg = {RV: 0.48, ES: 0.02, BON: 0.30, ORO: 0.0}
+    vals = {RV: 4300.0, ES: 300.0, BON: 2700.0}
+    assert _buys(_cfg(), tg, vals, 2700.0) == {RV: pytest.approx(700.0)}
+    assert _buys(_cfg(buy_caps_from=6667.0), tg, vals, 2700.0) == {RV: pytest.approx(400.0)}

@@ -1,6 +1,6 @@
 # Preregistro: las compras no pasan el máximo de su clase (hito 2.7, segunda corrección).
 # Escrito ANTES de medir (titular, 2026-12-03: «Sí, A y B»).
-version: 1
+version: 2   # v2 (antes de medir): el recorte rige desde 6.667 €; ver `enmienda_v2`
 motivo: >-
   Segunda ejecución de la puerta (docs/calidad/2026-12-03_puerta_fase2.md): 2 violaciones del peso real. En la del
   arranque 2013-02, una compra de oro con límite no se ejecutó en enero de 2015 (el oro subió más de un 1 % en las
@@ -12,6 +12,7 @@ cambio:
   compras: "cada compra se recorta para que su clase no pase su máximo de risk_limits.yaml (oro 15 %, bonos 60 %,
     renta variable 50 % como grupo; España ya lo hace con el preregistro 2.7); si lo que cabe no llega a la compra
     mínima, la compra va a la siguiente clase más rezagada"
+  desde: "patrimonio ≥ compra mínima / banda = 500 / 0,075 ≈ 6.667 € (como el verificador)"
   donde: [motor (backtest.orders.make_orders), simulador (simulation.policy.simulate)]
   parametros_nuevos: ninguno
 medida: "la del preregistro 2.7: motor (periodo completo y 75 arranques) y simulador, frente al sistema actual
@@ -25,3 +26,10 @@ correccion_de_la_medida_de_la_puerta: >-
   después de ver la segunda ejecución y así se publica.
 despues: "se repite la puerta (tercera ejecución); se publican las tres"
 dsr: "no aplica: una sola corrección; fase2_implementacion"
+enmienda_v2: >-
+  Añadida antes de medir, al implementar: con menos de 6.667 € la compra mínima de 500 € supera por sí sola el
+  máximo de cualquier clase (el 15 % del oro es 1.000 € con 6.667 €, y 75 € con 500 €), así que un recorte
+  estricto desde el primer euro dejaría todas las compras en el monetario hasta tener patrimonio y cambiaría el
+  arranque validado. El verificador ya solo exige el máximo desde ese patrimonio (desviación declarada del 2.4),
+  así que el recorte rige desde el mismo umbral. El recorte es al máximo (sin la banda de 7,5 pp), por debajo de
+  lo que exige el verificador (máximo + banda).

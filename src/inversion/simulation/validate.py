@@ -87,6 +87,7 @@ def owner_config(
     min_liquidity: float,
     capital: float | None = None,
     spain_cap: bool = False,
+    class_cap: bool = False,
 ) -> BacktestConfig:
     """Configuración del motor con la política del titular. La usan la validación (`engine_run`) y
     el runtime (`portfolio.orders`, hito 2.3): una sola definición, así el sistema que opera es el
@@ -108,6 +109,8 @@ def owner_config(
                 (cls_ids[CLASSES[j]], tuple(cls_ids[CLASSES[i]] for i in members
                                             if CLASSES[i] in cls_ids), cap)
                 for j, members, cap in spain_share_cap())  # fmt: skip
+        if class_cap:  # preregistro 2.7b, desde 6.667 € (la compra mínima cabe en la banda)
+            lim["buy_caps_from"] = min_order / BAND
     return BacktestConfig(
         start=window[0],
         end=window[1],
@@ -140,6 +143,7 @@ def engine_run(
     strategy: Strategy | None = None,
     min_liquidity: float = MIN_LIQUIDITY,
     spain_cap: bool = False,
+    class_cap: bool = False,
 ) -> BacktestResult:
     """Motor con la política del titular. `strategy`: otra estrategia sobre las mismas
     instrucciones (la del Risk Engine del 1.5b); por defecto, los pesos fijos de la mezcla.
@@ -153,9 +157,11 @@ def engine_run(
         variant += "_con_limites"
     cfg = owner_config(cls_ids, mix.weights, window=window, fractional=fractional, limits=limits,
                        tariff=tariff, min_order=min_order, min_liquidity=min_liquidity,
-                       capital=capital, spain_cap=spain_cap)  # fmt: skip
+                       capital=capital, spain_cap=spain_cap, class_cap=class_cap)  # fmt: skip
     if spain_cap:
         variant += "_espana_en_rv"
+    if class_cap:
+        variant += "_compras_hasta_maximo"
     strat = strategy or FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
     return run_backtest(
         cfg, strat, market, reader, load_costs(), load_tax(), load_delisting(),

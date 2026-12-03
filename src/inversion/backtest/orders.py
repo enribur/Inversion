@@ -14,6 +14,10 @@ Bandas dentro de un grupo (`share_caps`, preregistro 2.7): un instrumento con pe
 su grupo (España dentro de la renta variable) solo se compra hasta ese máximo; si lo que cabe no
 llega a la compra mínima, la compra va al siguiente más rezagado. Si lo supera en más de la banda,
 se vende hasta su objetivo.
+
+Máximos en las compras (`buy_caps_from`, preregistro 2.7b): desde ese patrimonio, ninguna compra
+lleva su clase por encima de su límite exterior ni su grupo por encima del suyo; si lo que cabe no
+llega a la compra mínima, la compra va a la siguiente más rezagada.
 """
 
 from __future__ import annotations
@@ -141,6 +145,14 @@ def make_orders(
             if i == iid:  # con los valores tras las ventas del mismo reequilibrio
                 group = sum(after.get(m, 0.0) for m in members)
                 amount = min(amount, (cap * group - after.get(iid, 0.0)) / (1 - cap) + cost_buffer)
+        # Máximo de la clase y de su grupo (preregistro 2.7b), con los valores tras las ventas.
+        if cfg.buy_caps_from is not None and nav >= cfg.buy_caps_from:
+            if iid in cfg.caps:
+                amount = min(amount, cfg.caps[iid] * nav - after.get(iid, 0.0) + cost_buffer)
+            for members, cap in cfg.group_caps:
+                if iid in members:
+                    used = sum(after.get(m, 0.0) for m in members)
+                    amount = min(amount, cap * nav - used + cost_buffer)
         amount -= cost_buffer
         if amount < cfg.min_order_eur or amount <= 0:
             continue

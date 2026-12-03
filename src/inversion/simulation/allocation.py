@@ -60,6 +60,7 @@ class Task:
     risk_overlay: Any = None
     # Preregistro 2.7: banda de España dentro de la renta variable en la política de compras.
     spain_cap: bool = False
+    class_cap: bool = False  # preregistro 2.7b: las compras no pasan el máximo de su clase
 
 
 def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySpec]:
@@ -82,6 +83,8 @@ def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySp
     if task.spain_cap:
         kw = {"share_caps": R.spain_share_cap(), **kw}
     wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, task.tariff, **limits, **kw)
+    if task.class_cap:  # desde el patrimonio en que la compra mínima cabe en la banda (6.667 €)
+        wealth = replace(wealth, buy_caps_from=task.min_order / wealth.band)
     risk = wealth
     if st.pr["riesgo_sin_comision_minima"]:  # también sin el mínimo de la tarifa fija de España
         no_min = tuple((j, rate, 0.0, fee) for j, rate, _, fee in wealth.class_commission)

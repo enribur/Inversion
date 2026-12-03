@@ -50,6 +50,8 @@ class PolicySpec:
     # Banda de una clase DENTRO de su grupo (España en la renta variable, preregistro 2.7): (clase,
     # miembros del grupo, peso máximo en el grupo). Como `share_caps` del motor.
     share_caps: tuple[tuple[int, tuple[int, ...], float], ...] = ()
+    # Preregistro 2.7b: desde este patrimonio, las compras no pasan `caps` ni `group_caps`.
+    buy_caps_from: float | None = None
     min_liquidity: float = 0.05
     initial: float = 100.0
     monthly: float = 250.0
@@ -294,22 +296,32 @@ def simulate(
         investable = cash - keep_share * total - reserve
         deficit = tg2 * total[:, None] - v
         deficit[tg2 <= 0] = -np.inf
-        jb = np.argmax(deficit, axis=1)
-        ok = (investable > 0) & (deficit[rows, jb] > 0)
-        amount = np.where(ok, investable - commission(investable, jb), 0.0)
-        # Banda dentro del grupo: la clase solo se compra hasta su máximo; si lo que cabe no llega
+        # Lo que cabe en cada clase: banda dentro del grupo (España en la renta variable, 2.7) y,
+        # desde `buy_caps_from`, el máximo de la clase y de su grupo (2.7b). Si lo que cabe no llega
         # a la compra mínima, la compra va a la siguiente más rezagada (como el motor).
+        room = np.full((p, k), np.inf)
         for j_s, members, cap in spec.share_caps:
             grp = v[:, list(members)].sum(1)
-            room = np.maximum((cap * grp - v[:, j_s]) / (1 - cap), 0.0)
-            hit = (jb == j_s) & (np.minimum(amount, room) < max(spec.min_order, 1e-9))
-            if hit.any():
-                d2 = deficit.copy()
-                d2[:, j_s] = -np.inf
-                jb = np.where(hit, np.argmax(d2, axis=1), jb)
-                ok = (investable > 0) & (deficit[rows, jb] > 0)
-                amount = np.where(ok, investable - commission(investable, jb), 0.0)
-            amount = np.where(jb == j_s, np.minimum(amount, room), amount)
+            room[:, j_s] = np.minimum(
+                room[:, j_s], np.maximum((cap * grp - v[:, j_s]) / (1 - cap), 0.0)
+            )
+        if spec.buy_caps_from is not None:
+            on = (total >= spec.buy_caps_from)[:, None]
+            room = np.where(on, np.minimum(room, np.maximum(caps * total[:, None] - v, 0.0)), room)
+            for members, cap in spec.group_caps:
+                idx = list(members)
+                free = np.maximum(cap * total - v[:, idx].sum(1), 0.0)[:, None]
+                room[:, idx] = np.where(on, np.minimum(room[:, idx], free), room[:, idx])
+        d2 = deficit.copy()
+        for _ in range(k):
+            jb = np.argmax(d2, axis=1)
+            ok = (investable > 0) & (d2[rows, jb] > 0)
+            amount = np.where(ok, investable - commission(investable, jb), 0.0)
+            hit = ok & (np.minimum(amount, room[rows, jb]) < max(spec.min_order, 1e-9))
+            if not hit.any():
+                break
+            d2[rows[hit], jb[hit]] = -np.inf
+        amount = np.minimum(amount, room[rows, jb])
         amount = np.where(amount >= spec.min_order, amount, 0.0)
         amount = np.maximum(amount, 0.0)
         comm = commission(amount, jb)

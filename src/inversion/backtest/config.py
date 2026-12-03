@@ -60,6 +60,9 @@ class BacktestConfig(FrozenModel):
     # 2.7): (instrumento, miembros del grupo, peso máximo en el grupo). Las compras no la pasan; si
     # la supera en más de la banda, se vende hasta su objetivo.
     share_caps: tuple[tuple[int, tuple[int, ...], float], ...] = ()
+    # Preregistro 2.7b: desde este patrimonio (EUR), las compras no pasan el máximo de su clase
+    # (`caps`) ni de su grupo (`group_caps`); None = sin recorte.
+    buy_caps_from: float | None = Field(default=None, ge=0)
     costs: bool = True
     cost_multiplier: float = Field(default=1.0, ge=0)
     taxes: bool = True

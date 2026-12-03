@@ -539,3 +539,28 @@ def test_spain_above_its_band_is_sold_to_its_target_share_in_the_simulator() -> 
                    initial_values=np.array([100.0, 50.0, 700.0]), initial_cash=150.0)  # fmt: skip
     left = 50 - (50 - 0.10 * 150) / 0.9
     assert float(res.nav[0, 0] - res.nav[0, -1]) == pytest.approx(left)
+
+
+def test_class_max_on_buys_in_the_simulator_matches_the_engine_rule() -> None:
+    """Preregistro 2.7b, como el motor: desde `buy_caps_from`, la clase 1 (máximo 15 %) solo se
+    compra hasta su máximo; si no llega a la compra mínima, compra la siguiente más rezagada. Se
+    mide con la clase 1 subiendo un 100 %: la ganancia es lo que tiene de ella tras la compra."""
+    rets = np.array([[[0.0, 1.0]]])
+
+    def held(**kw: object) -> float:
+        spec = PolicySpec(
+            targets=np.array([0.70, 0.15]),
+            caps=np.array([1.0, 0.15]),
+            initial=0.0,
+            monthly=0.0,
+            **NO_COST,
+            **kw,
+        )  # type: ignore[arg-type]
+        res = simulate(rets, spec, cash_rate=0.0, initial_values=np.array([6800.0, 300.0]),
+                       initial_cash=2900.0)  # fmt: skip
+        return float(res.nav[0, -1] - res.nav[0, 0])
+
+    assert held() == pytest.approx(1700.0)  # 300 + los 1.400 invertibles
+    assert held(buy_caps_from=6667.0) == pytest.approx(1500.0)  # hasta el 15 % de 10.000
+    assert held(buy_caps_from=6667.0, min_order=1300.0) == pytest.approx(300.0)
+    assert held(buy_caps_from=20000.0) == pytest.approx(1700.0)
