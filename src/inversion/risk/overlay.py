@@ -1,10 +1,11 @@
 """Estrategia del motor diario con la regla de supervivencia del 1.5b (revisión 4).
 
 Cada sesión, al cierre, actualiza la caída desde el máximo de la cartera con los pesos objetivo
-vigentes y las rentabilidades del día; con la tabla S del mes (historia mensual hasta el mes
-anterior, punto en el tiempo) busca el escalón más arriesgado que cabe en el colchón y avanza
-hacia él sin pasar del cambio máximo por clase y mes. Si cambia de escalón, rebalancea ese día y
-vende lo que baja de objetivo aunque no pase la banda. Supuesto declarado: la caída se mide sobre
+vigentes y las rentabilidades del día. Solo en la primera sesión de cada mes (como la regla
+validada en el 1.5b), con la caída al cierre anterior y la tabla S del mes (historia mensual hasta
+el mes anterior, punto en el tiempo), busca el escalón más arriesgado que cabe en el colchón y
+avanza hacia él sin pasar del cambio máximo por clase y mes; lo que baja de objetivo se vende
+aunque no pase la banda. Supuesto declarado: la caída se mide sobre
 la cartera de referencia (pesos objetivo reequilibrados cada día), no sobre la real con deriva.
 """
 
@@ -39,8 +40,6 @@ class SurvivalWeights:
     step: int = 0
     level: float = 1.0
     peak: float = 1.0
-    _month: tuple[int, int] = (0, 0)
-    _used: Array = field(default_factory=lambda: np.zeros(0))
     _force: frozenset[int] = frozenset()
     log: list[tuple[str, int, float]] = field(default_factory=list)
     days_reduced: int = 0
@@ -50,34 +49,35 @@ class SurvivalWeights:
         check_ladder(self.steps, self.max_change)
 
     def is_rebalance_day(self, day: date, prev: date | None) -> bool:
+        # Caída al cierre ANTERIOR: la misma información con la que decide el simulador validado
+        # (fin del mes anterior). La rentabilidad de hoy se acumula con los pesos vigentes.
+        dd_prev = 1.0 - self.level / self.peak
         r = self.daily_returns.get(day)
         if r is not None:
             self.level *= 1.0 + float(self.steps[self.step] @ r)
             self.peak = max(self.peak, self.level)
-        dd = 1.0 - self.level / self.peak
-        self.worst_dd = max(self.worst_dd, dd)
+        self.worst_dd = max(self.worst_dd, 1.0 - self.level / self.peak)
+        monthly = first_session_of_month(day, prev)
         month = (day.year, day.month)
-        if month != self._month or len(self._used) == 0:
-            self._month, self._used = month, np.zeros(len(self.classes))
-        changed = False
         s = self.s_by_month.get(month)
-        if self.act and s is None:
+        if self.act and monthly and s is None:
             raise KeyError(
                 f"sin tabla S para {month}: la regla no puede quedar inactiva en silencio"
             )
-        if self.act and s is not None:
+        # Solo en la primera sesión del mes, como la regla validada en el 1.5b (decidir cada día
+        # baja y sube de escalón alrededor del umbral: más operaciones y una regla no validada).
+        if self.act and monthly and s is not None:
             before = self.step
-            target = required_step(s, dd, self.max_dd)
-            self.step, self._used = move(self.step, target, self.steps, self._used,
-                                         self.max_change)  # fmt: skip
+            target = required_step(s, dd_prev, self.max_dd)
+            self.step, _ = move(self.step, target, self.steps, np.zeros(len(self.classes)),
+                                self.max_change)  # fmt: skip
             if self.step != before:
-                changed = True
                 old, new = self.steps[before], self.steps[self.step]
                 self._force = frozenset(self.ids[c] for j, c in enumerate(self.classes)
                                         if new[j] < old[j] - 1e-12)  # fmt: skip
-                self.log.append((str(day), self.step, dd))
+                self.log.append((str(day), self.step, dd_prev))
         self.days_reduced += self.step > 0
-        return first_session_of_month(day, prev) or changed
+        return monthly
 
     def target_weights(self, view: PitView, day: date) -> dict[int, float]:
         del view, day

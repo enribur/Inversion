@@ -232,3 +232,16 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
      control simulador-motor con la regla activa en un tramo con caída.
    - **Cuatro de las cinco condiciones de adopción del 1.5b usan la tabla S dentro de muestra.** Solo la
      validación cruzada es honesta fuera de muestra. Es la evidencia que pesa.
+6. **El control de la prueba de humo de la integración destapó que el motor diario aplicaba una regla
+   distinta de la validada.**
+   - **Qué pasaba:** el motor decidía cada día y el simulador del 1.5b, que es lo que se validó y adoptó,
+     decide a principio de mes. Con el límite de control del 17 %, el motor cambió de escalón 34 veces,
+     bajando y subiendo alrededor del umbral. El efecto de la regla le costaba 0,60 pp de TWR al año, frente a
+     0,34 en el simulador. El control falló por 0,27 pp, con una tolerancia de 0,25.
+   - **Corrección:** `SurvivalWeights` decide solo en la primera sesión de cada mes, con la caída del cierre
+     anterior, como el simulador. La regla adoptada no cambia (la decidió el simulador). El preregistro 1.6
+     tampoco cambia. La prueba de humo no contaba.
+   - **Lo que se gana:** en el sistema real hay menos operaciones y menos IRPF, y la regla es exactamente la
+     validada.
+   - **Declarado:** decidir cada día bajaría antes en una caída rápida, pero no está validado y en el control
+     costó más.
