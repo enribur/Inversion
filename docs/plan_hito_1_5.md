@@ -302,3 +302,15 @@ adoptada con `config/risk_limits.yaml`:
 
 Fallo del proceso: la versión 3 se ejecutó sin comprobar la escalera contra las bandas. La comprobación queda
 ahora como test permanente.
+
+**Resultado de la versión 4 (ejecución que cuenta, commit 63464d0; 6 ensayos en `fase1_limites`):** se adopta.
+Informe en `docs/calidad/2026-12-03_limites_v4.md`.
+
+- **Peor probabilidad de superar el −25 %:** 1,89 % → 0,02 %.
+- **McNemar:** 132 trayectorias salvadas y ninguna perdida.
+- **Validación cruzada:** la peor mitad pasa del 3,00 % al 0,01 %.
+- **Coste:** 0,08 %.
+- **Sintético:** del −26,2 % al −21,7 %.
+
+**La regla vigente es la versión 4.** El caso «sin regla» difiere en décimas de la versión 3 porque entre ambas
+entró la ingesta diaria de tipos (12:30 UTC), y el sistema point-in-time la usa.

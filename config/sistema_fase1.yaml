@@ -28,7 +28,7 @@ operativa:                                # hito 1.4 rev. 2 (docs/calidad/2026-1
 
 riesgo:
   caida_maxima: 0.25                      # risk_limits.yaml drawdown.max_drawdown
-  regla_supervivencia:                    # hito 1.5b, preregistro v4 (pendiente de su ejecución que cuenta)
+  regla_supervivencia:                    # hito 1.5b, adoptada con el preregistro v4 (docs/calidad/2026-12-03_limites_v4.md)
     horizonte_meses: 36
     escalera:
       renta_variable: [0.30, 0.25, 0.20, 0.15, 0.10, 0.05, 0.0]
