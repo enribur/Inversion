@@ -1,103 +1,103 @@
-# Plan del hito 1.4: tu forma de invertir (revisión 1, pendiente de aprobación)
+# Plan del hito 1.4: tu forma de invertir (revisión 2, pendiente de aprobación)
 
-**Punto de partida.** El perfil es el moderado, con la mezcla 30 % renta variable / 35 % bonos / 15 % oro / 20 % liquidez (`docs/calidad/2026-12-03_asignacion_rev3.md`). Lo decidiste el 2026-12-03 de forma provisional. La mezcla **no se toca** en este hito. Aquí se decide **cómo** se compra y se mantiene, y se vuelve a comprobar que esa forma de comprar sigue cumpliendo el −25 %. Es lo que el hito 1.3 dejó pendiente (su §3).
+**Punto de partida.** El perfil es el moderado, con la mezcla 30 % renta variable / 35 % bonos / 15 % oro / 20 % liquidez (`docs/calidad/2026-12-03_asignacion_rev3.md`), decidida por ti de forma provisional el 2026-12-03. Los pesos **no se tocan** en este hito. Se decide **cómo** se compra y se mantiene, **con qué instrumentos reales**, y se vuelve a comprobar que todo eso sigue cumpliendo el −25 %.
 
-**Por qué importa más que la mezcla.** Con 250 € al mes, cada orden de IBKR (tarifa fija) cuesta como mínimo 3 €, un 1,2 % de la compra. La diferencia de patrimonio entre las mezclas razonables del 1.3 fue del 1-3 % a 10 años. Las decisiones operativas mueven cifras parecidas o mayores.
+**Principio de validación (tu petición: «la mejor solución, la validada»).** Toda regla que influya en la decisión debe reproducirla el **motor diario**, que es el código independiente con precios reales que ejecutará el paper trading. La forma de validarla es la del hito 1.2: diferencia de CAGR < 0,25 pp y de caída máxima < 2 pp. Lo que el motor no pueda reproducir con datos reales se presenta como información y no se adopta. Implementar las reglas en el motor no es un sobrecoste: se necesitan igualmente para la Fase 2 en adelante.
 
-## 1. Qué se decide
+## 1. Fallos encontrados al revisar la revisión 1
 
-| # | Decisión | Opciones que se simulan |
+| # | Fallo | Gravedad | Arreglo |
+|---|---|---|---|
+| 1 | **El oro de la cartera (4GLD, Xetra-Gold) no se puede comprar en España.** No tiene KID en español y la CNMV pidió a los intermediarios que dejen de venderlo a particulares ([OCU, 2024-10](https://www.ocu.org/inversiones/invertir/etf/articulos/2024/10/xetra-gold-etc-fondo-vetado)). | Alta | Cambiar a un ETC de oro físico con KID en español (§2), cargar su historia y validar en el motor con él. Comprobar el KID en español de los otros tres instrumentos. |
+| 2 | **La venta por tope del simulador nunca se validó.** El motor no la tiene, y las validaciones del 1.2 y de los recorridos se hicieron con los topes desactivados. En la mezcla elegida (el oro en su tope) le cuesta unos 150 € de patrimonio mediano a 10 años, un 0,4 % (comprobación de depuración, 2026-12-03). | Media | Añadir al motor la misma regla de topes (por clase y de grupo), que el Risk Engine necesita de todos modos, y validar el simulador con la mezcla moderada real de 2010 a 2026. |
+| 3 | **La regla de tope genera ventas diminutas** (por ejemplo, 15,1 % → 15 %) que pagan 3 € de comisión mínima. | Media | Se mide. Si el coste supera el umbral (§6), te propongo opciones. Cualquier tolerancia sobre el tope toca `config/risk_limits.yaml` y exige tu confirmación. |
+| 4 | **Dije que el ETF monetario «paga comisión en cada compra».** Con la política de una sola orden por aportación, el monetario sustituye a otra compra: no añade órdenes. | Baja | Corregido: el coste extra es solo el spread y el TER. |
+| 5 | **Proponía revisar las ventas por banda y por tope solo en los meses de compra.** Eso retrasa el control del riesgo. | Media | Las ventas se revisan cada mes. Solo las compras esperan. |
+| 6 | **El umbral de 600 € era arbitrario,** y la compra cada N meses no existía en el motor. | Media | El motor ya tiene `min_order_eur` (por debajo, acumula liquidez): es la regla del umbral, y se puede validar. Rejilla de umbrales 0 (mensual), 500, 750, 1.000 y 1.500 €, con las dos tarifas. Cálculo previo: con 3 € por orden, el óptimo está en torno a 750-1.000 €; con la escalonada, en compras más frecuentes. |
+| 7 | **El umbral del 0,3 % contradecía la precisión validada** (0,25 pp/año de CAGR en el 1.2, que a 10 años es más que el 0,3 % del patrimonio). | Media | Validación diferencial: el motor debe reproducir la **diferencia** entre variantes en 2010-2026. El umbral será el mayor entre el 0,3 % y dos veces el error diferencial medido, fijado antes de comparar. |
+| 8 | **Tarifa escalonada mal modelada.** El mínimo de 1,25 € sí está en la [página de IBKR Ireland](https://www.interactivebrokers.ie/en/pricing/commissions-stocks-europe.php). Además hay tasas de bolsa de unos 0,15-0,20 € por orden en Xetra ([fuente secundaria](https://www.eupersonalfinance.eu/articles/ibkr-tiered-vs-fixed)), que el modelo trata como un porcentaje. Para Madrid, nuestra configuración dice que no existe tarifa escalonada y una fuente secundaria dice que sí. | Media | Modelar la tasa fija por orden, verificar Madrid y convertir la tarifa en una **decisión tuya** (es un ajuste de la cuenta): 3 € frente a unos 1,45 € por orden es probablemente la palanca más barata. |
+| 9 | **Fondos: faltaba la comisión de custodia de la plataforma** y la pregunta de si existe un fondo indexado del IBEX. | Baja | Añadido a los datos que se buscan (§4). |
+| 10 | **«La liquidez mínima es efectivo» lo presenté como regla de CLAUDE.md.** Es interpretación mía: CLAUDE.md solo dice «liquidez mínima configurable siempre». | Baja | Lo mantengo como supuesto prudente y declarado. Puedes cambiarlo. |
+
+**Comprobado y correcto:**
+- IBKR no paga intereses por los primeros 10.000 € de efectivo y paga el índice de referencia menos 0,5 % por encima. Con un patrimonio inferior a 100.000 € el tipo es menor, pero la fórmula exacta no está publicada; nuestra prorrata no está verificada, así que hay sensibilidad ([IBKR](https://www.interactivebrokers.ie/en/index.php?f=1595)).
+- El ETF monetario de referencia (Xtrackers EUR Overnight Rate Swap, XEON, LU0290358497) acumula, sigue el €STR + 8,5 pb y tiene un TER del 0,10 % ([Deutsche Börse](https://live.deutsche-boerse.com/en/etf/xtrackers-ii-eur-overnight-rate-swap-ucits-etf-1c)).
+- No hay fondos UCITS de oro físico: las normas UCITS no permiten concentrarse en una sola materia prima. El oro solo es posible con un ETC ([Invesco](https://www.invesco.com/es/es/productos-de-inversion/etfs/por-que-invertir-en-oro.html)).
+
+## 2. Instrumentos (dato previo a todo lo demás)
+
+| Clase | Hoy | Problema | Candidatos (sin elegir hasta tener los datos) |
+|---|---|---|---|
+| Oro | 4GLD (Xetra-Gold), coste ≈ 0,30 % | Sin KID en español | Invesco Physical Gold (IE00B579F325, TER 0,12 %), WisdomTree Physical Swiss Gold (JE00B588CD74, TER 0,15 %), según OCU. Hay que verificar el KID en español a fecha de hoy, la cotización en EUR en Xetra y la historia de precios |
+| Liquidez por encima del mínimo | Efectivo en IBKR (0 % por debajo de 10.000 €) | No rinde | XEON (TER 0,10 %) |
+| Renta variable, bonos, España | EUNL, SXRP, LYXIB | Falta comprobar su KID en español | Los mismos, si lo tienen |
+
+**Regla:** un instrumento sin KID en español verificado no entra en el sistema.
+
+## 3. Qué se decide
+
+| # | Decisión | Opciones |
 |---|---|---|
-| A | Frecuencia de compra | Cada mes (como ahora); cada 2 meses; cada 3 meses; o comprar cuando lo invertible llegue a 600 € |
-| B | Dónde está la liquidez por encima del mínimo | En efectivo en IBKR (como ahora); o en un ETF monetario (€STR) |
-| C | ETFs en IBKR o fondos indexados traspasables (decisión 6 del plan de la fase) | Los dos, si apruebas incluir los fondos (§5) |
-| D | Venta del oro por su tope | Medir cuánto cuesta; las opciones se presentan con el resultado (§6) |
-| E | España (3 % de la cartera) | Información para tu decisión trimestral: coste de mantenerla con este patrimonio |
+| A | Tarifa de IBKR | Fija (3 €) o escalonada (≈ 1,25 € + tasas). La eliges tú con el resultado |
+| B | Cuándo comprar | Umbral de compra de 0, 500, 750, 1.000 o 1.500 € (`min_order_eur` del motor) |
+| C | Liquidez por encima del 5 % | Efectivo en IBKR o ETF monetario |
+| D | Ventas por tope | Se miden; opciones solo si cuestan más que el umbral |
+| E | ETFs o fondos traspasables | Con tu permiso: fondos para renta variable y bonos, y el oro como ETC en IBKR (dos plataformas). No se pueden validar en el motor sin historias de valor liquidativo, así que son información salvo que se consigan esos datos |
+| F | España | Información para tu decisión trimestral: coste de mantener un 3 % con este patrimonio |
 
-**Fuera de este hito:**
-- **Comparar 2 ETFs.** Quitar el oro o los bonos cambiaría la mezcla del 1.3 y anularía sus comprobaciones. Se compara 4 frente a 3, y solo como información (E).
-- **La mezcla y los límites.** No cambian.
+## 4. Datos que hay que conseguir (públicos, sin ningún dato tuyo)
 
-## 2. Hallazgos que justifican B y D (comprobados en el código)
+1. KID en español y cotización en EUR de los candidatos de oro, de XEON y de los tres ETFs actuales: emisor, CNMV y la lista de productos de IBKR.
+2. Historia diaria de precios del ETC de oro elegido y de XEON, del mismo proveedor que el resto, con fecha de conocimiento (`known_at`).
+3. Tarifa escalonada: tasas de Xetra por orden y si existe en Madrid (IBKR).
+4. Fondos traspasables, si se aprueban: TER, custodia de la plataforma, mínimos, si hay fondo del IBEX y si hay historias de valor liquidativo.
 
-- **La liquidez no rinde.** IBKR no paga intereses por los primeros 10.000 € de efectivo, y por encima prorratea hasta los 100.000 € de patrimonio (`config/costes.yaml`; regla aún no verificada en su web). Tu 20 % de liquidez no rendirá nada durante años. Con el €STR al 2,44 %, eso supone unas décimas de rentabilidad al año sobre toda la cartera. Un ETF monetario rinde aproximadamente el €STR menos sus gastos, pero cada compra paga comisión. El mínimo del 5 % se queda siempre en efectivo: la liquidez mínima de CLAUDE.md es efectivo, no un fondo.
-- **El oro se vende por cualquier exceso.** La regla vende cualquier clase que pase su límite exterior, sin margen, y vuelve a su objetivo. Con el oro al 15 %, igual a su límite, cualquier subida del oro provoca una venta: una orden más (3 € mínimo), IRPF y una compra de renta variable. En el sintético añadió 1,4 puntos de caída.
+Todo va a `config/costes.yaml` con `verificado` y la fecha de consulta. Sin dato verificado, la opción no se adopta.
 
-## 3. Cambios en el simulador (con tests de casos a mano)
+## 5. Cambios en el código (con tests de casos a mano)
 
-1. **Frecuencia.** Las aportaciones se acumulan como liquidez y se compra solo en los meses que toca, o cuando se supera el umbral. Las ventas por banda o por tope se revisan en los mismos meses. **Test de regresión:** con frecuencia mensual, resultados idénticos a los del 1.3.
-2. **Clase monetaria.** Su rentabilidad declarada es el €STR menos sus gastos, sin volatilidad propia; con recorrido diario lineal, sin forma propia. Recibe la liquidez por encima del mínimo y paga comisión y spread como cualquier ETF.
-3. **Modo fondos** (si se aprueba §5):
-   - sin comisión por compra ni spread;
-   - gastos anuales propios de cada fondo;
-   - los traspasos no tributan: el coste fiscal pasa al fondo de destino, y el IRPF latente final se calcula sobre la plusvalía total;
-   - sin retención anual por los dividendos españoles, porque el fondo acumula.
-   - Las clases sin fondo traspasable siguen como ETF o ETC en IBKR.
-4. **Contador de ventas por tope** y de su coste (comisión, spread e IRPF), por trayectoria.
-5. **Test de no-lookahead.** Ninguna variable nueva usa datos posteriores a la fecha de decisión. Las rentabilidades declaradas siguen viniendo de los tipos conocidos en `as_of`.
+- **Motor:**
+  - venta por tope de clase y de grupo, igual que en el simulador (con test de equivalencia);
+  - tasa fija por orden en la tarifa;
+  - clase monetaria con precio real (XEON).
+- **Simulador:**
+  - umbral de compra idéntico a `min_order_eur`, con las ventas revisadas cada mes;
+  - clase monetaria;
+  - contador de ventas por tope y de su coste.
+- **Regresión:** con umbral 0, tope desactivado y los instrumentos de antes, resultados idénticos a los del 1.3.
+- **No-lookahead** de las variables nuevas, incluida la historia del nuevo ETC (`known_at`).
 
-**Validación.** La frecuencia mensual reproduce exactamente el 1.3. La comisión mínima ya está validada frente al motor diario (hito 1.2). La compra cada N meses y la clase monetaria se validan con casos a mano. El motor diario no tiene esas políticas, y añadirlas solo para validar sería desproporcionado.
+## 6. Validación (antes de comparar nada)
 
-## 4. Datos que hay que conseguir (sin ellos, el sistema se abstiene)
+1. **Simulador frente a motor con la mezcla moderada real** (2010-10 a 2026-11, nuevos instrumentos, topes activados): diferencia de CAGR < 0,25 pp y de caída diaria < 2 pp. Si falla, paro y te lo cuento.
+2. **Validación diferencial.** Para 3 o 4 variantes representativas (umbral 0 frente a 1.000 €, efectivo frente a monetario, fija frente a escalonada), la diferencia de CAGR entre variantes en el simulador frente a la del motor. El error medido fija el umbral de adopción (fallo 7).
+3. **Sensibilidades de lo no verificado:** prorrata de intereses, tasas de la escalonada, spread del ETC nuevo.
 
-| Dato | Fuente | Si no se puede verificar |
-|---|---|---|
-| ETF monetario €STR (gastos, spread, si acumula, bolsa) | Ficha oficial del emisor y su documento de datos fundamentales (KID) | B queda como hipótesis y no se adopta |
-| Fondos indexados traspasables: renta variable global, bonos euro 3-7 años (gastos, plataforma, mínimos) | Fichas oficiales y CNMV | C queda como hipótesis y no se adopta |
-| ¿Hay oro físico en fondo traspasable? | CNMV | Se supone que no: el oro sigue en IBKR (dos plataformas) |
-| Tarifa escalonada de IBKR (1,25 €, sin verificar) | Web de IBKR | Solo sensibilidad, como ahora |
+## 7. Preregistro y elección
 
-Datos públicos, sin ningún dato tuyo en las consultas. Se guardan en `config/costes.yaml` con `verificado: true/false` y la fecha de consulta.
+- **Familia `fase1_operativa`** (`seleccion: true`) y `config/preregistro_1_4.yaml`, en un commit anterior al primer ensayo, después de la validación del §6.
+- **Variantes:** tarifa (2) × umbral (5) × liquidez (2) = 20.
+- **Condiciones** (costes definitivos, comisión mínima incluida):
+  - probabilidad de superar el −25 % ≤ 5 % en el peor de los cuatro casos;
+  - crisis reales dentro del límite;
+  - sintético publicado con la regla de reserva.
+- **Elección:** el mayor patrimonio mediano neto de IRPF latente en las tres primas.
+  - Si no supera a la opción actual (mensual, efectivo en IBKR, tarifa fija) por el umbral validado, se queda la actual.
+  - La tarifa la decides tú viendo el resultado, porque es un ajuste de tu cuenta.
+- **Recomprobación** de la mezcla moderada con todo lo elegido. Si incumple el −25 %, se declara y te lo planteo (plan 1.3, §3).
 
-## 5. Fondos traspasables: necesito tu permiso para incluirlos
-
-Chocan con la decisión de diseño «IBKR solo con ETFs».
-
-**A favor:**
-- sin comisión por compra, con importes fraccionados;
-- rebalancear entre fondos no tributa.
-
-**En contra:**
-- la ejecución no se puede automatizar, porque las plataformas de fondos no tienen API y la Fase 5 ejecuta por la de IBKR;
-- harían falta dos plataformas, porque el oro no tiene fondo físico traspasable conocido;
-- los gastos de algunos fondos son algo mayores.
-
-**Propuesta:** simularlos como alternativa que compite. Si ganan, la decisión sigue siendo tuya, porque pesan cosas que el simulador no mide (automatización, dos plataformas).
-
-## 6. Preregistro y regla de elección
-
-- **Familia `fase1_operativa`** (`seleccion: true`), declarada en `config/familias.yaml` con `config/preregistro_1_4.yaml`, en un commit anterior al primer ensayo.
-- **Variantes:** A (4) × B (2) × C (1 o 2) = de 8 a 16. Mismos datos, mismas rentabilidades declaradas (primas del 2 %, 3,5 % y 5 %), mismas semillas, 10.000 trayectorias × 120 meses, números aleatorios comunes.
-- **Restricción de riesgo, ahora con los costes definitivos**, comisión mínima incluida:
-  - probabilidad de superar el −25 % ≤ 5 % en el peor de los cuatro casos (bloques × submuestras);
-  - las crisis reales dentro del límite.
-  - El sintético se publica, con la regla de reserva del 1.3.
-- **Elección:** el mayor patrimonio mediano neto de IRPF latente entre las variantes que cumplen, en las tres primas.
-  - Si la mejor supera a la actual (mensual, efectivo en IBKR, ETFs) por **menos del 0,3 %**, se queda la actual, que es más simple.
-  - **Por qué el 0,3 % y no el 1,3 % del 1.3.** Aquí las diferencias son sobre todo costes deterministas, que el simulador calcula igual que el motor (validado). Las trayectorias son las mismas para todas las variantes, así que el ruido de la comparación es pequeño. El 1,3 % medía otra cosa: el error del simulador al comparar mezclas con riesgos distintos.
-- **D (tope del oro):** se publica cuántas ventas provoca, su coste y su efecto en el riesgo. Si el coste supera el 0,3 % del patrimonio, te propongo las opciones antes de cambiar nada. Las dos posibles son bajar el objetivo del oro, que exige volver a comprobar la mezcla, o un margen de tolerancia en el tope, que exige tu confirmación porque toca `config/risk_limits.yaml`.
-- **Recomprobación.** La forma de comprar elegida se aplica a la mezcla moderada. Si incumple el −25 %, se declara y te lo planteo (plan 1.3, §3).
-
-## 7. Riesgos y sesgos
+## 8. Riesgos y sesgos
 
 | Riesgo | Cómo se trata |
 |---|---|
-| Elegir la frecuencia por ruido | Números aleatorios comunes, umbral del 0,3 % y preferencia por la opción actual |
-| Datos de fondos o del monetario inventados o desfasados | Solo fuentes oficiales con fecha; sin datos, abstención |
-| Comprar cada 3 meses deja el dinero parado | Se mide: la liquidez acumulada no rinde por debajo de 10.000 € |
-| Los fondos ganan por un supuesto fiscal | Los supuestos se escriben y se prueban con un caso a mano (traspaso sin IRPF y coste fiscal heredado) |
-| La regla de los 10.000 € de IBKR no está verificada | Sensibilidad con la liquidez remunerada desde el primer euro |
-
-## 8. Tests
-
-- Casos a mano: compra bimestral y trimestral, umbral de 600 €, clase monetaria, traspaso sin IRPF con coste heredado, contador de ventas por tope.
-- Regresión: con frecuencia mensual, igual que el 1.3.
-- No-lookahead de las variables nuevas.
-- Guardia del preregistro: el script se niega a ejecutar sin él en git.
-- Regla de elección con casos inventados, incluido el umbral del 0,3 %.
+| Elegir por ruido | Mismas trayectorias para todas las variantes, umbral validado y preferencia por la opción actual |
+| Datos de fondos, ETCs o tarifas desfasados | Fuentes oficiales con fecha y KID en español verificado; sin datos, abstención |
+| El ETC nuevo tiene menos historia que 4GLD | La rentabilidad de la clase sigue siendo el oro al contado (desde 1971); el instrumento solo cambia costes y recorridos recientes. Se declara el periodo con el ETC real |
+| Comprar con menos frecuencia deja dinero parado | Se mide; con el monetario rinde |
+| Optimizar la mezcla con los costes nuevos | Fuera de este hito. Si los costes cambian mucho la clasificación del 1.3, te lo planteo como revisión declarada |
 
 ## 9. Lo que necesito que decidas
 
-1. ¿Apruebas este plan?
-2. ¿Incluyo los fondos traspasables como alternativa que compite (§5)? Recomiendo que sí: la decisión final seguiría siendo tuya.
-3. ¿Busco ya los datos públicos del §4 (ETF monetario, fondos, oro en fondo, tarifa escalonada)? Recomiendo que sí: sin ellos B y C no se pueden adoptar.
+1. ¿Apruebas este plan (revisión 2)?
+2. ¿Incluyo los fondos traspasables como información (no validables en el motor salvo que haya historias de valor liquidativo)?
+3. ¿Busco los datos del §4? Sin ellos no se puede avanzar: el oro actual no es comprable.
