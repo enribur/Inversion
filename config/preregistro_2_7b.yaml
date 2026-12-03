@@ -1,0 +1,27 @@
+# Preregistro: las compras no pasan el máximo de su clase (hito 2.7, segunda corrección).
+# Escrito ANTES de medir (titular, 2026-12-03: «Sí, A y B»).
+version: 1
+motivo: >-
+  Segunda ejecución de la puerta (docs/calidad/2026-12-03_puerta_fase2.md): 2 violaciones del peso real. En la del
+  arranque 2013-02, una compra de oro con límite no se ejecutó en enero de 2015 (el oro subió más de un 1 % en las
+  5 sesiones); en marzo la política metió toda la caja invertible en el oro y lo dejaba en el 23 % (> 15 % + 7,5),
+  el verificador vetó el lote y la cartera quedó descompensada. La política de compras no impide que una compra
+  lleve su clase por encima de su máximo; el motor nunca llegó a ello en la historia (0 casos en 75 arranques),
+  pero la operación real, con órdenes limitadas que a veces no se ejecutan, sí.
+cambio:
+  compras: "cada compra se recorta para que su clase no pase su máximo de risk_limits.yaml (oro 15 %, bonos 60 %,
+    renta variable 50 % como grupo; España ya lo hace con el preregistro 2.7); si lo que cabe no llega a la compra
+    mínima, la compra va a la siguiente clase más rezagada"
+  donde: [motor (backtest.orders.make_orders), simulador (simulation.policy.simulate)]
+  parametros_nuevos: ninguno
+medida: "la del preregistro 2.7: motor (periodo completo y 75 arranques) y simulador, frente al sistema actual
+  (con la corrección de España); además, compras del motor que pasan el máximo + la banda (se espera 0)"
+adopcion: "la del preregistro 2.7: coste ≤ 0,53 % en el motor y en el simulador y la peor probabilidad no sube más
+  de 0,1 pp; si no, decide el titular"
+correccion_de_la_medida_de_la_puerta: >-
+  Declarada (titular, «B»): el peso real se comprueba cuando terminan las órdenes del plan mensual (todas
+  ejecutadas, o al caducar a las 5 sesiones), no en la sesión siguiente al plan. Con órdenes GTD el reequilibrio
+  termina entonces; antes se medía antes de la ejecución (arranque 2015-10 de la segunda ejecución). Se decide
+  después de ver la segunda ejecución y así se publica.
+despues: "se repite la puerta (tercera ejecución); se publican las tres"
+dsr: "no aplica: una sola corrección; fase2_implementacion"
