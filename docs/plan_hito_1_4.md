@@ -1,4 +1,4 @@
-# Plan del hito 1.4: tu forma de invertir (revisión 2, pendiente de aprobación)
+# Plan del hito 1.4: tu forma de invertir (revisión 2, aprobada; ejecutado el 2026-12-03)
 
 **Punto de partida.** El perfil es el moderado, con la mezcla 30 % renta variable / 35 % bonos / 15 % oro / 20 % liquidez (`docs/calidad/2026-12-03_asignacion_rev3.md`), decidida por ti de forma provisional el 2026-12-03. Los pesos **no se tocan** en este hito. Se decide **cómo** se compra y se mantiene, **con qué instrumentos reales**, y se vuelve a comprobar que todo eso sigue cumpliendo el −25 %.
 
@@ -113,3 +113,10 @@ Todo va a `config/costes.yaml` con `verificado` y la fecha de consulta. Sin dato
 1. ¿Apruebas este plan (revisión 2)?
 2. ¿Incluyo los fondos traspasables como información (no validables en el motor salvo que haya historias de valor liquidativo)?
 3. ¿Busco los datos del §4? Sin ellos no se puede avanzar: el oro actual no es comprable.
+
+## 10. Resultado (2026-12-03)
+
+- Validaciones: límites (`docs/calidad/2026-12-03_validacion_topes.md` y `_validacion_topes_8psg.md`), diferencial con 75 ventanas (`_validacion_diferencial_ventanas.md`; umbral de adopción 0,53 %).
+- Ensayos: `docs/calidad/2026-12-03_operativa.md` (20 ensayos, familia `fase1_operativa`).
+- **Decisión del titular:** umbral de compra de 500 € + 15 % en XEON (la elegida por la regla) y tarifa fija. Recogida en `docs/plan_fase1.md`, decisión 10.
+- Pendiente antes de dinero real: KID en español de los cinco instrumentos en IBKR. Fondos traspasables: no evaluados (faltan historias de valor liquidativo); siguen como información pendiente.
