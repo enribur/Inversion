@@ -27,7 +27,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 import sqlalchemy as sa
@@ -122,11 +122,17 @@ def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent
     bróker y la del libro (una aportación posterior al corte no se invierte hasta el plan
     siguiente, como en el motor), menos el IRPF reservado, más las ventas al límite y menos las
     compras ya enviadas y aún sin ejecutar. Una orden ya registrada conserva los títulos con que se
-    envió (la referencia es la misma)."""
+    envió (la referencia es la misma); una vetada se recalcula."""
     rules = load_rules()
     for o in orders:
-        if status.get(o["ref"]) is not None and (rec := _recorded(conn, account, o["ref"])):
-            o["qty"] = float(rec["qty"])
+        # Solo las que salieron (o pudieron salir) al bróker conservan sus títulos; una vetada se
+        # recalcula con el precio de hoy.
+        if status.get(o["ref"]) in ("enviando", "enviada", "rechazada") and (
+            rec := _recorded(conn, account, o["ref"])
+        ):
+            o["qty"] = float(rec["qty"])  # lo que se envió: títulos, límite y plazo
+            o["limit_eur"] = float(rec["limit_eur"])
+            o["good_till"] = str(rec.get("good_till", o["good_till"]))
     keep = tax_reserve(state, events, day, tax_cfg)
     avail = min(broker_cash, state.cash) - keep
     for o in orders:
@@ -211,13 +217,18 @@ def submit_plan(
                   if d <= prev_session and market.valid_bar(iid, d) is not None][-6:]  # fmt: skip
         closes[system.instruments[c]] = [[str(d), p] for d, p in series]
     status = _status(conn, account)
+    # Orden válida hasta la quinta sesión tras el plan (GTD), con el límite fijo: como el motor, que
+    # retiene la orden hasta 5 sesiones. Sin ejecutar en ese plazo, caduca.
+    ahead = market.sessions(plan["day"], plan["day"] + timedelta(days=30))
+    good_till = ahead[min(cfg.retry_sessions, len(ahead) - 1)]
     orders = []
     for o in plan["orders"]:
         sym = symbol[int(o["instrument_id"])]
         last = closes[sym][-1][1] if closes.get(sym) else 0.0
         limit = round(last * (1 + cfg.limit_price * int(o["side"])), 2)
         orders.append({"ref": o["order_ref"], "symbol": sym, "side": int(o["side"]),
-                       "qty": float(o["qty"]), "limit_eur": limit})  # fmt: skip
+                       "qty": float(o["qty"]), "limit_eur": limit,
+                       "good_till": str(good_till)})  # fmt: skip
     if fz is not None:  # congelado sin riesgo nuevo: solo ventas y compras de liquidez
         liquid = {s for c, s in system.instruments.items()
                   if system.limit_class[c].value == "liquidez"}  # fmt: skip
@@ -243,7 +254,8 @@ def submit_plan(
                 status[o["ref"]] = found.status
     sent = [r for r, st in status.items() if st in ("enviada", "rechazada")]
     filled = {e.ref for e in events}  # las ejecuciones entran en el libro con la referencia
-    pending = [r for r in sent if status[r] == "enviada" and r not in filled]
+    live = str(day) <= str(good_till)  # todas las del plan comparten plazo
+    pending = [r for r in sent if status[r] == "enviada" and r not in filled and live]
     _size_to_limit(orders, status, sent, pending, conn, account, snap.cash, state, events,
                    prev_session, tax_cfg, out)  # fmt: skip
     orders = [o for o in orders if o["qty"] > 0 or o["ref"] in sent]

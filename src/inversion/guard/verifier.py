@@ -45,6 +45,7 @@ class Rules:
     tolerance: float
     discrepancy: float
     max_close_age_days: int
+    min_order: float  # compra mínima: con tolerancia, umbral del peso real tras la compra
 
 
 def load_rules(directory: Path = CONFIG) -> Rules:
@@ -68,6 +69,7 @@ def load_rules(directory: Path = CONFIG) -> Rules:
         tolerance=float(op["tolerancia_peso_real"]),
         discrepancy=float(op["discrepancia_maxima"]),
         max_close_age_days=int(op["antiguedad_maxima_cierre_dias"]),
+        min_order=float(sis["operativa"]["umbral_compra_eur"]),
     )
 
 
@@ -158,14 +160,18 @@ def verify(payload: dict[str, Any], rules: Rules) -> Verdict:
             reasons.append(f"{tag}: lado {side} o títulos {qty} no válidos (enteros > 0)")
             continue
         ref = last[sym]
-        if abs(limit / ref - 1) > rules.collar + 1e-12:
+        new = o["ref"] not in sent  # una ya enviada (GTD) conserva su límite: no se revisa
+        if new and abs(limit / ref - 1) > rules.collar + 1e-12:
             reasons.append(
                 f"{tag}: límite {limit} fuera del collar de ±{rules.collar:.0%} sobre {ref}"
             )
-        if (side > 0 and limit < ref * (1 - rules.collar)) or limit <= 0:
+        if new and ((side > 0 and limit < ref * (1 - rules.collar)) or limit <= 0):
             reasons.append(f"{tag}: límite no válido")
         value = qty * limit
-        if value > cap + 1e-9:
+        # Tope en euros solo en las VENTAS (un error de dedo que vacía una clase). Las compras las
+        # limita la caja y el control de pesos: en el arranque el sistema validado compra órdenes
+        # de hasta el 92 % del patrimonio (1.990 € en 2010-12), y un tope las vetaba en cadena.
+        if new and side < 0 and value > cap + 1e-9:
             reasons.append(f"{tag}: {value:.2f} € supera el tope por orden de {cap:.2f} €")
         if side < 0:
             if qty > after.get(sym, 0.0) + 1e-9:
@@ -178,7 +184,8 @@ def verify(payload: dict[str, Any], rules: Rules) -> Verdict:
                 reasons.append(f"{tag}: necesita {need:.2f} € con {cash_after:.2f} € de caja")
             after[sym] = after.get(sym, 0.0) + qty
             cash_after -= need
-    reasons += _weights(pos, cash, last, rules, bool(payload["emergency"]), simulate)  # fmt: skip
+    reasons += _weights(pos, after, cash, cash_after, last, rules, bool(payload["emergency"]),
+                        simulate)  # fmt: skip
     ok = not reasons
     return Verdict(ok, [str(o["ref"]) for o in todo] if ok else [], skipped, reasons)
 
@@ -188,54 +195,70 @@ def cost_of(value: float, rules: Rules) -> float:
     return max(rules.cost_eur, rules.cost_fraction * value)
 
 
-def _weights(before: dict[str, float], cash0: float, last: dict[str, float], rules: Rules,
-             emergency: bool, orders: list[dict[str, Any]]) -> list[str]:  # fmt: skip
-    """Pesos ANTES de cada orden (no después): con 100 € de inicio y compras enteras de 500 € a una
-    sola clase, el peso tras una compra del arranque sale de banda por construcción, y vetarla
-    bloquearía el sistema validado (lo destapó el gemelo: 7 de 43 planes de 2020-2026). Lo que se
-    caza es un error del motor:
-    - comprar una clase que YA estaba por encima de su máximo + tolerancia (o España por encima de
-      la suya dentro de la renta variable);
-    - vender una clase que YA estaba por debajo de su mínimo − tolerancia (en emergencia, con los
-      límites de emergencia);
-    - vender liquidez dejándola por debajo del mínimo."""
-    nav = cash0 + sum(v * last[s] for s, v in before.items())
-    if nav <= 0:
-        return []
-    w: dict[str, float] = {"liquidez": cash0 / nav}
-    for s, v in before.items():
+def _class_weights(pos: dict[str, float], cash: float, last: dict[str, float],
+                   rules: Rules) -> tuple[dict[str, float], float, float]:  # fmt: skip
+    """(peso por clase de límites, patrimonio, peso de España dentro de la renta variable)."""
+    nav = cash + sum(v * last[s] for s, v in pos.items())
+    w: dict[str, float] = {"liquidez": cash / nav if nav > 0 else 0.0}
+    spain = 0.0
+    for s, v in pos.items():
         lc = rules.limit_class[rules.instruments[s]]
         w[lc] = w.get(lc, 0.0) + v * last[s] / nav
+        if rules.instruments[s] == "es":
+            spain += v * last[s] / nav
     eq = w.get("renta_variable", 0.0)
-    spain = sum(v * last[s] for s, v in before.items() if rules.instruments[s] == "es") / nav
+    return w, nav, (spain / eq if eq > 0 else 0.0)
+
+
+def _weights(before: dict[str, float], after: dict[str, float], cash0: float, cash1: float,
+             last: dict[str, float], rules: Rules, emergency: bool,
+             orders: list[dict[str, Any]]) -> list[str]:  # fmt: skip
+    """Control de pesos por clase de límites, con la tolerancia validada:
+    - ANTES de cada orden (siempre): no se compra una clase que ya está por encima de su máximo
+      (ni España por encima del suyo), no se vende una que ya está por debajo de su mínimo;
+    - DESPUÉS del lote: ninguna venta deja su clase por debajo del mínimo (en emergencia, el de
+      emergencia), ni la liquidez por debajo de la mínima; ninguna compra deja su clase por encima
+      del máximo ni España por encima del suyo, pero solo desde que el patrimonio alcanza la compra
+      mínima / tolerancia (≈ 6.667 €). Por debajo, una sola compra entera mueve el peso más que la
+      tolerancia y el control posterior vetaba el sistema validado (7 de 43 planes reales); es la
+      misma desviación declarada para la puerta (plan_fase2.md)."""
+    w0, nav0, spain0 = _class_weights(before, cash0, last, rules)
+    if nav0 <= 0:
+        return []
+    w1, _nav1, spain1 = _class_weights({s: q for s, q in after.items() if q > 1e-12}, cash1, last,
+                                       rules)  # fmt: skip
+    steady = nav0 >= rules.min_order / rules.tolerance
+    tol = rules.tolerance
     out = []
+    sides: dict[str, set[int]] = {}
     for o in orders:
         sym, side = str(o["symbol"]), int(o["side"])
         if sym not in rules.instruments:
             continue
         cls = rules.instruments[sym]
         lc = rules.limit_class[cls]
+        sides.setdefault(lc, set()).add(side)
         lo, hi = rules.bands.get(lc, (0.0, 1.0))
         if emergency and lc == "renta_variable":
             lo = min(lo, rules.emergency_min_equity)
         if emergency and lc == "liquidez":
             hi = max(hi, rules.emergency_max_liquidity)
-        cur = w.get(lc, 0.0)
-        if side > 0 and cur > hi + rules.tolerance + 1e-9:
-            out.append(f"{o['ref']}: compra {lc}, que ya está en {cur:.3f} (máx {hi} + "
-                       f"{rules.tolerance})")  # fmt: skip
-        if side > 0 and cls == "es" and eq > 0 and spain / eq > rules.spain_max + rules.tolerance:
-            out.append(f"{o['ref']}: compra España, que ya es {spain / eq:.3f} de la renta "
-                       f"variable (máx {rules.spain_max})")  # fmt: skip
-        if side < 0 and cur < lo - rules.tolerance - 1e-9:
-            out.append(f"{o['ref']}: vende {lc}, que ya está en {cur:.3f} (mín {lo} − "
-                       f"{rules.tolerance})")  # fmt: skip
-        if side < 0 and lc == "liquidez":
-            left = cur - float(o["qty"]) * last[sym] / nav
-            if left < rules.min_liquidity - 1e-9:
-                out.append(
-                    f"{o['ref']}: vende liquidez hasta {left:.3f} (mín {rules.min_liquidity})"
-                )
+        cur, new = w0.get(lc, 0.0), w1.get(lc, 0.0)
+        if side > 0 and cur > hi + tol + 1e-9:
+            out.append(f"{o['ref']}: compra {lc}, que ya está en {cur:.3f} (máx {hi} + {tol})")
+        if side > 0 and steady and new > hi + tol + 1e-9:
+            out.append(f"{o['ref']}: la compra deja {lc} en {new:.3f} (máx {hi} + {tol})")
+        spain_bad = spain0 > rules.spain_max + tol or (steady and spain1 > rules.spain_max + tol)
+        if side > 0 and cls == "es" and spain_bad:
+            out.append(f"{o['ref']}: España {max(spain0, spain1):.3f} de la renta variable "
+                       f"(máx {rules.spain_max} + {tol})")  # fmt: skip
+        if side < 0 and cur < lo - tol - 1e-9:
+            out.append(f"{o['ref']}: vende {lc}, que ya está en {cur:.3f} (mín {lo} − {tol})")
+        if side < 0 and new < lo - tol - 1e-9:
+            out.append(f"{o['ref']}: la venta deja {lc} en {new:.3f} (mín {lo} − {tol})")
+        if side < 0 and lc == "liquidez" and w1.get("liquidez", 0.0) < rules.min_liquidity - 1e-9:
+            out.append(f"{o['ref']}: vende liquidez hasta {w1.get('liquidez', 0.0):.3f} "
+                       f"(mín {rules.min_liquidity})")  # fmt: skip
     return out
 
 

@@ -47,7 +47,6 @@ def test_each_rule_rejects_with_its_reason() -> None:
         "fuera del universo": buy(sym="TSLA.US"),
         "enteros": buy(qty=2.5),
         "collar": buy(limit=150.0),
-        "tope por orden": buy(sym="XEON.XETRA", qty=60, limit=141.0),
     }
     cases["necesita"] = buy(qty=5)  # 707 € con 600 € de caja
     for word, order in cases.items():
@@ -139,3 +138,24 @@ def test_the_verifier_runs_in_its_own_isolated_process() -> None:
 
 def test_real_weight_tolerance_is_the_validated_band() -> None:
     assert RULES.tolerance == BAND
+
+
+def test_sell_cap_and_post_trade_weight_checks() -> None:
+    """Tope en euros solo en ventas; tras el lote, ninguna venta deja su clase por debajo del
+    mínimo − tolerancia, y (desde ≈ 6.667 €) ninguna compra la deja por encima del máximo +
+    tolerancia."""
+    from dataclasses import replace
+
+    sell = {"ref": "s1", "symbol": "EUNL.XETRA", "side": -1, "qty": 20, "limit_eur": 99.0}
+    tight = replace(RULES, max_eur=1000.0, max_fraction=0.05)
+    v = Vf.verify(payload([sell]), tight)
+    assert not v.ok and any("tope por orden" in r for r in v.reasons), v.reasons
+    # Vender 20 de 27 EUNL deja la renta variable (EUNL + España) en ≈ 10 %: mínimo 30 % − 7,5.
+    v = Vf.verify(payload([sell]), RULES)
+    assert not v.ok and any("la venta deja renta_variable" in r for r in v.reasons), v.reasons
+    # Comprar 12 de oro con 10.560 € de patrimonio lo deja por encima del 15 % + 7,5.
+    p = payload([buy(sym="8PSG.XETRA", qty=8, limit=252.0)])
+    p["account"]["cash"] = p["plan"]["cash"] = 2600.0
+    p["plan"]["nav"] += 2000.0
+    v = Vf.verify(p, RULES)
+    assert not v.ok and any("la compra deja oro" in r for r in v.reasons), v.reasons

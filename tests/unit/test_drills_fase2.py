@@ -295,3 +295,19 @@ def test_buys_are_sized_at_the_limit_price() -> None:
     with _db().begin() as conn:
         _size_to_limit(orders, {}, [], [], conn, A, 500.0, state, [ev], day, TAX, out)
     assert out.adjusted == {"c": (5.0, 4.0)} and orders[0]["qty"] == 4.0
+
+
+def test_unfilled_orders_live_until_their_date_with_the_same_limit(s: Setup) -> None:
+    """Las órdenes son GTD: válidas hasta la quinta sesión tras el plan, con el límite fijo (como el
+    motor retiene las suyas). Si no se ejecutan, al día siguiente no se reenvían ni se recalculan,
+    y siguen contando para la caja sin bloquear el lote."""
+    first = s.submit()
+    assert first.sent
+    sent_orders = [r["order"] for r in s.rows(order_submission) if r["status"] == "enviada"]
+    assert all(o["good_till"] > str(s.today) for o in sent_orders)
+    calls = s.broker.calls
+    nxt = s.days[s.days.index(s.today) + 1]
+    with s.db.begin() as conn:
+        K.heartbeat(conn, A, s.now + timedelta(days=1))
+    again = s.submit(day=nxt, prev=s.today, now=s.now + timedelta(days=1))
+    assert again.blocked is None and not again.sent and s.broker.calls == calls, again

@@ -179,11 +179,20 @@ def _through_broker(conn: sa.Connection, account: str, system: System, ctx: Cont
     out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, day, prev, at, guard,
                       ctx.tax_cfg, separate_process=False)  # fmt: skip
     iid = {s: i for i, s in sym.items()}
-    rows = conn.execute(sa.select(order_submission.c.order).where(
-        order_submission.c.account == account, order_submission.c.day == day,
-        order_submission.c.status == "enviada")).scalars().all()  # fmt: skip
+    # Órdenes vivas: enviadas (último estado), sin ejecutar y dentro de su plazo (GTD). El bróker
+    # las intenta cada sesión hasta que caducan, como el motor retiene las suyas.
+    rows = conn.execute(sa.select(order_submission.c.order_ref, order_submission.c.status,
+                                  order_submission.c.order).where(
+        order_submission.c.account == account).order_by(order_submission.c.id)).all()  # fmt: skip
+    last: dict[str, tuple[str, Any]] = {}
+    for ref, st, o in rows:
+        last[ref] = (st, o if o is not None else last.get(ref, (None, None))[1])
+    filled = {e.ref for e in load(conn, account, decision_as_of(day))}
     sent = [{"order_ref": o["ref"], "instrument_id": iid[o["symbol"]], "side": o["side"],
-             "qty": o["qty"], "limit_eur": o["limit_eur"]} for o in rows]  # fmt: skip
+             "qty": o["qty"], "limit_eur": o["limit_eur"]}
+            for ref, (st, o) in last.items()
+            if st == "enviada" and o is not None and ref not in filled
+            and str(day) <= str(o.get("good_till", day))]  # fmt: skip
     return sent, out
 
 

@@ -337,4 +337,24 @@ no cuenta para el Deflated Sharpe.
   («Adelante», 2026-12-03).
 - **Congelación por pérdida diaria > 4σ:** se mantiene como está preregistrada (opción A, 2026-12-03).
   Coste aceptado: sin revisión del titular en 5 sesiones, se pierde la compra de ese mes.
+- **2.7, prueba corta de la puerta (2026-12-03): tres fallos más del 2.4, corregidos antes de la ejecución que
+  cuenta.** El arranque de 2010-10 por el circuito real se bloqueaba 534 veces, y en diciembre de 2012 la
+  cartera llegó a estar al 81 % en liquidez:
+  - **El tope por orden estaba mal calibrado.** Dije que la mayor orden de 2010-2026 fue de 1.337 €, pero solo
+    lo medí en 2020-2026. En el arranque de 2010 el sistema validado compra hasta 1.990 € de una vez, más del
+    35 % del patrimonio. Vetarlas acumulaba caja, las órdenes siguientes crecían y se vetaban en cadena.
+    Arreglo: **el tope en euros se aplica solo a las ventas.** Las compras las limitan la caja y el control de
+    pesos, que ahora también mira el peso tras el lote: ninguna venta deja su clase por debajo del mínimo
+    menos la tolerancia, y desde ≈ 6.667 € (el mismo umbral declarado para la puerta) ninguna compra la deja
+    por encima del máximo más la tolerancia.
+  - **Las órdenes no tenían plazo.** Una compra enviada que no llegaba a su límite seguía «pendiente» para
+    siempre, con el límite recalculado cada día, y bloqueaba los reintentos por caja. Arreglo: **órdenes GTD**,
+    válidas hasta la quinta sesión tras el plan con el límite fijo, como el motor retiene las suyas 5 sesiones.
+    El gemelo las intenta cada sesión hasta que caducan. El verificador no vuelve a revisar el límite de una
+    orden ya enviada.
+  - **Los reintentos reutilizaban el número de acciones de una orden vetada,** calculado con el precio de otro
+    día. Ahora solo conservan sus títulos las órdenes que salieron al bróker.
+  - Quedan 4 bloqueos en 6 años por huecos de más de 5 días en los cierres de SXRP (2012-2014, datos de
+    origen). Se reintentan en la sesión siguiente y se publican.
+  - Nuevos tests: tope solo en ventas y control tras el lote (verificador) y órdenes GTD (simulacros).
 
