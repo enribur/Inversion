@@ -213,3 +213,53 @@ El repaso del 1.5a encontró cuatro fallos en el §5 aprobado. Ninguno se puede 
 **Expectativa honesta:** hoy el límite estaría lejos (ES 1,9 % frente a un ES* de en torno al 3 % sin caída). Solo
 actuaría en caídas profundas o con volatilidad muy alta, como en marzo de 2020, que es justo cuando vender sale
 más caro. El backtest dirá si compensa; si no compensa, solo quedan los vetos.
+
+## Revisión 4 del 1.5b (2026-12-03, pendiente de aprobación): crítica de la revisión 3
+
+Antes de la ejecución que cuenta, una prueba de humo sin registro (mismo código y preregistro) y tres diagnósticos
+con la historia mensual 1972-2026 (`scripts/diagnosticos/`) muestran que la revisión 3 es mala. **No se ejecuta.**
+
+**Fallos de la revisión 3:**
+
+1. **La palanca es perversa.**
+   - En el 5 % de meses peores de la renta variable, el oro sube de media un +1,0 % y los bonos un +0,9 %.
+   - La peor caída histórica en 36 meses del moderado es del 11,6 %. Con el oro pasado a monetario sube al 14,2 %.
+   - Vender oro cuando sube el riesgo deja la cartera menos preparada para una crisis real.
+2. **Dentro de las bandas no hay palanca útil.** El moderado ya es casi la mezcla más resistente de su banda. La mejor
+   alternativa gana 0,8 puntos y la óptima de 2000-2026 empeora fuera de muestra (del 8,7 % al 12,5 % en 1972-1999).
+3. **El horizonte no encaja.** La regla a 63 sesiones solo actuó en marzo de 2020, un crac rápido que se recuperó solo.
+   En el motor vendió oro en la caída y lo recompró después: −414 € y una caída máxima de −12,7 % frente a −12,2 %.
+4. **La adopción no es una validación estadística.** Con la regla preregistrada se habría adoptado la reducción del oro:
+   la peor probabilidad bajaba de 1,89 % a 1,81 % (0,08 puntos, sin test) mientras el escenario sintético empeoraba.
+5. **La protección de «modelo degradado» da falsas alarmas.** Un test al 5 % repetido cada día sobre ventanas solapadas
+   la activó en 531 sesiones (el 16 %), también hoy, aunque el modelo pasa sus tests.
+6. **El simulador decidía con otra regla:** la volatilidad venía de una aproximación mensual y de la tabla de hoy.
+7. **Cada venta realiza plusvalías y paga IRPF.**
+
+**Propuesta: regla de supervivencia sin modelo (al estilo de Grossman y Zhou, 1993).**
+
+- **Regla:**
+  - Cada sesión, la peor caída que sufriría la cartera actual en cualquier ventana histórica de 36 meses (S, con la
+    historia hasta ese día) tiene que caber en el colchón que queda: 1 − 0,75 / (1 − caída actual).
+  - No usa el modelo de volatilidad, el horizonte coincide con el de las caídas reales y es la misma regla en el
+    motor y en el simulador.
+- **Escalera resultante** (renta variable máxima que aguanta la peor crisis 1972-2026, resto en las proporciones del
+  moderado):
+  - hasta una caída del 15 %, el 30 % actual;
+  - con un 18 %, el 20 %;
+  - desde el 20 %, ninguna: el resto también pasa a liquidez.
+  - La regla vuelve sola cuando la caída se recupera, sin parámetros de reentrada.
+- **No vende diversificadores primero.** Baja la renta variable, que es lo que manda en las crisis. Por debajo del
+  30 % hace falta un parámetro del titular: «renta variable mínima en emergencia».
+- **El modelo de riesgo del 1.5a pasa a vigilancia:**
+  - ES diario, alertas, probabilidad de caída y la correlación bonos-acciones;
+  - el estrés de «fallo de la diversificación» como alerta;
+  - el tamaño de las posiciones en la Fase 2.
+  - Modelo degradado: solo el semáforo de Basilea, un test diseñado para vigilancia continua.
+- **Adopción con validación:**
+  - test de McNemar emparejado sobre las trayectorias que superan el −25 % con y sin la regla (5 %);
+  - coste ≤ 0,53 %;
+  - no empeorar ninguna crisis real ni el sintético;
+  - validación cruzada: S calculada con 1972-1999, evaluada en trayectorias de 2000-2026, y al revés.
+- **Sesgo declarado:** S sale de la misma historia que alimenta el simulador. Por eso la validación cruzada entre
+  mitades es obligatoria.
