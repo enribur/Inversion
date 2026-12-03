@@ -121,3 +121,20 @@ def rule_pbo(returns: Array, preference: Array, limits: Array, blocks: int = 16)
         viol += bool(dd[~mask, best].max() > limits[best])
     chosen = total - none
     return RulePbo(viol / chosen if chosen else float("nan"), none / total, total)
+
+
+def data_fingerprint(*parts: Array | Sequence[str]) -> str:
+    """sha256 de los datos de entrada (arrays en float64 y etiquetas como fechas), en orden. Misma
+    huella y número distinto = fallo de código; huella distinta = datos revisados (§3.3)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for part in parts:
+        if isinstance(part, np.ndarray):
+            arr = np.ascontiguousarray(part, dtype=np.float64)
+            h.update(str(arr.shape).encode())
+            h.update(arr.tobytes())
+        else:
+            h.update("\x1f".join(map(str, part)).encode())
+        h.update(b"\x1e")
+    return h.hexdigest()

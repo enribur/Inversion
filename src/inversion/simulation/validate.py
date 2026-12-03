@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -191,8 +191,11 @@ def sim_history_run(
     tariff: str = "ibkr_fija",
     min_order: float = 0.0,
     window: tuple[date, date] = (START, END),
+    min_liquidity: float = MIN_LIQUIDITY,
+    risk_overlay: Any = None,
 ) -> tuple[pd.Series, float, float]:
-    """(índice TWR mensual, IRPF pagado, patrimonio final) del simulador con la historia real."""
+    """(índice TWR mensual, IRPF pagado, patrimonio final) del simulador con la historia real.
+    `risk_overlay`: regla de supervivencia (SimLadder) para el control de implementación del 1.6."""
     rets = history.returns.loc[pd.Timestamp(window[0]) : pd.Timestamp(window[1]), list(CLASSES)]
     rate = history.cash_rate.loc[rets.index]
     # Una sola escala del IRPF (la de 2016: 19/21/23 %); el motor aplica la de cada año. Con bases
@@ -201,8 +204,10 @@ def sim_history_run(
     no_limits: dict[str, Any] = {} if limits else {"caps": None, "group_caps": ()}
     spec = base_spec(
         mix, half_spread_bp, 2016, tariff, distribution_yield=None,
-        min_liquidity=MIN_LIQUIDITY, band=BAND, min_order=min_order, **no_limits,
+        min_liquidity=min_liquidity, band=BAND, min_order=min_order, **no_limits,
     )  # fmt: skip
+    if risk_overlay is not None:
+        spec = replace(spec, risk_overlay=risk_overlay)
     res = simulate(rets.to_numpy()[None], spec, rate.to_numpy(), start_month=window[0].month)
     index = pd.Series(
         np.concatenate([[1.0], np.cumprod(1 + res.twr[0])]),

@@ -1,0 +1,38 @@
+# Preregistro del hito 1.6: prueba de integración del sistema congelado (docs/plan_hito_1_6.md §2, revisión 2,
+# aprobada por el titular el 2026-12-03). Familia fase1_puerta (seleccion: false): COMPRUEBA, no elige nada.
+# Se sube a git ANTES de su primera ejecución. scripts/integracion_fase1.py se niega a ejecutar si cambia.
+version: 1
+sistema: config/sistema_fase1.yaml
+datos_as_of: "del ensayo con_regla v4 de fase1_limites"   # mismos datos que el 1.5b v4: reproducción exacta (§3.3)
+
+simulador:                          # el del 1.3/1.4 con config/preregistro_1_4.yaml, el sistema completo (regla v4)
+  reproduccion:                     # tienen que salir IDÉNTICOS al informe docs/calidad/2026-12-03_limites_v4.md
+    peor_probabilidad: 0.0002       # redondeo del informe a 0,01 %: tolerancia ±0,00005
+    patrimonio_mediano_prima_central: 35432   # ±0,5 €
+  condiciones:                      # el sistema cumple el −25 % si se cumplen las tres
+    - "peor probabilidad (submuestras × bloques × primas × semillas) ≤ 0,05"
+    - "las crisis reales del 1.3 dentro del −25 %"
+    - "el sintético del 1.3 dentro del −25 %"   # el titular decide con este número (plan §0, decisión pendiente)
+  sensibilidades:                   # todas con la regla; cualquiera con P > 0,05 o caída < −25 % se lista
+    - espana_en_rv: [0.0, 0.15]
+    - comision_minima_en_el_riesgo
+    - p_margen_fijo_1_2
+    - p_caida_mensual_sin_margen
+  coste_condicionado:               # trayectorias en las que la regla actúa (prima central, semilla 1, ambos bloques)
+    medidas: [frecuencia, patrimonio_rel_p50, patrimonio_rel_p10, meses_bajo_escalon0_p50_p90_max, escalon_max_p50_p90]
+
+motor_arranques_escalonados:        # robustez: una trayectoria por cada mes de inicio, con el sistema completo
+  inicios: ["2010-10", "2016-12"]   # primera sesión de cada mes
+  fin: "2026-11-30"
+  oro: 4GLD.XETRA                   # 8PSG no existe antes de 2020-03 (declarado)
+  medidas: [caida_maxima_diaria, twr_anual, cambios_de_escalon]
+  condicion: "ninguna trayectoria con caída diaria del TWR peor que −25 %"
+
+control_implementacion:             # simulador frente a motor con la regla ACTIVA (no es la regla del sistema)
+  periodo: ["2010-10-01", "2026-11-30"]
+  caida_maxima_control: 0.17        # con 0,25 la regla no actúa nunca en 2010-2026; con 0,17 actúa en 2020
+  tabla_s: "la de la historia completa, fija en los dos (aísla la implementación de la tabla mensual)"
+  criterio: "efecto de la regla (con − sin) en el simulador frente al del motor: diferencia < 0,25 pp de TWR anual y
+    < 2 pp de caída máxima mensual (tolerancias del 1.2)"
+
+huella_datos: "sha256 de las rentabilidades mensuales y de los recorridos diarios leídos con datos_as_of"

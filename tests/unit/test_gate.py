@@ -80,3 +80,18 @@ def test_rule_pbo_detects_a_mix_that_only_looks_safe_in_sample() -> None:
     calm = rule_pbo(np.column_stack([safe, safe * 2]), np.array([1.0, 2.0]),
                     np.array([0.25, 0.25]), blocks=blocks)  # fmt: skip
     assert calm.p_violation == 0.0
+
+
+def test_data_fingerprint_detects_any_change() -> None:
+    import numpy as np
+
+    from inversion.validation.gate import data_fingerprint
+
+    x = np.arange(6.0).reshape(2, 3)
+    base = data_fingerprint(x, ["2020-01", "2020-02"])
+    assert base == data_fingerprint(x.copy(), ["2020-01", "2020-02"])
+    y = x.copy()
+    y[1, 2] += 1e-12
+    assert data_fingerprint(y, ["2020-01", "2020-02"]) != base
+    assert data_fingerprint(x, ["2020-01", "2020-03"]) != base
+    assert data_fingerprint(x.reshape(3, 2), ["2020-01", "2020-02"]) != base
