@@ -159,7 +159,8 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
 
 ## 9. Desviaciones durante la ejecución (2026-12-03)
 
-1. **PBO de la regla real (§3.4).** La PBO por CSCV clásica elige por Sharpe, pero el 1.3 no eligió por Sharpe.
+1. **Proxy histórico de la PBO de la regla del 1.3 (§3.4).** *(Corregido tras la revisión independiente: no
+   es la regla real; ver el punto 5.)* La PBO por CSCV clásica elige por Sharpe, pero el 1.3 no eligió por Sharpe.
    - **Qué se calcula además:** `gate.rule_pbo` aplica el criterio del 1.3. Dentro de muestra elige la mezcla
      de mayor rentabilidad declarada que no pasa de su límite con margen mensual. Fuera de muestra mira si esa
      mezcla lo rompe. Se trabaja solo con la historia, en 16 bloques.
@@ -210,3 +211,24 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
    **Propuesta para la decisión 6:** ETFs en IBKR. Se revisa cuando haya una plataforma de fondos con API o
    cuando el patrimonio haga que el aplazamiento del IRPF pese de verdad (en la retirada, a décadas vista). Si
    el titular prefiere la simulación completa, se hace con su preregistro.
+5. **Revisión independiente del código del 1.5b y del 1.6** (un agente sin contexto previo, de solo lectura).
+   No encontró ningún fallo que invalide los resultados publicados.
+
+   **Corregido:**
+   - `rule_pbo` es un **proxy histórico**, no la regla del 1.3. La regla real mira la probabilidad simulada sin
+     margen; el proxy usa la peor caída mensual por bloque con el margen del 1.2 y trunca las caídas en la
+     frontera de los bloques. Las cifras (63 %, 23 %, 23 %) indican un orden de magnitud.
+   - El test del motor no comprobaba el tope mensual. Hay un test nuevo con el tope activo en marzo y liberado
+     en abril.
+   - Si falta la tabla S de un mes, la regla ya no se queda inactiva en silencio: falla.
+   - Tests de no-lookahead nuevos para la tabla S de cada mes (`survival.monthly_tables`, que sale del script)
+     y para la estrategia diaria.
+
+   **Declarado y pendiente de medir en la integración (§2):**
+   - **Retardo de ejecución.** La caída de referencia usa los pesos nuevos desde la sesión siguiente, pero la
+     cartera real tarda en ejecutarse, y más con el umbral de 500 €.
+   - **Una sola compra al mes en el simulador.** Al bajar de escalón, el simulador recompra solo la clase más
+     rezagada y el resto se queda en efectivo. El motor compra varias. Se cuantifica con una ejecución de
+     control simulador-motor con la regla activa en un tramo con caída.
+   - **Cuatro de las cinco condiciones de adopción del 1.5b usan la tabla S dentro de muestra.** Solo la
+     validación cruzada es honesta fuera de muestra. Es la evidencia que pesa.

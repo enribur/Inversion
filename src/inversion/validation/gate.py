@@ -97,11 +97,14 @@ class RulePbo:
 
 
 def rule_pbo(returns: Array, preference: Array, limits: Array, blocks: int = 16) -> RulePbo:
-    """Sobreajuste de la regla REAL del 1.3 (CSCV, Bailey et al. 2017, con su criterio en vez del
-    Sharpe): en cada partición de los bloques en mitades, dentro de muestra se elige la mezcla de
-    mayor `preference` (rentabilidad declarada) cuya peor caída por bloque no pasa de su límite;
-    fuera de muestra se mira si esa mezcla lo rompe. `limits`: límite − margen mensual, por
-    mezcla."""
+    """Proxy histórico del sobreajuste de la regla del 1.3 (CSCV de Bailey et al. 2017 con un
+    criterio de caída en vez del Sharpe). NO es la regla del 1.3, que mira la probabilidad simulada
+    sin margen: aquí se usa la peor caída mensual histórica por bloque con el margen del 1.2, y las
+    caídas que cruzan la frontera de un bloque se truncan (se subestiman).
+
+    En cada partición de los bloques en mitades, dentro de muestra se elige la mezcla de mayor
+    `preference` (rentabilidad declarada) cuya peor caída por bloque no pasa de su límite; fuera de
+    muestra se mira si esa mezcla lo rompe. `limits`: límite − margen mensual, por mezcla."""
     dd = block_drawdowns(returns, blocks)
     order = np.argsort(-preference, kind="stable")
     viol = none = total = 0

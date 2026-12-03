@@ -9,6 +9,7 @@ from inversion.risk.survival import (
     check_ladder,
     cushion,
     ladder,
+    monthly_tables,
     move,
     required_step,
     survival_table,
@@ -88,3 +89,25 @@ def test_ladder_caps_keep_gold_at_its_band_and_redistribute() -> None:
     np.testing.assert_allclose(steps[2], [0, 0, 0.35 + 0.3 * 35 / 55, 0.15, 0.20 + 0.3 * 20 / 55])
     with pytest.raises(ValueError, match="topes"):
         ladder(BASE, CLASSES, [0.0], [], caps={"bonos": 0.1, "oro": 0.1, "mon": 0.1})
+
+
+def test_monthly_tables_have_no_lookahead() -> None:
+    """Envenenar los meses desde uno dado no cambia ninguna tabla de un mes de decisión anterior o
+    igual a él (la de ese mes usa solo la historia anterior)."""
+    import pandas as pd
+
+    rng = np.random.default_rng(1)
+    idx = pd.date_range("2000-01-31", periods=120, freq="ME")
+    rets = pd.DataFrame(rng.normal(0.004, 0.03, (120, 5)), index=idx, columns=list(CLASSES))
+    steps = ladder(BASE, CLASSES, [0.30, 0.15, 0.0], [0.5, 0.0])
+    months = pd.period_range("2006-01", "2009-12", freq="M")
+    clean = monthly_tables(rets, steps, 36, months)
+    cut = pd.Timestamp("2008-01-01")
+    poisoned = rets.copy()
+    poisoned.loc[poisoned.index >= cut, "rv"] = -0.5
+    dirty = monthly_tables(poisoned, steps, 36, months)
+    for p in months:
+        k = (p.year, p.month)
+        if p.start_time <= cut:
+            np.testing.assert_array_equal(clean[k], dirty[k])
+    assert not np.array_equal(clean[(2009, 1)], dirty[(2009, 1)])  # el veneno sí se ve después

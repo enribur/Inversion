@@ -90,7 +90,7 @@ def main() -> int:
 
 
 def rule_pbo_report(engine: sa.Engine, trials: list[Trial]) -> None:
-    """PBO de la regla real del 1.3 (no del Sharpe), con los datos que vio el 1.3."""
+    """Proxy histórico de la PBO de la regla del 1.3 (no del Sharpe), con los datos del 1.3."""
     with engine.connect() as conn:
         snap = conn.execute(sa.select(trial_ledger.c.datos).where(
             trial_ledger.c.familia == "fase1_asignacion").limit(1)).scalar_one()  # fmt: skip
@@ -102,8 +102,8 @@ def rule_pbo_report(engine: sa.Engine, trials: list[Trial]) -> None:
     annual = np.asarray(Expectations(estr, bond, float(pr["prima_central"])).annual(hist.drag))
     x = hist.returns[list(CLASSES)].to_numpy()
     es = float(pr["espana_en_rv"])
-    print(f"PBO de la regla real del 1.3 (datos as_of={as_of.isoformat()}, {len(x)} meses, "
-          "16 bloques):")  # fmt: skip
+    print(f"Proxy histórico de la PBO de la regla del 1.3 (datos as_of={as_of.isoformat()}, "
+          f"{len(x)} meses, 16 bloques):")  # fmt: skip
     for prof in pr.profiles:
         mixes = [w for _, w in grid(pr) if prof.rv_min - 1e-9 <= w[0] <= prof.rv_max + 1e-9]
         w5 = np.array([[rv * (1 - es), rv * es, b, g, c] for rv, b, g, c in mixes])

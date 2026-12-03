@@ -41,7 +41,14 @@ from inversion.risk.dependence import corr_from_cov, sign_regime
 from inversion.risk.models import forecast_all
 from inversion.risk.overlay import SurvivalWeights
 from inversion.risk.stress import drawdown_in
-from inversion.risk.survival import cushion, ladder, required_step, survival_table, worst_drawdown
+from inversion.risk.survival import (
+    cushion,
+    ladder,
+    monthly_tables,
+    required_step,
+    survival_table,
+    worst_drawdown,
+)
 from inversion.risk.volatility import ewma_cov
 from inversion.simulation import run as R
 from inversion.simulation import validate as V
@@ -205,10 +212,7 @@ def main(smoke: bool) -> Path:
                "oro": symbol_ids(engine, [gold_sym])[gold_sym]}  # fmt: skip
     daily = {ts.date(): row for ts, row in zip(pd.DatetimeIndex(df.index), df.to_numpy(),
                                                 strict=True)}  # fmt: skip
-    hist_idx = pd.DatetimeIndex(rets.index)
-    s_by_month = {(p.year, p.month): survival_table(rets[hist_idx < p.start_time].to_numpy(),
-                                                    steps, h)
-                  for p in pd.period_range(win[0], win[1], freq="M")}  # fmt: skip
+    s_by_month = monthly_tables(rets, steps, h, pd.period_range(win[0], win[1], freq="M"))
     tracker: Tracker | MlflowTracker
     if smoke:
         tracker = SinRegistro("prueba de humo del 1.5b")

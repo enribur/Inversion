@@ -61,6 +61,10 @@ class SurvivalWeights:
             self._month, self._used = month, np.zeros(len(self.classes))
         changed = False
         s = self.s_by_month.get(month)
+        if self.act and s is None:
+            raise KeyError(
+                f"sin tabla S para {month}: la regla no puede quedar inactiva en silencio"
+            )
         if self.act and s is not None:
             before = self.step
             target = required_step(s, dd, self.max_dd)

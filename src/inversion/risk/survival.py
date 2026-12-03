@@ -10,9 +10,10 @@ máximo por clase y mes. No usa ningún modelo de volatilidad.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 import numpy as np
+import pandas as pd
 from numpy.typing import NDArray
 
 Array = NDArray[np.float64]
@@ -123,3 +124,13 @@ def move(
         used += delta
         current = nxt
     return current, used
+
+
+def monthly_tables(
+    rets: pd.DataFrame, steps: Sequence[Array], horizon: int, months: Iterable[pd.Period]
+) -> dict[tuple[int, int], Array]:
+    """Tabla S de cada mes de decisión con la historia mensual ANTERIOR a ese mes (punto en el
+    tiempo): (año, mes) → S de cada escalón."""
+    idx = pd.DatetimeIndex(rets.index)
+    return {(p.year, p.month): survival_table(rets[idx < p.start_time].to_numpy(), steps, horizon)
+            for p in months}  # fmt: skip
