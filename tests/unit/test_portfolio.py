@@ -72,6 +72,11 @@ def test_two_month_rule_defers_a_loss_on_repurchase() -> None:
     assert st.tax.realized[-1].gain == pytest.approx(0.0)
 
 
+def test_amounts_are_stored_to_the_cent() -> None:
+    e = ev("x", Kind.COMPRA, D1, -100.0049, instrument_id=1, qty=0.123456789, fee_eur=1.005)
+    assert (e.cash_eur, e.qty) == (-100.0, 0.12345679)
+
+
 def test_events_validate_signs_and_instruments() -> None:
     with pytest.raises(ValueError, match="signo"):
         ev("x", Kind.COMPRA, D1, 100.0, instrument_id=1, qty=1)
@@ -120,6 +125,8 @@ def test_append_is_idempotent_and_refuses_edits() -> None:
     with eng.begin() as conn:
         assert append(conn, [e]) == 1
         assert append(conn, [e]) == 0  # recargar la misma ejecución no la duplica
+        later = Event(A, "exec-1", Kind.APORTACION, D1, e.known_at + timedelta(days=3), 250.004)
+        assert append(conn, [later]) == 0  # recargada otro día (y con ruido de coma flotante)
         with pytest.raises(ValueError, match="movimiento nuevo"):
             append(conn, [ev("exec-1", Kind.APORTACION, D1, 300.0)])
 

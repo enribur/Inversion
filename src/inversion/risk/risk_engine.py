@@ -58,11 +58,11 @@ class RiskEngine:
         drawdown_prev: float,
         s_table: Array | None,
         data_dates: Mapping[str, date],
-        sessions: Sequence[date],
+        sessions: Mapping[str, Sequence[date]],
     ) -> Decision:
         """`drawdown_prev`: caída (≥ 0) de la cartera real al cierre anterior. `data_dates`: fecha
-        del último precio de cada clase. `sessions`: sesiones hasta `day` incluida (para medir la
-        antigüedad en sesiones)."""
+        del último precio de cada clase. `sessions[clase]`: sesiones de SU bolsa (calendarios
+        distintos: un festivo solo en Madrid no deja antiguo el precio de LYXIB)."""
         sys = self.system
         stale = self._stale(day, data_dates, sessions)
         if stale:
@@ -91,32 +91,25 @@ class RiskEngine:
                 if step != self.step or target != self.step
                 else "regla: sin cambios"
             )
+        incoherent = self.incoherences()
+        if incoherent and self.targets is not None:
+            # Configuración incoherente con el sistema congelado (p. ej., el titular endurece un
+            # límite): bajar por la escalera para «arreglarlo» liquidaría clases que no tienen
+            # nada que ver (un oro máximo del 10 % llevaría a vender toda la renta variable). Solo
+            # se permite reducir riesgo por la regla; ni arreglos ni aumentos. Alerta diaria.
+            alert = "configuración incoherente: " + " | ".join(incoherent)
+            if step > self.step:
+                self.step, self.targets = step, sys.weights(step)
+                return self._record(Decision(day, step, dict(self.targets), True, changed=True,
+                                             vetoes=(alert,), reason=f"{reason}; solo reducción",
+                                             config_sha=sys.config_sha))  # fmt: skip
+            return self._record(Decision(day, self.step, dict(self.targets), self.step > 0,
+                                         abstain=alert, vetoes=(alert,),
+                                         config_sha=sys.config_sha))  # fmt: skip
         proposal = sys.weights(step)
         vetoes = self.check(proposal, step > 0, self.targets)
         if vetoes:
-            if self.targets is None:
-                return self._record(
-                    Decision(
-                        day,
-                        self.step,
-                        {},
-                        False,
-                        abstain="veto sin objetivos vigentes",
-                        vetoes=tuple(vetoes),
-                        config_sha=sys.config_sha,
-                    )
-                )
-            return self._record(
-                Decision(
-                    day,
-                    self.step,
-                    dict(self.targets),
-                    self.step > 0,
-                    vetoes=tuple(vetoes),
-                    reason="veto: se mantienen",
-                    config_sha=sys.config_sha,
-                )
-            )
+            return self._record(self._on_veto(day, vetoes))
         changed = self.targets is None or step != self.step
         self.step, self.targets = step, proposal
         return self._record(
@@ -170,17 +163,41 @@ class RiskEngine:
                     out.append(f"{c}: cambio de {d:.4f} > {lim.max_monthly_change_per_class}")
         return out
 
-    def _stale(self, day: date, data_dates: Mapping[str, date], sessions: Sequence[date]) -> str:
+    def incoherences(self) -> list[str]:
+        """Escalones del sistema congelado que no cumplen los límites vigentes (la mezcla con los
+        normales; los demás, con los de emergencia). Vacía si la configuración es coherente."""
+        out = []
+        for i in range(len(self.system.steps)):
+            bad = self.check(self.system.weights(i), i > 0, None)
+            if bad:
+                out.append(f"escalón {i}: {'; '.join(bad)}")
+        return out
+
+    def _on_veto(self, day: date, vetoes: list[str]) -> Decision:
+        """Veto de una propuesta: se mantienen los objetivos vigentes. Con la configuración
+        coherente, una propuesta de la escalera solo puede vetarse por el tope de cambio."""
+        sys = self.system
+        if self.targets is None:
+            return Decision(day, self.step, {}, False, abstain="veto sin objetivos vigentes",
+                            vetoes=tuple(vetoes), config_sha=sys.config_sha)  # fmt: skip
+        keep = "veto: se mantienen los vigentes"
+        return Decision(day, self.step, dict(self.targets), self.step > 0, vetoes=tuple(vetoes),
+                        reason=keep, config_sha=sys.config_sha)  # fmt: skip
+
+    def _stale(
+        self, day: date, data_dates: Mapping[str, date], sessions: Mapping[str, Sequence[date]]
+    ) -> str:
         missing = [c for c in self.system.classes if c not in data_dates]
         if missing:
             return f"sin precio: {', '.join(missing)}"
-        idx = {d: i for i, d in enumerate(sessions)}
-        if day not in idx:
-            return f"{day} no es una sesión"
         old = []
         for c in self.system.classes:
-            d = data_dates[c]
-            age = idx[day] - idx[d] if d in idx else len(sessions)
+            d, cal = data_dates[c], sessions.get(c, ())
+            if not cal:
+                old.append(f"{c} (sin calendario)")
+                continue
+            # Sesiones de su bolsa posteriores al dato y no posteriores al día: las que faltan.
+            age = sum(1 for x in cal if d < x <= day)
             if d > day or age > self.max_age_sessions:
                 old.append(f"{c} ({d})")
         return f"precio antiguo: {', '.join(old)}" if old else ""

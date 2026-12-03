@@ -343,10 +343,11 @@ portfolio_event = sa.Table(
     sa.Column(
         "instrument_id", sa.BigInteger, sa.ForeignKey("instrument.instrument_id"), nullable=True
     ),
-    sa.Column("qty", sa.Float, nullable=False, server_default="0"),
-    sa.Column("cash_eur", sa.Float, nullable=False),  # efecto en caja, con signo y neto de gastos
-    sa.Column("fee_eur", sa.Float, nullable=False, server_default="0"),
-    sa.Column("withheld_eur", sa.Float, nullable=False, server_default="0"),
+    # Numeric exacto (migración 0009): la reconciliación con el bróker es al céntimo.
+    sa.Column("qty", sa.Numeric(24, 8), nullable=False, server_default="0"),
+    sa.Column("cash_eur", sa.Numeric(18, 2), nullable=False),  # efecto en caja, con signo y neto
+    sa.Column("fee_eur", sa.Numeric(18, 2), nullable=False, server_default="0"),
+    sa.Column("withheld_eur", sa.Numeric(18, 2), nullable=False, server_default="0"),
     sa.Column("domestic", sa.Boolean, nullable=True),
     sa.Column("note", sa.Text, nullable=True),
     sa.UniqueConstraint("account", "ref", name="uq_portfolio_event_ref"),

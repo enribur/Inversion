@@ -29,6 +29,10 @@ FRESH = {c: DAYS[0] for c in SYS.classes}
 S_CALM = np.full(len(SYS.steps), 0.05)  # todo cabe: escalón 0
 
 
+def cal(days: list[date]) -> dict[str, list[date]]:
+    return {c: days for c in SYS.classes}
+
+
 def test_system_loads_the_frozen_mix_and_every_step_passes_its_own_limits() -> None:
     assert SYS.weights(0) == pytest.approx({"rv": 0.27, "es": 0.03, "bonos": 0.35, "oro": 0.15,
                                             "mon": 0.20})  # fmt: skip
@@ -40,19 +44,21 @@ def test_system_loads_the_frozen_mix_and_every_step_passes_its_own_limits() -> N
 
 def test_first_decision_sets_targets_and_records_config() -> None:
     eng = RiskEngine(SYS)
-    d = eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, DAYS[:1])
+    d = eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, cal(DAYS[:1]))
     assert d.changed and d.step == 0 and d.abstain is None and not d.vetoes
     assert d.config_sha == SYS.config_sha and eng.targets == SYS.weights(0)
 
 
 def test_stale_or_missing_prices_abstain_and_keep_targets() -> None:
     eng = RiskEngine(SYS)
-    eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, DAYS[:1])
+    eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, cal(DAYS[:1]))
     old = {**{c: DAYS[1] for c in SYS.classes}, "oro": DAYS[0]}
-    d = eng.decide(DAYS[1], False, 0.0, S_CALM, old, DAYS[:2])
+    d = eng.decide(DAYS[1], False, 0.0, S_CALM, old, cal(DAYS[:2]))
     assert d.abstain and "oro" in d.abstain and d.targets == SYS.weights(0)
     miss = {c: DAYS[1] for c in SYS.classes if c != "mon"}
-    assert "sin precio" in (eng.decide(DAYS[1], False, 0.0, S_CALM, miss, DAYS[:2]).abstain or "")
+    assert "sin precio" in (
+        eng.decide(DAYS[1], False, 0.0, S_CALM, miss, cal(DAYS[:2])).abstain or ""
+    )
 
 
 def test_out_of_band_targets_are_vetoed_outside_emergency() -> None:
@@ -70,14 +76,14 @@ def test_out_of_band_targets_are_vetoed_outside_emergency() -> None:
 
 def test_rule_acts_only_on_the_first_session_of_the_month() -> None:
     eng = RiskEngine(SYS)
-    eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, DAYS[:1])
+    eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, cal(DAYS[:1]))
     crash = np.full(len(SYS.steps), 0.05)
     crash[0] = 0.30  # el escalón 0 ya no cabe
     fresh = {c: DAYS[5] for c in SYS.classes}
-    assert eng.decide(DAYS[5], False, 0.12, crash, fresh, DAYS[:6]).step == 0
+    assert eng.decide(DAYS[5], False, 0.12, crash, fresh, cal(DAYS[:6])).step == 0
     feb = next(i for i in range(1, len(DAYS)) if first_session_of_month(DAYS[i], DAYS[i - 1]))
     fresh = {c: DAYS[feb] for c in SYS.classes}
-    d = eng.decide(DAYS[feb], True, 0.12, crash, fresh, DAYS[: feb + 1])
+    d = eng.decide(DAYS[feb], True, 0.12, crash, fresh, cal(DAYS[: feb + 1]))
     assert d.step == 1 and d.changed and d.emergency
 
 
@@ -100,7 +106,7 @@ def test_decisions_match_the_validated_engine_strategy() -> None:
         monthly = first_session_of_month(d, prev)
         if monthly or i == 0:
             eng.decide(d, True, dd_prev, s_tables[(d.year, d.month)],
-                       {c: d for c in SYS.classes}, days[: i + 1])  # fmt: skip
+                       {c: d for c in SYS.classes}, cal(days[: i + 1]))  # fmt: skip
             assert eng.step == sw.step, d
         prev = d
     assert max(e.step for e in eng.log) > 0  # la prueba ejercita la regla
@@ -118,7 +124,7 @@ def _path_steps(rets: dict[date, np.ndarray], days: list[date]) -> list[int]:
         sw.is_rebalance_day(d, prev)
         monthly = first_session_of_month(d, prev) or i == 0
         fresh = {c: d for c in SYS.classes}
-        eng.decide(d, monthly, dd_prev, s_tables[(d.year, d.month)], fresh, days[: i + 1])
+        eng.decide(d, monthly, dd_prev, s_tables[(d.year, d.month)], fresh, cal(days[: i + 1]))
         out.append(eng.step)
         prev = d
     return out
@@ -136,3 +142,42 @@ def test_risk_engine_has_no_lookahead() -> None:
     a, b = _path_steps(base, days), _path_steps(shocked, days)
     assert a[: k + 1] == b[: k + 1]
     assert a != b  # el choque sí cambia decisiones posteriores
+
+
+def test_a_holiday_on_one_exchange_does_not_make_its_price_stale() -> None:
+    """Día festivo solo en Madrid: LYXIB (es) no cotiza; su último precio es de la víspera y no
+    está antiguo en su propio calendario. Con un calendario único se abstendría sin motivo."""
+    eng = RiskEngine(SYS)
+    day, eve = DAYS[3], DAYS[2]
+    sessions = {c: DAYS[:4] for c in SYS.classes} | {"es": DAYS[:3]}  # Madrid cerrado el día
+    dates = {c: day for c in SYS.classes} | {"es": eve}
+    d = eng.decide(day, True, 0.0, S_CALM, dates, sessions)
+    assert d.abstain is None
+    stale = {c: DAYS[:4] for c in SYS.classes}  # Madrid abierto y sin precio del día
+    assert eng.decide(day, False, 0.0, S_CALM, dates, stale).abstain
+
+
+def test_incoherent_limits_freeze_without_fire_sales_but_still_allow_derisking() -> None:
+    """El titular baja el oro máximo al 10 %: ningún escalón con renta variable lo cumple (todos
+    llevan un 15 % de oro). Bajar por la escalera para cumplirlo vendería toda la bolsa: el Risk
+    Engine no lo hace. Se abstiene con alerta y no sube riesgo, pero la regla sí puede reducirlo
+    si llega una caída."""
+    from dataclasses import replace
+
+    from inversion.core.config import Band
+    from inversion.core.enums import AssetClass
+
+    eng = RiskEngine(SYS)
+    eng.decide(DAYS[0], True, 0.0, S_CALM, {c: DAYS[0] for c in SYS.classes}, cal(DAYS[:1]))
+    assert eng.incoherences() == []
+    bands = {**SYS.limits.outer_limits, AssetClass.ORO: Band(min=0.0, max=0.10)}
+    eng.system = replace(SYS, limits=SYS.limits.model_copy(update={"outer_limits": bands}))
+    assert eng.incoherences()
+    d = eng.decide(DAYS[1], False, 0.0, S_CALM, {c: DAYS[1] for c in SYS.classes}, cal(DAYS[:2]))
+    assert d.abstain and "incoherente" in d.abstain and d.step == 0 and not d.changed
+    crash = np.full(len(SYS.steps), 0.05)
+    crash[0] = 0.30
+    feb = next(i for i in range(1, len(DAYS)) if first_session_of_month(DAYS[i], DAYS[i - 1]))
+    d = eng.decide(DAYS[feb], True, 0.12, crash, {c: DAYS[feb] for c in SYS.classes},
+                   cal(DAYS[: feb + 1]))  # fmt: skip
+    assert d.changed and d.step == 1 and d.vetoes  # reduce riesgo y sigue alertando

@@ -54,7 +54,18 @@ class Event:
     domestic: bool | None = None
     note: str | None = None
 
+    def economic(self) -> tuple[object, ...]:
+        """Lo que define el movimiento (sin `known_at` ni la nota): recargar la misma ejecución
+        más tarde no es un cambio."""
+        return (self.account, self.ref, self.kind, self.valid_from, self.instrument_id, self.qty,
+                self.cash_eur, self.fee_eur, self.withheld_eur, self.domestic)  # fmt: skip
+
     def __post_init__(self) -> None:
+        # Importes al céntimo y títulos a 8 decimales (lo que guarda la base de datos, Numeric):
+        # lo que se compara y se reconcilia es exactamente lo almacenado.
+        for name in ("cash_eur", "fee_eur", "withheld_eur"):
+            object.__setattr__(self, name, round(float(getattr(self, name)), 2) + 0.0)
+        object.__setattr__(self, "qty", round(float(self.qty), 8) + 0.0)
         needs_instrument = self.kind in (Kind.COMPRA, Kind.VENTA, Kind.DIVIDENDO, Kind.SPLIT)
         if needs_instrument and self.instrument_id is None:
             raise ValueError(f"{self.ref}: {self.kind} sin instrumento")
@@ -128,9 +139,9 @@ def replay(events: Iterable[Event], tax_cfg: TaxConfig, until: date | None = Non
 
 
 def append(conn: sa.Connection, events: Sequence[Event]) -> int:
-    """Da de alta los movimientos nuevos; los que ya existen (misma cuenta y `ref`) se ignoran si
-    son idénticos y fallan si difieren (una corrección es un movimiento nuevo). Devuelve las
-    altas."""
+    """Da de alta los movimientos nuevos. Los que ya existen (misma cuenta y `ref`) se ignoran si
+    son económicamente idénticos, aunque se conozcan en otro momento, y fallan si difieren (una
+    corrección es un movimiento nuevo). Devuelve el número de altas."""
     if not events:
         return 0
     accounts = {e.account for e in events}
@@ -144,7 +155,7 @@ def append(conn: sa.Connection, events: Sequence[Event]) -> int:
         if old is None:
             new.append(e)
             existing[(e.account, e.ref)] = e
-        elif old != e:
+        elif old.economic() != e.economic():
             raise ValueError(f"{e.ref}: ya existe con otros datos; corrija con un movimiento nuevo")
     if new:
         conn.execute(portfolio_event.insert(), [_to_row(e) for e in new])
