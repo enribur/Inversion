@@ -263,3 +263,28 @@ con la historia mensual 1972-2026 (`scripts/diagnosticos/`) muestran que la revi
   - validación cruzada: S calculada con 1972-1999, evaluada en trayectorias de 2000-2026, y al revés.
 - **Sesgo declarado:** S sale de la misma historia que alimenta el simulador. Por eso la validación cruzada entre
   mitades es obligatoria.
+
+## Resultado del 1.5b (2026-12-03): se adopta la regla de supervivencia
+
+Ejecución que cuenta con el preregistro versión 3 (commit 69ec890), 4 ensayos en `fase1_limites`. Informe:
+`docs/calidad/2026-12-03_limites.md`. Cumple las cinco condiciones preregistradas:
+
+- **Peor probabilidad de superar el −25 %:** 1,89 % → 0,06 %.
+- **McNemar:** 132 trayectorias salvadas frente a 1 perdida (p < 0,0001).
+- **Validación cruzada:** mejora en las cuatro combinaciones de mitad y bloque.
+- **Coste:** 0,06 % del patrimonio mediano.
+- **Crisis:** ninguna crisis real empeora; el sintético pasa del −26,2 % al −21,4 %.
+
+**Versión 3 del preregistro.** La prueba de humo de la versión 2 (sin registro) destapó que los escalones de
+liquidez eran inalcanzables con el tope de 10 puntos por clase y mes. La escalera pasó a octavos antes de la
+ejecución que cuenta, y el código rechaza ahora cualquier escalera con un salto mayor que el tope. Se declara: la
+corrección se hizo después de ver la prueba, pero responde a un fallo de diseño contra lo aprobado («el resto
+también pasa a liquidez»), no a los resultados. La versión 2 también adoptaba la regla.
+
+**Límites que se declaran:**
+
+- La regla solo actúa con caídas mayores del 15 %. En el motor diario 2010-2026 no actuó nunca: la peor caída
+  fue del 12,6 %.
+- Su valor está en las colas que la historia de ETFs no contiene: el sintético y las trayectorias simuladas.
+- La tabla S sale de la historia, y la «diversificación fallida» (bonos y oro cayendo con la bolsa) daría una S
+  del 33,4 %. La regla solo conoce el pasado: por eso la correlación bonos-acciones queda en vigilancia.
