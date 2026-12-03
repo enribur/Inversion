@@ -46,3 +46,18 @@ def test_instrument_switch_and_quality_flags() -> None:
     assert df["oro"].iloc[9:].to_numpy() == pytest.approx(0.002)  # desde el día del cambio
     assert q.stale["mon"] == n - 1 and q.stale["oro"] == 0
     assert q.jumps["oro"] == [] and q.missing["oro"] == 0
+
+
+def test_quarantine_closes_only_in_the_declared_sensitivity() -> None:
+    days = weekdays(date(2024, 1, 1), date(2024, 1, 3))
+    m = Market(info={1: etf(1), 2: etf(2)},
+               bars={1: _bars(days, [10, 10, 10]),
+                     2: {days[0]: Bar(100, 100, 1e3), days[1]: Bar(101, 101, 0.0),
+                         days[2]: Bar(102, 102, 1e3)}},
+               blocked={2: {days[1]}})  # fmt: skip
+    base, q = portfolio_returns(m, {"bonos": 2}, None, 1, days[0], days[-1])
+    assert base["bonos"].tolist() == pytest.approx([0.0, 0.02])  # 0 y salto
+    assert q.missing["bonos"] == 1 and q.quarantine["bonos"] == 1
+    alt, q2 = portfolio_returns(m, {"bonos": 2}, None, 1, days[0], days[-1], quarantine=True)
+    assert alt["bonos"].tolist() == pytest.approx([0.01, 102 / 101 - 1])
+    assert q2.missing["bonos"] == 0

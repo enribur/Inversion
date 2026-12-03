@@ -8,14 +8,12 @@ import pytest
 
 from inversion.risk.measures import (
     calibration,
-    drawdown_in,
     es_contributions,
     fhs_paths,
-    hypothetical,
     liquidity_days,
     max_drawdown_paths,
-    reverse_stress,
 )
+from inversion.risk.stress import drawdown_in, hypothetical, reverse_stress
 
 
 def test_es_contributions_add_up_to_es() -> None:

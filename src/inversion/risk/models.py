@@ -85,6 +85,12 @@ class Forecasts:
     by_model: dict[str, pd.DataFrame]
     garch_failed: dict[int, int]  # activo → reestimaciones sin convergencia
     nu: pd.Series  # grados de libertad vigentes (modelo C)
+    s0: int  # fila de `r` del primer día previsto
+    # Series completas (todas las filas de `r`), para las medidas por simulación FHS:
+    z_ewma: Array  # residuos estandarizados con la volatilidad EWMA prevista
+    ewma_sd: Array  # volatilidad EWMA prevista por activo
+    z_garch: Array
+    garch_sd: Array
 
 
 def forecast_all(
@@ -128,7 +134,8 @@ def forecast_all(
         rows["G_combinado"].append({key: max(e[key], c[key]) for key in e})
     idx = dates[s0:]
     by_model = {m: pd.DataFrame(v, index=idx) for m, v in rows.items()}
-    return Forecasts(idx, ret[s0:], by_model, failed, pd.Series(nus, index=idx))
+    return Forecasts(idx, ret[s0:], by_model, failed, pd.Series(nus, index=idx), s0,
+                     z_ewma, ewma_sd, z_garch, np.sqrt(gvar))  # fmt: skip
 
 
 def common_start(z_ewma: Array, z_garch: Array, p: Params) -> int:

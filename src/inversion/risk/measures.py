@@ -1,7 +1,7 @@
 """Medidas complementarias del modelo de riesgo (hito 1.5, información y base del Risk Engine).
 
-Contribuciones al ES (Euler), estrés hipotético, histórico e inverso, trayectorias FHS (horizonte
-de 10 días y probabilidad de caída) y días para deshacer posiciones.
+Contribuciones al ES (Euler), trayectorias FHS (horizonte de 10 días y probabilidad de caída),
+calibración y días para deshacer posiciones. El estrés está en `stress.py`.
 """
 
 from __future__ import annotations
@@ -23,28 +23,6 @@ def es_contributions(scen: Array, w: Array, level: float = 0.975) -> Array:
     tail = loss >= var
     out: Array = -(scen[tail] * w).mean(axis=0)
     return out
-
-
-def hypothetical(
-    w: Mapping[str, float], shocks: Mapping[str, Mapping[str, float]]
-) -> dict[str, float]:
-    """Rentabilidad de la cartera en cada escenario {nombre: {clase: rentabilidad}}."""
-    return {n: float(sum(w[k] * s.get(k, 0.0) for k in w)) for n, s in shocks.items()}
-
-
-def reverse_stress(w: Mapping[str, float], direction: Mapping[str, float], target: float) -> float:
-    """Múltiplo del choque `direction` que lleva la cartera a `target` (p. ej. −0,25). inf si el
-    choque no hace perder."""
-    base = sum(w[k] * direction.get(k, 0.0) for k in w)
-    return float(target / base) if base < 0 else float("inf")
-
-
-def drawdown_in(ret: pd.Series, start: str, end: str) -> tuple[float, float]:
-    """(rentabilidad acumulada, caída máxima) de la cartera entre dos fechas."""
-    r = ret.loc[start:end]
-    lvl = (1 + r).cumprod().to_numpy()
-    peak = np.maximum.accumulate(np.maximum(lvl, 1.0))
-    return float(lvl[-1] - 1), float((lvl / peak - 1).min())
 
 
 def fhs_paths(
@@ -78,7 +56,9 @@ def liquidity_days(values: Mapping[str, float], adv_eur: Mapping[str, float],
             for k, v in values.items()}  # fmt: skip
 
 
-def calibration(pred: Sequence[float], hit: Sequence[bool], bins: Sequence[float]) -> pd.DataFrame:
+def calibration(
+    pred: Sequence[float] | pd.Series, hit: Sequence[bool] | pd.Series, bins: Sequence[float]
+) -> pd.DataFrame:
     """Probabilidades previstas frente a frecuencias observadas, por tramos (y Brier)."""
     df = pd.DataFrame({"p": pred, "y": np.asarray(hit, dtype=float)})
     df["tramo"] = pd.cut(df["p"], bins=list(bins), include_lowest=True)
