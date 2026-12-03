@@ -124,6 +124,26 @@ def stress_ok(u: UnitEval, limit: float, exclude_synthetic: bool = False) -> boo
                if not (exclude_synthetic and name.startswith(SYNTHETIC_PREFIX)))  # fmt: skip
 
 
+def synthetic_dd(u: UnitEval) -> float:
+    """Caída del escenario sintético (negativa)."""
+    return min(dd for name, dd in u.stress.items() if name.startswith(SYNTHETIC_PREFIX))
+
+
+def reserve_mode(units: Sequence[UnitEval], prof: Profile, pr: Prereg) -> bool:
+    """Revisión 3: regla de reserva si ninguna mezcla de la banda supera el sintético (que no
+    depende de la prima ni de la semilla)."""
+    if not pr.raw.get("regla_reserva", False):
+        return False
+    return not any(prof.in_band(u.rv) and synthetic_dd(u) >= -prof.limit - 1e-12 for u in units)
+
+
+def resilient(cands: Sequence[UnitEval], prem: float) -> UnitEval | None:
+    """La que menos pierde en el sintético; a igualdad, más patrimonio y menos renta variable."""
+    if not cands:
+        return None
+    return max(cands, key=lambda u: (round(synthetic_dd(u), 6), round(u.wealth[prem], 6), -u.rv))
+
+
 def binding(u: UnitEval, limit: float, pr: Prereg, prem: float, seed: int) -> str:
     """Qué restricción tiene menos holgura (para explicar la elección)."""
     worst_name, worst_dd = min(u.stress.items(), key=lambda kv: kv[1])
@@ -173,14 +193,24 @@ class Selection:
     cross_ok: dict[str, bool]
     final: UnitEval | None
     notes: list[str]
+    reserve: bool = False
 
 
 def choose(
-    units: Sequence[UnitEval], prof: Profile, pr: Prereg, seed: int, exclude_synthetic: bool = False
+    units: Sequence[UnitEval],
+    prof: Profile,
+    pr: Prereg,
+    seed: int,
+    exclude_synthetic: bool = False,
+    reserve: bool = False,
 ) -> tuple[dict[float, UnitEval | None], bool, UnitEval | None]:
-    """Elección a cada prima y elección base (central si son estables; si no, la prudente)."""
+    """Elección a cada prima y elección base (central si son estables; si no, la prudente).
+    Con `reserve` (revisión 3): entre las que cumplen todo salvo el sintético, la que menos
+    pierde en él."""
+    pick = resilient if reserve else best
+    no_syn = exclude_synthetic or reserve
     by = {
-        prem: best([u for u in units if feasible(u, prof, pr, prem, seed, exclude_synthetic)], prem)
+        prem: pick([u for u in units if feasible(u, prof, pr, prem, seed, no_syn)], prem)
         for prem in pr["primas"]
     }
     picks = [u for u in by.values() if u is not None]
@@ -191,10 +221,12 @@ def choose(
     return by, stable, base
 
 
-def half_feasible(u: UnitEval, prof: Profile, pr: Prereg, half: str) -> bool:
+def half_feasible(
+    u: UnitEval, prof: Profile, pr: Prereg, half: str, exclude_synthetic: bool = False
+) -> bool:
     return (
         prof.in_band(u.rv)
-        and stress_ok(u, prof.limit)
+        and stress_ok(u, prof.limit, exclude_synthetic)
         and max(u.halves[(half, b)] for b in pr["bloques"]) <= pr["prob_maxima"]
     )
 
@@ -203,13 +235,19 @@ def select(units: Sequence[UnitEval], prof: Profile, pr: Prereg) -> Selection:
     notes: list[str] = []
     s1, s2 = pr["semillas"]
     mine = [u for u in units if u.profile == prof.name and u.alternative is None]
-    by, stable, base = choose(mine, prof, pr, s1)
+    reserve = reserve_mode(mine, prof, pr)
+    if reserve:
+        notes.append(
+            "ninguna mezcla supera el sintético: regla de reserva (revisión 3), la que menos "
+            "pierde en él entre las que cumplen las crisis reales y la probabilidad"
+        )
+    by, stable, base = choose(mine, prof, pr, s1, reserve=reserve)
+    _, _, alt_seed = choose(mine, prof, pr, s2, reserve=reserve)
+    if base is None:
+        notes.append("ninguna mezcla cumple las restricciones: el sistema se abstiene")
+        return Selection(prof, by, stable, None, alt_seed, {}, {}, None, notes, reserve)
     if not stable:
         notes.append("las elecciones de las tres primas se separan: se toma la de la prima del 2 %")
-    _, _, alt_seed = choose(mine, prof, pr, s2)
-    if base is None:
-        notes.append("ninguna mezcla cumple las dos restricciones: el sistema se abstiene")
-        return Selection(prof, by, stable, None, alt_seed, {}, {}, None, notes)
     chosen = base
     if alt_seed is not None and alt_seed.name != base.name:
         chosen = min((base, alt_seed), key=lambda u: prudence(u, pr))
@@ -217,8 +255,10 @@ def select(units: Sequence[UnitEval], prof: Profile, pr: Prereg) -> Selection:
     elif alt_seed is None:
         notes.append("con la segunda semilla ninguna mezcla cumple: se declara")
     central = pr["prima_central"]
+    pick = resilient if reserve else best
     halves = {
-        h: best([u for u in mine if half_feasible(u, prof, pr, h)], central) for h in pr["mitades"]
+        h: pick([u for u in mine if half_feasible(u, prof, pr, h, reserve)], central)
+        for h in pr["mitades"]
     }
     other = {"A": "B", "B": "A"}
     cross = {}
@@ -238,7 +278,7 @@ def select(units: Sequence[UnitEval], prof: Profile, pr: Prereg) -> Selection:
             else ("las mitades se separan más de 10 pp de renta variable")
         )
         notes.append(f"mitades: {why}; se toma la más prudente ({final.name})")
-    return Selection(prof, by, stable, base, alt_seed, halves, cross, final, notes)
+    return Selection(prof, by, stable, base, alt_seed, halves, cross, final, notes, reserve)
 
 
 @dataclass(frozen=True)
@@ -254,8 +294,20 @@ def versus_alternatives(sel: Selection, alternatives: Sequence[UnitEval], pr: Pr
     if sel.final is None:
         return Versus(None, None, "sin elección: abstención")
     prof, s1, central = sel.profile, pr["semillas"][0], pr["prima_central"]
-    ok = [a for a in alternatives if a.profile == prof.name
-          and all(feasible(a, prof, pr, prem, s1) for prem in pr["primas"])]  # fmt: skip
+    ok = [
+        a for a in alternatives
+        if a.profile == prof.name
+        and all(feasible(a, prof, pr, prem, s1, sel.reserve) for prem in pr["primas"])
+    ]  # fmt: skip
+    if sel.reserve:  # revisión 3: compite quien menos pierde en el sintético
+        rival = resilient(ok, central)
+        if rival is None:
+            return Versus(sel.final, None, "ninguna alternativa cumple las crisis reales y la "
+                          "probabilidad: se adopta la elegida")  # fmt: skip
+        if synthetic_dd(rival) > synthetic_dd(sel.final) + 1e-9:
+            return Versus(rival, rival, f"se adopta la alternativa {rival.alternative}: pierde "
+                          "menos en el sintético")  # fmt: skip
+        return Versus(sel.final, rival, f"pierde menos en el sintético que {rival.alternative}")
     rival = best(ok, central)
     if rival is None:
         return Versus(sel.final, None, "ninguna alternativa cumple el límite: se adopta la elegida")

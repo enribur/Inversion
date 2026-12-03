@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from inversion.simulation.selection import (
+    Prereg,
     UnitEval,
     grid,
     load_prereg,
@@ -29,6 +30,7 @@ def unit(
     halves: dict[str, float] | None = None,
     alt: str | None = None,
     gold: float = 0.10,
+    synth: float | None = None,
 ) -> UnitEval:
     cash = 0.05
     w = (rv, round(1 - rv - gold - cash, 4), gold, cash)
@@ -44,7 +46,7 @@ def unit(
         name=f"rv{rv * 100:.0f}" + (f"_{alt}" if alt else ""),
         profile="moderado",
         weights=w,
-        stress={"2007-09": stress, "sintético": stress},
+        stress={"2007-09": stress, "sintético": stress if synth is None else synth},
         p=probs,
         halves={(h, b): hv[h] for h in ("A", "B") for b in PR["bloques"]},
         wealth={
@@ -213,3 +215,58 @@ def test_script_refuses_without_committed_prereg(tmp_path, monkeypatch) -> None:
     (tmp_path / "config" / af.PREREG).write_text("version: 2\n")
     with pytest.raises(SystemExit):  # cambiado sin commit
         af.check_prereg()
+
+
+RES = Prereg({**PR.raw, "regla_reserva": True})
+
+
+def test_reserve_rule_picks_least_synthetic_loss_among_real_feasible() -> None:
+    # Ninguna supera el sintético (−25 %): se elige la que menos pierde en él entre las que
+    # cumplen las crisis reales y la probabilidad, aunque tenga menos patrimonio.
+    units = [unit(0.30, synth=-0.27), unit(0.40, synth=-0.26, p=0.09),
+             unit(0.35, synth=-0.28), unit(0.45, synth=-0.255, stress=-0.30)]  # fmt: skip
+    for u in units:
+        u.stress["2007-09"] = max(u.stress["2007-09"], -0.2) if u.rv != 0.45 else -0.30
+    sel = select(units, MOD, RES)
+    assert sel.reserve and sel.final is not None and sel.final.rv == 0.30
+    v1 = Prereg({**PR.raw, "regla_reserva": False})
+    assert select(units, MOD, v1).final is None  # sin la revisión 3, abstención
+
+
+def test_reserve_rule_inactive_when_some_mix_passes_synthetic() -> None:
+    units = [unit(0.30, synth=-0.24), unit(0.40, synth=-0.26)]
+    sel = select(units, MOD, RES)
+    assert not sel.reserve and sel.final is not None and sel.final.rv == 0.30
+
+
+def test_reserve_alternative_competes_on_synthetic_loss() -> None:
+    sel = select([unit(0.30, synth=-0.27)], MOD, RES)
+    v = versus_alternatives(sel, [unit(0.35, synth=-0.26, alt="y", wealth=1.0)], RES)
+    assert v.adopted is not None and v.adopted.alternative == "y"
+    v2 = versus_alternatives(sel, [unit(0.35, synth=-0.28, alt="y", wealth=99_999)], RES)
+    assert v2.adopted is not None and v2.adopted.alternative is None
+
+
+def test_rev3_rebuilds_units_exactly_from_registered_metrics() -> None:
+    import importlib.util
+
+    import pandas as pd
+
+    from inversion.core.config import REPO_ROOT
+
+    spec = importlib.util.spec_from_file_location(
+        "rev3", REPO_ROOT / "scripts/asignacion_fase1_rev3.py"
+    )
+    assert spec is not None and spec.loader is not None
+    rev3 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rev3)
+    u = unit(0.35, p=0.031, p_seed2=0.04, alt="40/55/0/5")
+    u.stress = {name: -0.1 - i / 100 for i, name in enumerate(rev3.CRISES)}
+    u.extra = {"caida_p50": -0.2, "p_margen_fijo_1_2": 0.08}
+    row = pd.Series(
+        {f"metrics.{k}": v for k, v in rev3.af.flat_metrics(u).items()}
+        | {"params.pesos_rv_bonos_oro_liq": str(u.weights), "params.perfil": u.profile,
+           "params.alternativa": u.alternative, "tags.configuracion": f"{u.name}@{u.profile}"}
+    )  # fmt: skip
+    back = rev3.unit_from_row(row, PR)
+    assert back == u

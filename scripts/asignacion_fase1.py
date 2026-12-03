@@ -91,16 +91,10 @@ def flat_metrics(u: UnitEval) -> dict[str, float]:
     return out | u.extra
 
 
-def main() -> Path:
-    require_clean_tree()
-    prereg_sha = check_prereg()
-    pr = load_prereg()
-    as_of = datetime.now(UTC)
-    engine = sa.create_engine(os.environ["INVERSION_DATABASE_URL"])
-    reader = SqlPitReader(engine, metadata)
-    snapshot = f"as_of={as_of.isoformat(timespec='seconds')}"
-    tracker = MlflowTracker(os.environ["MLFLOW_TRACKING_URI"], engine, FAMILY, snapshot)
-
+def build_state(
+    engine: sa.Engine, reader: SqlPitReader, as_of: datetime, pr: Any
+) -> tuple[State, float, float, dict[str, float]]:
+    """Estado común con los datos conocidos en `as_of`: (estado, €STR, bono a 5 años, spreads)."""
     history = load_history(engine, reader, as_of)
     estr, bond = latest_rates(reader, as_of)
     ids = symbol_ids(engine, list(SYMBOLS.values()))
@@ -115,7 +109,21 @@ def main() -> Path:
             {**pr["submuestras"], **pr["mitades"]}.items()}  # fmt: skip
     subsamples = {k: (h, s) for k, (h, s) in subs.items() if s is not None}
     annual = {p: Expectations(estr, bond, p).annual(history.drag) for p in pr["primas"]}
-    state = State(pr, history, shapes, subsamples, annual, estr, hs, as_of.year)
+    return State(pr, history, shapes, subsamples, annual, estr, hs, as_of.year), estr, bond, hs
+
+
+def main() -> Path:
+    require_clean_tree()
+    prereg_sha = check_prereg()
+    pr = load_prereg()
+    as_of = datetime.now(UTC)
+    engine = sa.create_engine(os.environ["INVERSION_DATABASE_URL"])
+    reader = SqlPitReader(engine, metadata)
+    snapshot = f"as_of={as_of.isoformat(timespec='seconds')}"
+    tracker = MlflowTracker(os.environ["MLFLOW_TRACKING_URI"], engine, FAMILY, snapshot)
+
+    state, estr, bond, hs = build_state(engine, reader, as_of, pr)
+    history, months = state.history, pd.DatetimeIndex(state.history.returns.index)
 
     # Tareas: rejilla por perfil, alternativas que compiten e informativas.
     vols = {k: float(history.returns[k].std() * np.sqrt(12)) for k in ("rv", "bonos", "oro")}
@@ -277,8 +285,9 @@ def render(
     as_of: datetime, pr: Any, sha: str, estr: float, bond: float, hs: dict[str, float],
     selections: dict[str, Selection], verdicts: dict[str, Versus], sens: dict[str, dict[str, Any]],
     units: list[UnitEval], defl: dict[str, Any], trials: int, elapsed: float, n_tasks: int,
+    preface: str = "",
 ) -> str:  # fmt: skip
-    from inversion.simulation.selection import binding
+    from inversion.simulation.selection import binding, synthetic_dd
 
     s1, central = pr["semillas"][0], pr["prima_central"]
     samples, blocks = list(pr["submuestras"]), pr["bloques"]
@@ -295,6 +304,7 @@ def render(
         "variable del 2 %, 3,5 % y 5 %), salvo las caídas en las crisis, que usan rentabilidades "
         "históricas con tu política.",
         "",
+        *([preface, ""] if preface else []),
         "## 1. Resultado",
         "",
         "| Perfil | Límite | Elegida por la regla | Adoptada | Qué la limita |",
@@ -302,7 +312,14 @@ def render(
     ]
     for name, sel in selections.items():
         v = verdicts[name]
-        lim = binding(sel.final, sel.profile.limit, pr, central, s1) if sel.final else "—"
+        if sel.final is None:
+            lim = "—"
+        elif sel.reserve:
+            syn = pct(synthetic_dd(sel.final))
+            lim = (f"regla de reserva: la que menos pierde en el sintético "
+                   f"({syn} frente a −{sel.profile.limit * 100:.0f} %)")  # fmt: skip
+        else:
+            lim = binding(sel.final, sel.profile.limit, pr, central, s1)
         L.append(f"| {name} | −{sel.profile.limit * 100:.0f} % | {describe(sel.final)} | "
                  f"{describe(v.adopted)} | {lim} |")  # fmt: skip
     for name, sel in selections.items():
@@ -316,7 +333,8 @@ def render(
             + "."
         )
         L.append(
-            f"**Estable entre primas:** {'sí' if sel.stable else 'no'}. "
+            f"**Estable entre primas:** "
+            f"{'—' if sel.final is None else ('sí' if sel.stable else 'no')}. "
             f"**Segunda semilla:** {sel.seed2.name if sel.seed2 else 'ninguna'}."
         )
         L.append("**Mitades:** " + "; ".join(
