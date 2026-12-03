@@ -201,13 +201,24 @@ class Gate:
             es = d.targets.get("es", 0.0)
             if eq > 0 and es / eq > spain_hi + 1e-9:
                 target_bad.append((o.day, "España", round(es / eq, 4)))
-            # Peso real al cierre de la sesión en que se ejecuta el plan mensual.
+            # Peso real cuando terminan las órdenes del plan mensual (corrección declarada en el
+            # preregistro 2.7b): al cierre de la sesión en que se han ejecutado todas o, si alguna
+            # no se ejecuta, al caducar (GTD: quinta sesión tras el plan). Sin órdenes, la sesión
+            # siguiente al plan.
             if o.plan is None or o.plan.abstain:
                 continue
             i = days.index(o.day)
             if i + 1 >= len(days):
                 continue
-            ex = days[i + 1]
+            n_orders = len(o.plan.orders)
+            last = min(i + self.guard.retry_sessions, len(days) - 1) if n_orders else i + 1
+            ex = days[last]
+            for j in range(i + 1, last + 1):
+                fills = sum(1 for e in run["events"] if e.kind.value in ("compra", "venta")
+                            and o.day < e.valid_from <= days[j])  # fmt: skip
+                if fills >= n_orders:
+                    ex = days[j]
+                    break
             st = replay([e for e in run["events"] if e.valid_from <= ex], ctx.tax_cfg, until=ex)
             inv_ids = {v: k for k, v in ctx.ids.items()}
             vals = {inv_ids[iid]: q * (last_close_eur(ctx.market, iid, ex) or 0.0)
@@ -387,6 +398,8 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
     lc = R["limites"]["completo"]
     st = R["limites"]["arranques"]
     a(f"Peso real comprobado desde {lc['umbral']:,.0f} € de patrimonio (desviación declarada).")
+    a("Se comprueba cuando terminan las órdenes de cada plan mensual: ejecutadas todas o caducadas "
+      "a las 5 sesiones (corrección de la medida declarada en `config/preregistro_2_7b.yaml`).")
     a("")
     a("| Caso | Objetivos fuera de límites | Planes con peso real comprobado | Peso real fuera | "
       "Fuera por debajo del umbral (se publica) | Bloqueos del envío |")  # fmt: skip
