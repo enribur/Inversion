@@ -258,6 +258,7 @@ Esto pesa más que cualquier optimización:
 8. **Benchmark** (§14.5):
    - **Propuesta:** la mejor alternativa simple de §2.3 con tus mismas restricciones (banda de España incluida si se mantiene), neta de costes e impuestos.
    - Es el benchmark que pide §14 para que la comparación sea justa.
+9. **Perfil — decidido (2026-12-03), provisional:** moderado, con la mezcla 30 % renta variable / 35 % bonos / 15 % oro / 20 % liquidez (hito 1.3, revisión 3, `docs/calidad/2026-12-03_asignacion_rev3.md`). El titular podrá cambiarlo más adelante con las reglas de §15.1.1. `config/risk_limits.yaml` ya recoge su banda.
 
 ## Qué cambió y por qué (revisión 4)
 
