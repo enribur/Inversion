@@ -135,6 +135,11 @@ def main(smoke: bool) -> Path:
                    rule["escalera"]["conservar_no_monetario"],
                    caps=rule["escalera"].get("topes_por_clase"))  # fmt: skip
 
+    def tag(variant: str) -> str:
+        """La regla cambia entre versiones del preregistro: cada versión es un ensayo distinto (el
+        contador cuenta nombres de configuración distintos). Sin regla es siempre lo mismo."""
+        return f"_v{full['version']}" if variant == "con_regla" else ""
+
     # --- Simulador (decide) ---------------------------------------------------------------------
     st = OP.build_state(engine, reader, as_of, pr14)
     rets = st.history.returns[list(CLASSES)]
@@ -216,7 +221,7 @@ def main(smoke: bool) -> Path:
                                 act=v == "con_regla", name=f"moderado_{v}")  # fmt: skip
         res = V.engine_run(
             market, reader, eng_ids, Mix("moderado_decision10", base), tracker,
-            fractional=True, limits=True, configuracion=f"supervivencia:{v}@moderado",
+            fractional=True, limits=True, configuracion=f"supervivencia:{v}{tag(v)}@moderado",
             tariff="ibkr_fija", min_order=500.0, window=win, strategy=strat, min_liquidity=0.0,
         )  # fmt: skip
         eng[v] = (res, strat)
@@ -262,7 +267,7 @@ def main(smoke: bool) -> Path:
                       "coste": cost, "adoptada": float(adopted)}
                      if name == "con_regla" else {})  # fmt: skip
             tracker.record_series(
-                configuracion=f"supervivencia_simulador:{name}@moderado", variante=None,
+                configuracion=f"supervivencia_simulador:{name}{tag(name)}@moderado", variante=None,
                 params={"variante": name, "preregistro_sha": sha,
                         "s_completa": str(np.round(s_full, 4))},
                 metrics={"p_peor": max(u.p.values()), "patrimonio_neto_p50_semilla2": w2,
