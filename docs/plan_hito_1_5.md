@@ -267,7 +267,7 @@ con la historia mensual 1972-2026 (`scripts/diagnosticos/`) muestran que la revi
 ## Resultado del 1.5b (2026-12-03): se adopta la regla de supervivencia
 
 Ejecución que cuenta con el preregistro versión 3 (commit 69ec890), 4 ensayos en `fase1_limites`. Informe:
-`docs/calidad/2026-12-03_limites.md`. Cumple las cinco condiciones preregistradas:
+`docs/calidad/2026-12-03_limites_v3.md`. Cumple las cinco condiciones preregistradas:
 
 - **Peor probabilidad de superar el −25 %:** 1,89 % → 0,06 %.
 - **McNemar:** 132 trayectorias salvadas frente a 1 perdida (p < 0,0001).

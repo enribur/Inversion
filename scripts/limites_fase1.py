@@ -280,7 +280,7 @@ def main(smoke: bool) -> Path:
     elapsed = time.time() - t0
     out_dir = (Path(os.environ.get("SCRATCH", "/tmp")) if smoke
                else REPO_ROOT / "docs" / "calidad")  # fmt: skip
-    out = out_dir / f"{as_of.date()}_limites{'_smoke' if smoke else ''}.md"
+    out = out_dir / f"{as_of.date()}_limites_v{full['version']}{'_smoke' if smoke else ''}.md"
     out.write_text(render(locals()), encoding="utf-8")
     print(out)
     print("adoptada:", adopted, conds)
