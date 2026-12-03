@@ -48,6 +48,7 @@ class MaxDrawdownPolicy(FrozenModel):
     decided_on: str
     # Renta variable mínima solo en emergencia (regla de supervivencia, hito 1.5b revisión 4).
     emergency_min_equity: float = Field(ge=0.0, le=1.0, default=0.30)
+    emergency_max_liquidity: float = Field(ge=0.0, le=1.0, default=0.70)
 
 
 class SpainStocksSleeve(FrozenModel):

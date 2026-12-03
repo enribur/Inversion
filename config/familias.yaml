@@ -44,3 +44,10 @@ familias:
       config/preregistro_1_5b.yaml (bloque revision_4). Descripción actualizada el 2026-12-03 tras la ejecución;
       la familia y su contador no cambian
     seleccion: true
+  fase1_puerta:
+    hito: "1.6"
+    descripcion: >-
+      Puerta de la Fase 1: prueba de integración del sistema congelado (config/sistema_fase1.yaml) en el simulador
+      del 1.3 y en el motor diario con arranques escalonados, y comparativa ETFs frente a fondos traspasables
+      (decisión 6). Comprueba; no elige nada
+    seleccion: false

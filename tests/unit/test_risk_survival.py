@@ -77,3 +77,14 @@ def test_check_ladder_rejects_unreachable_steps() -> None:
     fine = ladder(BASE, CLASSES, [0.30, 0.25, 0.20, 0.15, 0.10, 0.05, 0.0],
                   [0.875, 0.75, 0.625, 0.5, 0.375, 0.25, 0.125, 0.0])  # fmt: skip
     check_ladder(fine, 0.10)
+
+
+def test_ladder_caps_keep_gold_at_its_band_and_redistribute() -> None:
+    steps = ladder(BASE, CLASSES, [0.30, 0.15, 0.0], [0.5, 0.0], caps={"oro": 0.15, "bonos": 0.60})
+    for w in steps[:3]:
+        assert w[3] == pytest.approx(0.15)  # sin tope el oro subiría al 21 %
+        assert w.sum() == pytest.approx(1.0)
+    # Renta variable 0: bonos 0,35 + 0,30 × 35/55, monetario 0,20 + 0,30 × 20/55.
+    np.testing.assert_allclose(steps[2], [0, 0, 0.35 + 0.3 * 35 / 55, 0.15, 0.20 + 0.3 * 20 / 55])
+    with pytest.raises(ValueError, match="topes"):
+        ladder(BASE, CLASSES, [0.0], [], caps={"bonos": 0.1, "oro": 0.1, "mon": 0.1})

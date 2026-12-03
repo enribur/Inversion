@@ -288,3 +288,17 @@ también pasa a liquidez»), no a los resultados. La versión 2 también adoptab
 - Su valor está en las colas que la historia de ETFs no contiene: el sintético y las trayectorias simuladas.
 - La tabla S sale de la historia, y la «diversificación fallida» (bonos y oro cayendo con la bolsa) daría una S
   del 33,4 %. La regla solo conoce el pasado: por eso la correlación bonos-acciones queda en vigilancia.
+
+### Versión 4 del preregistro (2026-12-03): topes por clase
+
+El test de coherencia del 1.6 (`tests/unit/test_sistema_fase1.py`) encontró dos incoherencias de la regla
+adoptada con `config/risk_limits.yaml`:
+
+1. **Liquidez por encima del 70 %** en los escalones 11-14. El titular autorizó una liquidez máxima de emergencia
+   del 100 % (`emergency_max_liquidity`). No cambia la regla.
+2. **Oro hasta el 21 %** en los escalones 1-8, cuando la banda del titular es 0-15 %. La escalera respeta ahora el
+   tope de cada clase y reparte lo sobrante entre las demás. Esto cambia la regla, así que la versión 4 se
+   revalida con otra ejecución que cuenta. Los 4 ensayos de la versión 3 siguen registrados y cuentan.
+
+Fallo del proceso: la versión 3 se ejecutó sin comprobar la escalera contra las bandas. La comprobación queda
+ahora como test permanente.

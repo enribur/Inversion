@@ -10,7 +10,7 @@ máximo por clase y mes. No usa ningún modelo de volatilidad.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -35,14 +35,38 @@ def worst_drawdown(x: Array, w: Array, horizon: int) -> float:
     return worst
 
 
+def _cap(d: dict[str, float], caps: Mapping[str, float], free: Sequence[str]) -> dict[str, float]:
+    """Recorta cada clase a su tope y reparte lo sobrante entre las clases de `free` que no lo han
+    alcanzado, en proporción a su peso (iterando hasta que nada pase de su tope)."""
+    d = dict(d)
+    for _ in range(len(d) + 1):
+        excess = sum(max(0.0, d[k] - caps[k]) for k in d if k in caps)
+        if excess <= 1e-12:
+            return d
+        for k in d:
+            if k in caps and d[k] > caps[k]:
+                d[k] = caps[k]
+        room = [k for k in free if d[k] < caps.get(k, 1.0) - 1e-12]
+        total = sum(d[k] for k in room)
+        if not room or total <= 0:
+            raise ValueError("los topes por clase no dejan sitio a la escalera")
+        for k in room:
+            d[k] += excess * d[k] / total
+    raise ValueError("los topes por clase no convergen")
+
+
 def ladder(
     base: dict[str, float], classes: Sequence[str], rv_steps: Sequence[float],
     keep_steps: Sequence[float], equity: Sequence[str] = ("rv", "es"), money: str = "mon",
+    caps: Mapping[str, float] | None = None,
 ) -> list[Array]:  # fmt: skip
     """Escalera de mezclas, de la más arriesgada (la del titular) a toda en monetario.
     1) La renta variable total recorre `rv_steps` (mismo reparto interno); el resto, en las
-    proporciones de la base. 2) Con la renta variable al último valor, la parte no monetaria del
-    resto se conserva en las fracciones `keep_steps` y lo demás va al monetario."""
+    proporciones de la base, sin pasar del tope de cada clase (`caps`; lo sobrante va a las demás
+    del resto). 2) Con la renta variable al último valor, la parte no monetaria del resto se
+    conserva en las fracciones `keep_steps` y lo demás va al monetario (aquí sin tope: su límite de
+    emergencia lo comprueba quien use la escalera)."""
+    caps = dict(caps or {})
     eq_total = sum(base[k] for k in equity)
     rest = {k: v for k, v in base.items() if k not in equity}
     rest_total = sum(rest.values())
@@ -52,8 +76,8 @@ def ladder(
         return np.array([d.get(c, 0.0) for c in classes])
 
     for rv in rv_steps:
-        d = {k: base[k] / eq_total * rv for k in equity}
-        d |= {k: v / rest_total * (1 - rv) for k, v in rest.items()}
+        r = _cap({k: v / rest_total * (1 - rv) for k, v in rest.items()}, caps, list(rest))
+        d = {k: base[k] / eq_total * rv for k in equity} | r
         out.append(vec(d))
     last = dict(zip(classes, out[-1], strict=True))
     for f in keep_steps:

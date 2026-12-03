@@ -132,7 +132,8 @@ def main(smoke: bool) -> Path:
     max_change = float(rule["cambio_maximo_mes"])
     base = {"rv": 0.27, "es": 0.03, "bonos": 0.35, "oro": 0.15, "mon": 0.20}  # decisión 10
     steps = ladder(base, CLASSES, rule["escalera"]["renta_variable"],
-                   rule["escalera"]["conservar_no_monetario"])  # fmt: skip
+                   rule["escalera"]["conservar_no_monetario"],
+                   caps=rule["escalera"].get("topes_por_clase"))  # fmt: skip
 
     # --- Simulador (decide) ---------------------------------------------------------------------
     st = OP.build_state(engine, reader, as_of, pr14)
