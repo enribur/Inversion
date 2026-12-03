@@ -1,0 +1,83 @@
+# Preregistro del hito 1.5b (docs/plan_hito_1_5.md, revisión 3, aprobada por el titular el 2026-12-03).
+# Se sube a git ANTES de la primera ejecución de la familia fase1_limites. scripts/limites_fase1.py se niega a
+# ejecutar si este fichero no está en git o tiene cambios. Cambiarlo después exige declararlo; cuenta como ensayo.
+version: 1
+plan: "docs/plan_hito_1_5.md (revisión 3 del 1.5b)"
+modelo_riesgo: E_fhs_garch            # elegido en el 1.5a (docs/calidad/2026-12-03_riesgo.md)
+parametros_modelo: config/preregistro_1_5.yaml
+
+# Regla condicional (revisión 3, punto 1). Cada sesión, al cierre, con la previsión del día siguiente:
+#   P(caída desde el máximo ≥ caida_maxima en las próximas `horizonte` sesiones | caída actual) ≤ prob_maxima.
+# Cálculo: trayectorias FHS (residuos conjuntos de las últimas 500 sesiones, volatilidad prevista del modelo E
+# constante en el horizonte). Para cada trayectoria i, s_i = menor escala de volatilidad con la que llega a la
+# caída máxima (bisección, 30 iteraciones, s ∈ [0, 20]). Umbral s* = cuantil prob_maxima de s_i / c.
+# Ratio = ES / ES* = 1 / s*. Límite superado si ratio > 1. ES* = ES / ratio (ES 97,5 % del modelo E).
+regla:
+  caida_maxima: 0.25                  # config/risk_limits.yaml (titular)
+  prob_maxima: 0.05                   # prob_maxima del perfil moderado (titular)
+  horizonte: 63
+  trayectorias: 5000
+  semilla: 20261204
+  bisecciones: 30
+  escala_maxima: 20.0
+
+# Corrección de la subestimación a varios días (revisión 3, punto 2), punto en el tiempo:
+# c = menor valor de la rejilla con el que la probabilidad prevista media de caídas ≥ 5 % en 63 sesiones no queda
+# por debajo de la frecuencia real, con los arranques ya resueltos (uno cada 21 sesiones desde el primer día del
+# modelo; resuelto = arranque + 63 ≤ día de decisión). Con menos de `minimo_arranques`, c = c_inicial.
+correccion:
+  rejilla: {desde: 1.00, hasta: 2.00, paso: 0.05}
+  caida_calibracion: 0.05
+  horizonte: 63
+  cada: 21
+  minimo_arranques: 36
+  c_inicial: 1.25
+  # si ni 2,00 basta, se usa 2,00 y se declara
+
+# Acciones (revisión 3, punto 3), dentro de las bandas de config/risk_limits.yaml:
+acciones:
+  clase_reducible: oro                # la renta variable (30 %) ya está en su mínimo
+  escalones_oro: [0.15, 0.10, 0.05, 0.0]   # pesos objetivo del oro; lo liberado va a XEON (mon)
+  bajada: "un escalón por sesión con ratio > 1, como mucho 2 escalones (10 puntos) por mes natural"
+  veto_compras: "con ratio > 1 no se compra oro (ni renta variable por encima de su objetivo)"
+  reentrada: {ratio_menor_que: 0.80, sesiones_seguidas: 10, escalones: 1}
+  renta_variable_en_minimo: "si con el oro a 0 el ratio sigue > 1: alerta publicada; no se vende renta variable"
+  variantes: [sin_acciones, solo_vetos, vetos_y_reduccion]
+
+# Protección ante fallos (plan §6):
+fallos:
+  sin_dato_volatilidad_x: 1.5         # día sin cierre usable de una clase: su volatilidad prevista × 1,5
+  sesiones_sin_dato_maximas: 5        # más seguidas: no se compra nada salvo XEON (mon), y se alerta
+  degradado:
+    basilea_roja: {ventana: 250, excepciones_99_minimas: 10}
+    kupiec_975: {ventana: 500, alfa: 0.05}
+    efecto: "ratio × max(1, ES_C / ES_E): el modelo más prudente (G = máx. de E y C)"
+
+# Validación (revisión 3, punto 4).
+motor_diario:
+  periodo: {desde: primer_dia_modelo, hasta: "2026-11-30"}   # el modelo E existe desde 2014-02-21
+  politica: "decisión 10: moderado, tarifa fija, umbral 500 €, 20 % XEON, aportaciones del titular"
+  # Solo información (una trayectoria): coste, veces que actúa, caída máxima.
+simulador_mensual:
+  base: "evaluación del 1.3/1.4 (allocation.evaluate y wealth_median) con config/preregistro_1_4.yaml"
+  aproximacion_volatilidad: "EWMA de las rentabilidades mensuales de la trayectoria, λ = 0,97 (RiskMetrics
+    mensual), dividida por √21; arranque con la desviación mensual histórica de la mezcla"
+  umbral_volatilidad: "tabla σ*(caída) de la volatilidad diaria de la cartera con la que la regla da ratio = 1,
+    calculada con el modelo E y la c del último día (declarado: la forma de la cola actual)"
+  rejilla_caida: [0.0, 0.025, 0.05, 0.075, 0.10, 0.125, 0.15, 0.175, 0.20, 0.225]
+  reentrada: "ratio < 0,80 a fin de mes: un escalón"
+  bajada: "un escalón por mes con ratio > 1"
+adopcion:
+  # Se decide con el simulador (la única fuente con probabilidad). Para cada variante con acciones:
+  reduce_probabilidad: "peor probabilidad de superar el −25 % (máximo del 1.3) estrictamente menor que sin acciones"
+  coste_maximo: 0.0053                # patrimonio mediano neto a 10 años, frente a sin acciones (umbral del 1.4)
+  orden: [vetos_y_reduccion, solo_vetos]   # la primera que cumpla las dos; si ninguna, sin acciones (alerta solo)
+informacion:
+  - prevision_dia_siguiente           # ES, ES*, ratio, probabilidad y c al último cierre
+  - tabla_k                           # k(caída) = (0,25 − caída) / ES*(caída)
+  - crisis_historicas: {"2011 euro": ["2011-07-01", "2011-12-30"], "2013 taper": ["2013-05-15", "2013-06-28"],
+      "2015-08": ["2015-08-10", "2015-09-30"], "2016 Brexit": ["2016-06-20", "2016-07-08"],
+      "2018 T4": ["2018-10-01", "2018-12-31"], "2020-03": ["2020-02-17", "2020-04-30"],
+      "2022": ["2022-01-03", "2022-10-31"]}
+  - correlacion_bonos_acciones        # régimen de signo (20 sesiones seguidas > 0)
+  - sesiones_degradadas_y_sin_datos

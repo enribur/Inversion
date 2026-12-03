@@ -36,3 +36,10 @@ familias:
       FHS-GJR-GARCH, Ledoit-Wolf de dos ventanas y combinado) backtesteados y elegidos según
       config/preregistro_1_5.yaml
     seleccion: true
+  fase1_limites:
+    hito: "1.5b"
+    descripcion: >-
+      Límites automáticos derivados del −25 %: regla condicional de probabilidad de caída con el modelo E,
+      variantes sin acciones, solo vetos y vetos con reducción del oro, en el simulador del 1.3 y en el motor
+      diario, según config/preregistro_1_5b.yaml
+    seleccion: true
