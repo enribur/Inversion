@@ -510,3 +510,32 @@ def test_survival_ladder_quiet_changes_nothing_and_deep_fall_derisks() -> None:
     coarse = ((0.5, 0.3, 0.2), (0.0, 0.0, 1.0))
     with pytest.raises(ValueError, match="salto"):
         simulate(ret, replace(base, risk_overlay=SimLadder(coarse, (0.1, 0.0))), 0.0)
+
+
+def test_spain_share_cap_in_the_simulator_matches_the_engine_rule() -> None:
+    """Preregistro 2.7, como el motor: España (clase 1) solo se compra hasta el 15 % de la renta
+    variable (clases 0 y 1). Se mide con España subiendo un 100 % en el mes: lo que gana el
+    patrimonio es exactamente lo comprado de España."""
+    tg = np.array([0.15, 0.25, 0.50])
+    rets = np.array([[[0.0, 1.0, 0.0]]])
+
+    def bought_spain(share_caps: tuple[tuple[int, tuple[int, ...], float], ...]) -> float:
+        spec = PolicySpec(targets=tg, share_caps=share_caps, initial=0.0, monthly=0.0, **NO_COST)
+        res = simulate(rets, spec, cash_rate=0.0, initial_values=np.array([150.0, 0.0, 450.0]),
+                       initial_cash=400.0)  # fmt: skip
+        return float(res.nav[0, -1] - res.nav[0, 0])
+
+    assert bought_spain(((1, (0, 1), 0.15),)) == pytest.approx(0.15 * 150 / 0.85)
+    assert bought_spain(()) > 100  # sin la corrección, todo lo invertible va a España
+
+
+def test_spain_above_its_band_is_sold_to_its_target_share_in_the_simulator() -> None:
+    # España 50 / 150 = 33 % de la renta variable (> 22,5 %): vende hasta el 10 % (3/30):
+    # (50 − 0,10 × 150) / 0,9 = 38,89 €; con España bajando un 100 %, la pérdida es lo que queda.
+    tg = np.array([0.27, 0.03, 0.70])
+    spec = PolicySpec(targets=tg, share_caps=((1, (0, 1), 0.15),), initial=0.0, monthly=0.0,
+                      **NO_COST)  # fmt: skip
+    res = simulate(np.array([[[0.0, -1.0, 0.0]]]), spec, cash_rate=0.0,
+                   initial_values=np.array([100.0, 50.0, 700.0]), initial_cash=150.0)  # fmt: skip
+    left = 50 - (50 - 0.10 * 150) / 0.9
+    assert float(res.nav[0, 0] - res.nav[0, -1]) == pytest.approx(left)

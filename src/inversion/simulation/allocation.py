@@ -58,6 +58,8 @@ class Task:
     min_liquidity: float | None = None
     # Hito 1.5b: regla de caída en el simulador (policy.SimOverlay); None = sin acciones.
     risk_overlay: Any = None
+    # Preregistro 2.7: banda de España dentro de la renta variable en la política de compras.
+    spain_cap: bool = False
 
 
 def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySpec]:
@@ -77,6 +79,8 @@ def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySp
         kw = {"min_liquidity": task.min_liquidity, **kw}
     if task.risk_overlay is not None:
         kw = {"risk_overlay": task.risk_overlay, **kw}
+    if task.spain_cap:
+        kw = {"share_caps": R.spain_share_cap(), **kw}
     wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, task.tariff, **limits, **kw)
     risk = wealth
     if st.pr["riesgo_sin_comision_minima"]:  # también sin el mínimo de la tarifa fija de España

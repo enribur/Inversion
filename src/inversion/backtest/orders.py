@@ -9,6 +9,11 @@ Política "completo": vende lo que supera su peso en más de la banda y compra l
 Política "aportaciones con banda" (plan de la Fase 1, revisión 4): vende como "completo" lo que
 supera su peso en más de la banda, hasta el objetivo, y compra como "aportaciones" (sin banda en las
 compras), con la liquidez invertible más lo obtenido en la venta.
+
+Bandas dentro de un grupo (`share_caps`, preregistro 2.7): un instrumento con peso máximo dentro de
+su grupo (España dentro de la renta variable) solo se compra hasta ese máximo; si lo que cabe no
+llega a la compra mínima, la compra va al siguiente más rezagado. Si lo supera en más de la banda,
+se vende hasta su objetivo.
 """
 
 from __future__ import annotations
@@ -44,6 +49,12 @@ def _units(amount: float, price: float, fractional: bool) -> float:
     return math.floor(q * 1e6) / 1e6 if fractional else float(math.floor(q + 1e-9))
 
 
+def _share(iid: int, members: tuple[int, ...], values: dict[int, float]) -> float:
+    """Peso de `iid` dentro de su grupo (0 si el grupo está vacío)."""
+    group = sum(values.get(m, 0.0) for m in members)
+    return values.get(iid, 0.0) / group if group > 0 else 0.0
+
+
 def make_orders(
     cfg: BacktestConfig,
     day: date,
@@ -68,6 +79,7 @@ def make_orders(
     keep_share = max(cfg.min_liquidity, 1.0 - sum(targets.values()))
     keep = keep_share * nav + reserve
     investable = cash - keep
+    after = dict(values)  # valores tras las ventas de este reequilibrio
     if cfg.order_policy in (OrderPolicy.COMPLETO, OrderPolicy.APORTACIONES_CON_BANDA):
         weight = {
             i: (values.get(i, 0.0) / nav if nav > 0 else 0.0) for i in set(values) | set(targets)
@@ -77,6 +89,8 @@ def make_orders(
         for members, cap in cfg.group_caps:
             if sum(weight.get(i, 0.0) for i in members) > cap + 1e-12:
                 group_over |= {i for i in members if weight.get(i, 0.0) > targets.get(i, 0.0)}
+        share_over = {i for i, members, cap in cfg.share_caps
+                      if _share(i, members, values) > cap + cfg.rebalance_band + 1e-12}  # fmt: skip
         for iid in sorted(set(values) | set(targets)):
             w = weight[iid]
             excess = w - targets.get(iid, 0.0)
@@ -84,13 +98,23 @@ def make_orders(
                 excess > cfg.rebalance_band
                 or w > cfg.caps.get(iid, 1.0) + 1e-12
                 or iid in group_over
+                or iid in share_over
                 or iid in force_sell
             )
+            sell_eur = excess * nav
+            if iid in share_over:  # hasta su objetivo DENTRO del grupo (10 % de la renta variable)
+                members = next(m for i, m, _c in cfg.share_caps if i == iid)
+                tg_group = sum(targets.get(m, 0.0) for m in members)
+                ts = targets.get(iid, 0.0) / tg_group if tg_group > 0 else 0.0
+                group = sum(values.get(m, 0.0) for m in members)
+                sell_eur = max(sell_eur, (values.get(iid, 0.0) - ts * group) / (1 - ts))
+                excess = max(excess, sell_eur / nav if nav > 0 else 0.0)
             if over and excess > 0 and iid in prices_eur:
-                q = min(qty.get(iid, 0.0), _units(excess * nav, prices_eur[iid], cfg.fractional))
+                q = min(qty.get(iid, 0.0), _units(sell_eur, prices_eur[iid], cfg.fractional))
                 if q > 0:
                     orders.append(Order(iid, -1, q, day))
                     investable += q * prices_eur[iid]
+                    after[iid] = after.get(iid, 0.0) - q * prices_eur[iid]
     deficits = sorted(
         (
             (targets[i] * nav - values.get(i, 0.0), i)
@@ -112,6 +136,11 @@ def make_orders(
         amount = investable if cfg.max_orders_per_rebalance == 1 else min(deficit, investable)
         # Tope del peso máximo: recortar la orden en vez de dejar que el Risk Engine la vete entera.
         amount = min(amount, cfg.max_weight_per_instrument * nav - values.get(iid, 0.0))
+        # Banda dentro del grupo (España en la renta variable): solo hasta su máximo.
+        for i, members, cap in cfg.share_caps:
+            if i == iid:  # con los valores tras las ventas del mismo reequilibrio
+                group = sum(after.get(m, 0.0) for m in members)
+                amount = min(amount, (cap * group - after.get(iid, 0.0)) / (1 - cap) + cost_buffer)
         amount -= cost_buffer
         if amount < cfg.min_order_eur or amount <= 0:
             continue

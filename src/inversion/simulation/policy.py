@@ -47,6 +47,9 @@ class PolicySpec:
     # Límites exteriores de grupos (p. ej. renta variable = global + España ≤ 50 %): si el grupo los
     # supera, cada miembro por encima de su objetivo se vende hasta él.
     group_caps: tuple[tuple[tuple[int, ...], float], ...] = ()
+    # Banda de una clase DENTRO de su grupo (España en la renta variable, preregistro 2.7): (clase,
+    # miembros del grupo, peso máximo en el grupo). Como `share_caps` del motor.
+    share_caps: tuple[tuple[int, tuple[int, ...], float], ...] = ()
     min_liquidity: float = 0.05
     initial: float = 100.0
     monthly: float = 250.0
@@ -269,9 +272,21 @@ def simulate(
             idx = list(members)
             breach = w[:, idx].sum(1) > cap + 1e-12
             over[:, idx] |= breach[:, None] & (w[:, idx] > tg2[:, idx])
+        share_sell = np.zeros_like(v)
+        for j_s, members, cap in spec.share_caps:
+            grp = v[:, list(members)].sum(1)
+            share = np.divide(v[:, j_s], grp, out=np.zeros_like(grp), where=grp > 0)
+            hit_s = share > cap + spec.band + 1e-12
+            over[:, j_s] |= hit_s
+            # Hasta su objetivo DENTRO del grupo (como el motor).
+            tgg = tg2[:, list(members)].sum(1)
+            ts = np.divide(tg2[:, j_s], tgg, out=np.zeros_like(tgg), where=tgg > 0)
+            share_sell[:, j_s] = np.where(hit_s, np.maximum(v[:, j_s] - ts * grp, 0.0) / (1 - ts),
+                                          0.0)  # fmt: skip
         for j in range(k):
             if over[:, j].any():
                 amount = np.where(over[:, j], np.maximum(w[:, j] - tg2[:, j], 0.0) * total, 0.0)
+                amount = np.maximum(amount, share_sell[:, j])
                 sell_class(j, amount)
         # 4. Una compra a la clase más rezagada.
         total = v.sum(1) + cash
@@ -282,6 +297,19 @@ def simulate(
         jb = np.argmax(deficit, axis=1)
         ok = (investable > 0) & (deficit[rows, jb] > 0)
         amount = np.where(ok, investable - commission(investable, jb), 0.0)
+        # Banda dentro del grupo: la clase solo se compra hasta su máximo; si lo que cabe no llega
+        # a la compra mínima, la compra va a la siguiente más rezagada (como el motor).
+        for j_s, members, cap in spec.share_caps:
+            grp = v[:, list(members)].sum(1)
+            room = np.maximum((cap * grp - v[:, j_s]) / (1 - cap), 0.0)
+            hit = (jb == j_s) & (np.minimum(amount, room) < max(spec.min_order, 1e-9))
+            if hit.any():
+                d2 = deficit.copy()
+                d2[:, j_s] = -np.inf
+                jb = np.where(hit, np.argmax(d2, axis=1), jb)
+                ok = (investable > 0) & (deficit[rows, jb] > 0)
+                amount = np.where(ok, investable - commission(investable, jb), 0.0)
+            amount = np.where(jb == j_s, np.minimum(amount, room), amount)
         amount = np.where(amount >= spec.min_order, amount, 0.0)
         amount = np.maximum(amount, 0.0)
         comm = commission(amount, jb)

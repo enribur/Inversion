@@ -107,3 +107,34 @@ def test_risk_engine_force_sell_and_no_buy() -> None:
     buys = make_orders(cfg, date(2020, 6, 1), t2, values, dict(values), PRICES, 200.0, nav,
                        0.0, 0.0, frozenset({ORO}))  # fmt: skip
     assert [o.iid for o in buys if o.side > 0] and all(o.iid != ORO for o in buys)
+
+
+SPAIN = ((ES, (RV, ES), 0.15),)
+
+
+def test_spain_is_bought_only_up_to_its_band_within_equity() -> None:
+    """Preregistro 2.7: con 200 € de global y nada de España, España solo admite
+    (0,15 × 200) / 0,85 = 35,29 € aunque sea la más rezagada."""
+    tg = {RV: 0.15, ES: 0.25, BON: 0.35, ORO: 0.15}
+    vals = {RV: 200.0, BON: 300.0, ORO: 150.0}
+    cash = 350.0
+    nav = sum(vals.values()) + cash
+
+    def buys(cfg: BacktestConfig) -> dict[int, float]:
+        orders = make_orders(cfg, date(2020, 6, 1), tg, vals, dict(vals), PRICES, cash, nav,
+                             0.0, 0.0)  # fmt: skip
+        return {o.iid: o.qty for o in orders if o.side > 0}
+
+    assert buys(_cfg(share_caps=SPAIN))[ES] == pytest.approx(0.15 * 200 / 0.85)
+    assert buys(_cfg())[ES] == pytest.approx(250.0)  # sin la corrección, todo lo invertible
+    # Con compra mínima de 50 €, lo que cabe (35 €) no llega: la compra va a la siguiente (bonos).
+    b = buys(_cfg(share_caps=SPAIN, min_order_eur=50.0))
+    assert set(b) == {BON}, b
+
+
+def test_spain_above_its_band_plus_tolerance_is_sold_to_target() -> None:
+    # España = 30 / 120 = 25 % de la renta variable (> 15 + 7,5): vende hasta su objetivo DENTRO de
+    # la renta variable (3 / 30 = 10 %): (30 − 0,10 × 120) / 0,9 = 20.
+    s = _sales(_cfg(share_caps=SPAIN), {RV: 90, ES: 30, BON: 350, ORO: 150}, 380.0)
+    assert set(s) == {ES} and s[ES] == pytest.approx(20.0)
+    assert _sales(_cfg(), {RV: 90, ES: 30, BON: 350, ORO: 150}, 380.0) == {}

@@ -39,7 +39,14 @@ from inversion.pit.api import PitReader
 from inversion.simulation.daily import Parts, Shapes
 from inversion.simulation.inputs import CLASSES, History
 from inversion.simulation.policy import max_drawdown, simulate
-from inversion.simulation.run import Margin, Mix, base_spec, outer_limits, simulate_mix
+from inversion.simulation.run import (
+    Margin,
+    Mix,
+    base_spec,
+    outer_limits,
+    simulate_mix,
+    spain_share_cap,
+)
 from inversion.validation.tracking import Tracker
 
 START, END = date(2010, 10, 1), date(2026, 11, 30)
@@ -79,6 +86,7 @@ def owner_config(
     min_order: float,
     min_liquidity: float,
     capital: float | None = None,
+    spain_cap: bool = False,
 ) -> BacktestConfig:
     """Configuración del motor con la política del titular. La usan la validación (`engine_run`) y
     el runtime (`portfolio.orders`, hito 2.3): una sola definición, así el sistema que opera es el
@@ -95,6 +103,11 @@ def owner_config(
                 for members, cap in groups
             ),
         }  # fmt: skip
+        if spain_cap and "es" in cls_ids:  # preregistro 2.7
+            lim["share_caps"] = tuple(
+                (cls_ids[CLASSES[j]], tuple(cls_ids[CLASSES[i]] for i in members
+                                            if CLASSES[i] in cls_ids), cap)
+                for j, members, cap in spain_share_cap())  # fmt: skip
     return BacktestConfig(
         start=window[0],
         end=window[1],
@@ -126,6 +139,7 @@ def engine_run(
     window: tuple[date, date] = (START, END),
     strategy: Strategy | None = None,
     min_liquidity: float = MIN_LIQUIDITY,
+    spain_cap: bool = False,
 ) -> BacktestResult:
     """Motor con la política del titular. `strategy`: otra estrategia sobre las mismas
     instrucciones (la del Risk Engine del 1.5b); por defecto, los pesos fijos de la mezcla.
@@ -139,7 +153,9 @@ def engine_run(
         variant += "_con_limites"
     cfg = owner_config(cls_ids, mix.weights, window=window, fractional=fractional, limits=limits,
                        tariff=tariff, min_order=min_order, min_liquidity=min_liquidity,
-                       capital=capital)  # fmt: skip
+                       capital=capital, spain_cap=spain_cap)  # fmt: skip
+    if spain_cap:
+        variant += "_espana_en_rv"
     strat = strategy or FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
     return run_backtest(
         cfg, strat, market, reader, load_costs(), load_tax(), load_delisting(),

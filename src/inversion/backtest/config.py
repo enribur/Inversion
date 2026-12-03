@@ -56,6 +56,10 @@ class BacktestConfig(FrozenModel):
     # (policy.simulate, paso 3). Por instrumento y por grupo (renta variable global + España).
     caps: dict[int, float] = Field(default_factory=dict)
     group_caps: tuple[tuple[tuple[int, ...], float], ...] = ()
+    # Banda de un instrumento DENTRO de su grupo (España dentro de la renta variable, preregistro
+    # 2.7): (instrumento, miembros del grupo, peso máximo en el grupo). Las compras no la pasan; si
+    # la supera en más de la banda, se vende hasta su objetivo.
+    share_caps: tuple[tuple[int, tuple[int, ...], float], ...] = ()
     costs: bool = True
     cost_multiplier: float = Field(default=1.0, ge=0)
     taxes: bool = True

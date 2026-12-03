@@ -102,6 +102,17 @@ def outer_limits() -> tuple[Array, tuple[tuple[tuple[int, ...], float], ...]]:
     return caps, ((eq, float(outer["renta_variable"]["max"])),)
 
 
+def spain_share_cap() -> tuple[tuple[int, tuple[int, ...], float], ...]:
+    """Banda de España dentro de la renta variable (preregistro 2.7), en índices del simulador."""
+    import yaml
+
+    from inversion.core.config import config_dir
+
+    lim = yaml.safe_load((config_dir() / "risk_limits.yaml").read_text(encoding="utf-8"))
+    eq = tuple(CLASSES.index(k) for k in EQUITY)
+    return ((CLASSES.index("es"), eq, float(lim["spain_band_within_equity"]["max"])),)
+
+
 def base_spec(
     mix: Mix,
     half_spread_bp: Mapping[str, float],
