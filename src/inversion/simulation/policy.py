@@ -177,6 +177,9 @@ def simulate(
         s_tab = np.asarray(ov.s, dtype=float)
         if lad.shape != (len(ov.s), k) or not np.allclose(lad[0], tg):
             raise ValueError("la escalera no encaja con la política (escalón 0 = objetivos)")
+        from inversion.risk.survival import check_ladder
+
+        check_ladder(list(lad), ov.max_change)
 
     c_rate, c_min, c_fee = (np.full(k, x) for x in (spec.commission_rate, spec.commission_min,
                                                        spec.commission_fee))  # fmt: skip

@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 
 from inversion.backtest.engine import first_session_of_month
 from inversion.pit.api import PitView
-from inversion.risk.survival import move, required_step
+from inversion.risk.survival import check_ladder, move, required_step
 
 Array = NDArray[np.float64]
 
@@ -45,6 +45,9 @@ class SurvivalWeights:
     log: list[tuple[str, int, float]] = field(default_factory=list)
     days_reduced: int = 0
     worst_dd: float = 0.0
+
+    def __post_init__(self) -> None:
+        check_ladder(self.steps, self.max_change)
 
     def is_rebalance_day(self, day: date, prev: date | None) -> bool:
         r = self.daily_returns.get(day)

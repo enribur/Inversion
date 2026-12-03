@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from inversion.risk.survival import (
+    check_ladder,
     cushion,
     ladder,
     move,
@@ -67,3 +68,12 @@ def test_survival_table_is_monotone_for_a_crash_history() -> None:
     x[100:118, 0] = -0.05  # crac largo de la renta variable
     s = survival_table(x, ladder(BASE, CLASSES, [0.30, 0.20, 0.10, 0.0], [0.0]), 36)
     assert s[0] > s[1] > s[2] and s[-1] == pytest.approx(0.0)
+
+
+def test_check_ladder_rejects_unreachable_steps() -> None:
+    coarse = ladder(BASE, CLASSES, [0.30, 0.15, 0.0], [0.5, 0.0])  # bonos −25 puntos de golpe
+    with pytest.raises(ValueError, match="salto"):
+        check_ladder(coarse, 0.10)
+    fine = ladder(BASE, CLASSES, [0.30, 0.25, 0.20, 0.15, 0.10, 0.05, 0.0],
+                  [0.875, 0.75, 0.625, 0.5, 0.375, 0.25, 0.125, 0.0])  # fmt: skip
+    check_ladder(fine, 0.10)

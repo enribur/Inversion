@@ -491,7 +491,7 @@ def test_survival_ladder_quiet_changes_nothing_and_deep_fall_derisks() -> None:
     ret[:, 3:9, 0] = -0.08  # crac: −40 % en seis meses en la clase 0
     tg = np.array([0.5, 0.3, 0.2])
     base = PolicySpec(targets=tg, initial=10_000.0, monthly=200.0, **NO_COST)
-    steps = ((0.5, 0.3, 0.2), (0.4, 0.3, 0.3), (0.3, 0.3, 0.4), (0.0, 0.0, 1.0))
+    steps = ((0.5, 0.3, 0.2), (0.4, 0.3, 0.3), (0.3, 0.3, 0.4), (0.2, 0.3, 0.5))
     quiet = ret.copy()
     quiet[:, 3:9, 0] = 0.004  # sin crac: la caída nunca llega al −25 %
     zero = SimLadder(steps, (0.0, 0.0, 0.0, 0.0))
@@ -507,3 +507,6 @@ def test_survival_ladder_quiet_changes_nothing_and_deep_fall_derisks() -> None:
     assert np.median(max_drawdown(hot.twr)) > np.median(max_drawdown(plain.twr))
     with pytest.raises(ValueError, match="escalera"):
         simulate(ret, replace(base, risk_overlay=SimLadder(steps[1:], (0.1, 0.1, 0.0))), 0.0)
+    coarse = ((0.5, 0.3, 0.2), (0.0, 0.0, 1.0))
+    with pytest.raises(ValueError, match="salto"):
+        simulate(ret, replace(base, risk_overlay=SimLadder(coarse, (0.1, 0.0))), 0.0)

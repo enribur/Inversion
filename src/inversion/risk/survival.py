@@ -63,6 +63,17 @@ def ladder(
     return out
 
 
+def check_ladder(steps: Sequence[Array], max_change: float) -> None:
+    """Cada escalón tiene que poder alcanzarse desde el anterior dentro del cambio máximo mensual
+    por clase; si no, la regla se quedaría clavada antes de llegar a la liquidez."""
+    for i in range(len(steps) - 1):
+        jump = float(np.abs(steps[i + 1] - steps[i]).max())
+        if jump > max_change + 1e-12:
+            raise ValueError(
+                f"escalón {i}→{i + 1}: salto de {jump:.3f} > cambio máximo {max_change}"
+            )
+
+
 def survival_table(x: Array, steps: Sequence[Array], horizon: int) -> Array:
     return np.array([worst_drawdown(x, w, horizon) for w in steps])
 
