@@ -54,9 +54,14 @@ classes:
       # hasta 1998. Evita además el tipo de cambio en media mensual anterior a 1999.
       - {kind: index, index: ORO_FRANKFURT_DEM, currency: DEM, start: "1971-08-01"}
     usd_to_eur: true
-    instrument: 4GLD.XETRA                # Xetra-Gold (EUR), custodia ≈ 0,30 % anual
+    # Hito 1.4 (2026-12-03): Xetra-Gold (4GLD) no se puede comprar en España (sin KID en español,
+    # CNMV 2024-10). Candidato: Invesco Physical Gold (8PSG, IE00B579F325, TER 0,12 %), KID en español
+    # pendiente de comprobar en IBKR antes de usar dinero real (docs/fuentes/instrumentos_1_4.md).
+    # Medido de 2020-04 a 2026-11 frente al oro al contado en EUR: 8PSG −0,42 pp/año, 4GLD −0,29 pp/año
+    # (error ≈ ±1,2 pp/año con 80 meses): el TER menor no se ve en los datos. Se mantiene el 0,30 %.
+    instrument: 8PSG.XETRA
     annual_drag: 0.003
-    rationale: "Coste de custodia y diferencia de precio ≈ 0,30 % anual"
+    rationale: "TER 0,12 % más diferencia de seguimiento medida (−0,42 pp/año en 2020-2026, con mucho ruido): se mantiene el 0,30 % anual de antes por prudencia"
 
   seguimiento_de_tendencia:
     segments:
