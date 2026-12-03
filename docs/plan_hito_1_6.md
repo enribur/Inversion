@@ -186,3 +186,27 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
    - **Límite que se declara:** la tabla S es histórica. En un régimen de «diversificación fallida» la S real
      sería del 33 %, no del 11,6 %. La regla permitiría entonces más riesgo del debido con cada caída. Ajustar
      S según la correlación bonos-acciones queda como candidata para la Fase 2, con su propia validación.
+4. **ETFs frente a fondos traspasables (§4): propuesta de cerrar con una cota en lugar de una simulación
+   completa.**
+
+   Hay dos condiciones estructurales (fuentes públicas consultadas el 2026-12-03; hay que comprobarlas en los
+   KID y con la plataforma antes de cualquier decisión con dinero):
+
+   1. **No existe un fondo traspasable de oro físico.** Las normas UCITS impiden que un fondo se concentre en
+      una sola materia prima; el oro físico solo existe como ETC, que tributa al vender. Una cartera de fondos
+      queda híbrida (fondos más 8PSG en el bróker) o sin oro, y el oro es uno de los dos diversificadores de la
+      mezcla.
+   2. **Sin API en las plataformas de fondos.** MyInvestor automatiza solo sus propias carteras. La parte en
+      fondos, incluidas las acciones de la regla de supervivencia, la tendría que ejecutar el titular a mano.
+      Eso incumple la condición de autonomía del §4.
+
+   **Cota del beneficio máximo.** El 1.4 (revisión 2) estima, en mediana a 10 años, 285 € de costes y 90 € de
+   IRPF pagado sobre unos 35.400 € de patrimonio. Los fondos ahorrarían como mucho esos 375 € (≈ 1 %):
+   - sin comisión por orden;
+   - el IRPF solo se aplaza hasta el reembolso;
+   - la parte de oro sigue en un ETC;
+   - las comisiones de gestión son parecidas (≈ 0,12 % frente a 0,10-0,20 %).
+
+   **Propuesta para la decisión 6:** ETFs en IBKR. Se revisa cuando haya una plataforma de fondos con API o
+   cuando el patrimonio haga que el aplazamiento del IRPF pese de verdad (en la retirada, a décadas vista). Si
+   el titular prefiere la simulación completa, se hace con su preregistro.
