@@ -75,7 +75,7 @@ def commission(costs: CostConfig, tariff: Tariff, exchange: str, value_eur: floa
     spec = costs.tarifas[tariff.value]
     if tariff is Tariff.ESCALONADA and exchange in spec.sin_escalonada:
         spec = costs.tarifas[Tariff.FIJA.value]
-    return max(spec.min_eur, spec.rate * value_eur)
+    return max(spec.min_eur, spec.rate * value_eur) + spec.fee_eur
 
 
 def trade_costs(

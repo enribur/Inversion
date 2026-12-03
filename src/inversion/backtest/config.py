@@ -72,6 +72,7 @@ class BacktestConfig(FrozenModel):
 class TariffSpec(FrozenModel):
     rate: float
     min_eur: float
+    fee_eur: float = 0.0  # tasa fija por orden (bolsa y compensación) que se suma a la comisión
     sin_escalonada: tuple[str, ...] = ()
     verificado: bool = False
 

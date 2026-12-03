@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from inversion.backtest.config import BacktestConfig, OrderPolicy
 from inversion.backtest.orders import make_orders
 
@@ -49,3 +51,24 @@ def test_within_limits_nothing_is_sold() -> None:
 def test_without_caps_only_the_band_sells() -> None:
     # Sin límites configurados, el 16 % de oro no vende (no pasa objetivo + banda).
     assert _sales(_cfg(caps={}, group_caps=()), {RV: 270, ES: 30, BON: 340, ORO: 160}, 200.0) == {}
+
+
+def test_tiered_tariff_adds_the_per_order_fee_in_engine_and_simulator() -> None:
+    import numpy as np
+
+    from inversion.backtest.config import Tariff, load_costs
+    from inversion.backtest.costs import commission
+    from inversion.simulation.inputs import CLASSES
+    from inversion.simulation.policy import simulate
+    from inversion.simulation.run import Mix, base_spec
+
+    costs = load_costs()
+    assert commission(costs, Tariff.ESCALONADA, "XETRA", 250.0) == pytest.approx(1.45)
+    assert commission(costs, Tariff.ESCALONADA, "MC", 250.0) == pytest.approx(3.0)  # sin escalonada
+    assert commission(costs, Tariff.FIJA, "XETRA", 250.0) == pytest.approx(3.0)
+    # Simulador: una compra de 250 € con la escalonada paga lo mismo que en el motor.
+    spec = base_spec(Mix("x", {"rv": 1.0}), {}, 2026, tariff="ibkr_escalonada", caps=None,
+                     group_caps=(), min_liquidity=0.0, initial=250.0, taxes=False,
+                     distribution_yield=None)  # fmt: skip
+    res = simulate(np.zeros((1, 1, len(CLASSES))), spec, 0.0)
+    assert res.costs[0] == pytest.approx(1.45, abs=0.01)

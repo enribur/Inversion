@@ -182,7 +182,7 @@ def sim_history_run(
     # Una sola escala del IRPF (la de 2016: 19/21/23 %); el motor aplica la de cada año. Con bases
     # del ahorro por debajo de 50.000 € los tramos que se usan coinciden desde 2016 (declarado).
     # Sin límites exteriores ni dividendo de España: el motor no los tiene en esta prueba.
-    no_limits: dict[str, object] = {} if limits else {"caps": None, "group_caps": ()}
+    no_limits: dict[str, Any] = {} if limits else {"caps": None, "group_caps": ()}
     spec = base_spec(
         mix, half_spread_bp, 2016, distribution_yield=None,
         min_liquidity=MIN_LIQUIDITY, band=BAND, **no_limits,

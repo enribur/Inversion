@@ -496,7 +496,8 @@ def run_backtest(
             reserve = reserve_now(day)
             buffer = 0.0
             if cfg.costs:
-                fixed = costs.tarifas[cfg.tariff.value].min_eur
+                tf = costs.tarifas[cfg.tariff.value]
+                fixed = tf.min_eur + tf.fee_eur
                 buffer = (fixed + costs.cambio_divisa.min_eur) * cfg.cost_multiplier
             orders = make_orders(
                 cfg, day, targets, values, {i: book.qty(i) for i in held()}, prices,

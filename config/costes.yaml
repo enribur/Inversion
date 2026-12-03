@@ -7,11 +7,12 @@ tarifas:
     rate: 0.0005
     min_eur: 3.0
     verificado: true    # página de ETFs de IBKR Ireland (2026-12-02)
-  ibkr_escalonada:      # 0,05 % más tasas de bolsa (≈ 0,055 %), mínimo ≈ 1,25 €; no existe en la bolsa española
-    rate: 0.00055
-    min_eur: 1.25
-    sin_escalonada: [MC]  # en estas bolsas se aplica la tarifa fija
-    verificado: false   # fuentes de terceros, en conflicto
+  ibkr_escalonada:      # 0,05 % con mínimo de 1,25 € y máximo de 29 € (IBKR Ireland, 2026-12-03, verificado)
+    rate: 0.0005        # + tasas de bolsa y compensación por orden: ≈ 0,15-0,20 € en Xetra (fuente secundaria,
+    min_eur: 1.25       #   eupersonalfinance.eu; se toma 0,20 € por prudencia). Antes: 0,055 % sin tasa fija.
+    fee_eur: 0.20
+    sin_escalonada: [MC]  # Madrid: nuestra configuración dice que no existe; una fuente secundaria dice que sí
+    verificado: false   # mínimo verificado; tasas de bolsa y Madrid sin verificar (docs/fuentes/instrumentos_1_4.md)
 cambio_divisa:          # conversión automática de IBKR: 0,002 % con mínimo de 2 USD (≈ 2 € por prudencia)
   rate: 0.00002
   min_eur: 2.0

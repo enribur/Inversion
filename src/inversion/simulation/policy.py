@@ -60,6 +60,7 @@ class PolicySpec:
     # Umbral de compra (hito 1.4), como `min_order_eur` del motor: si lo invertible no llega, no se
     # compra y la liquidez se acumula. Las ventas por banda o por límite se revisan cada mes igual.
     min_order: float = 0.0
+    commission_fee: float = 0.0  # tasa fija por orden, como `fee_eur` de la tarifa del motor
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,9 @@ def simulate(
 
     def commission(amount: Array) -> Array:
         return np.where(
-            amount > 0, np.maximum(spec.commission_min, spec.commission_rate * amount), 0.0
+            amount > 0,
+            np.maximum(spec.commission_min, spec.commission_rate * amount) + spec.commission_fee,
+            0.0,
         )
 
     def sell_class(j: int, amount: Array) -> None:

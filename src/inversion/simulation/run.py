@@ -103,11 +103,17 @@ def outer_limits() -> tuple[Array, tuple[tuple[tuple[int, ...], float], ...]]:
 
 
 def base_spec(
-    mix: Mix, half_spread_bp: Mapping[str, float], tax_year: int, **kw: Any
+    mix: Mix,
+    half_spread_bp: Mapping[str, float],
+    tax_year: int,
+    tariff: str = "ibkr_fija",
+    **kw: Any,
 ) -> PolicySpec:
-    """Política del titular con los costes, límites e IRPF (escala de `tax_year`) de config/."""
+    """Política del titular con los costes, límites e IRPF (escala de `tax_year`) de config/.
+    `tariff`: la de IBKR de `config/costes.yaml` (todas las clases cotizan en Xetra salvo España;
+    la tarifa escalonada en Madrid, si no existe, no se modela aparte: España es el 3 %)."""
     costs, tax = load_costs(), load_tax()
-    fixed = costs.tarifas["ibkr_fija"]
+    fixed = costs.tarifas[tariff]
     ci = costs.interes_liquidez
     caps, groups = outer_limits()
     scale, _ = tax.scale(tax_year)
@@ -119,6 +125,7 @@ def base_spec(
         group_caps=groups,
         commission_rate=fixed.rate,
         commission_min=fixed.min_eur,
+        commission_fee=fixed.fee_eur,
         half_spread_bp=np.array([half_spread_bp.get(k, 0.0) for k in CLASSES]),
         distribution_yield=dist,
         scale=scale,
