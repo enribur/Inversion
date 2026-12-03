@@ -141,8 +141,10 @@ preregistro.
     - TWR 5,06 % frente a 5,01 % (2010-2026, con 4GLD) y 5,41 % frente a 5,42 % (2020-2026, con 8PSG).
     - Neto: −0,6 % y −1,1 %.
     - Siguen la mezcla igual o mejor: desviación en régimen de 3,5 % frente a 4,2 %, y de 3,4 % frente a 6,0 %.
-      Con fracciones, el sobrante de una compra de 500 € se queda en efectivo hasta el mes siguiente; con enteras,
-      la compra del infraponderado absorbe más.
+      **Sin mecanismo demostrado** (errata del 2026-12-03): la explicación «el sobrante de las fracciones queda
+      en efectivo» queda retirada, porque el efectivo medio la contradice en 2020-2026 (5,6 % frente a 6,0 %).
+      Lo más probable es que dependa del orden de compras en una sola historia. Lo que se sostiene es que las
+      enteras no son peores.
     - Caída máxima: entre 0,5 y 0,9 pp más.
     - **Decisión de diseño:** se diseña para acciones enteras, y las fracciones no son un requisito. Lo que sí
       tarda es el arranque: 16-17 meses hasta que la mezcla se desvía ≤ 5 % (con 100 € de inicio y 200-300 €/mes,
@@ -152,6 +154,13 @@ preregistro.
       exige otro escalón.
     - En el control del 17 %, donde la regla actúa: 7 de 193 meses exigen otro escalón. Es la cartera real la que
       la regla validada medía (simulador del 1.5), así que la Fase 2 la usa.
+  - **La regla v4 no cambió de escalón ni una vez en 2010-2026 con el sistema real** (ni en 2020 ni en 2022): 0
+    cambios, y 8 en el control del 17 %.
+    - Es un seguro para colas que esta historia no contiene, validado en el simulador con bootstrap.
+    - Por eso la desviación medida frente al escalón 0 era correcta en este caso. El script ya la mide frente
+      al escalón vigente.
+    - El informe de la puerta lo dirá así: en esta historia, el sistema es la mezcla fija con un seguro que no
+      se disparó.
 - **Revisión independiente del 2.1-2.2 (2026-12-03), hallazgos corregidos (migración 0010):**
   1. Un tope mensual del titular más estricto que el salto entre escalones bloqueaba para siempre las reducciones.
      Ahora el tope efectivo es el mínimo de los dos, y un salto que no cabe es una incoherencia: se alerta y la
@@ -195,9 +204,64 @@ preregistro.
   - Solo hay órdenes en la decisión mensual y sin abstención, como en el motor.
   - El error de seguimiento con acciones enteras está medido arriba (medidas adelantadas). Cumple la condición de
     cierre.
-  - **Observación crítica, no aplicada:** las ventas forzosas de la regla mueven importes de 1-2 títulos (en
-    torno a 140-200 €) con 3 € de comisión mínima. Ese coste ya está en la validación, así que no cambia lo
-    validado. Un umbral mínimo de venta sería un cambio de política: exigiría preregistro y contaría para el
-    Deflated Sharpe. Se deja como candidato, no como cambio.
+  - ~~Observación sobre ventas forzosas de 1-2 títulos~~: retirada. Salió del test sintético con tablas S
+    agresivas; con el sistema real, la regla no actuó en 2010-2026.
   - Las aportaciones que lleguen a mitad de mes esperan a la siguiente decisión mensual, como en el motor.
+- **Revisión crítica del 2.2-2.3 (2026-12-03), corregida (migración 0011):**
+  1. **Una venta forzosa de la regla se perdía** si el plan del día de la decisión no salía (precio que no llega,
+     veto, reinicio): solo se calculaba el día del cambio de escalón.
+     - Ahora las ventas forzosas son las clases cuyo objetivo está por debajo del último plan con éxito
+       (`order_plan`, solo altas, un plan con éxito por mes). Si cada mes hay plan, coincide con el motor.
+     - Simulacro: con el fallo antiguo, el gemelo pierde todas las ventas forzosas del periodo; con el arreglo,
+       las conserva.
+  2. **El plan del mes queda pendiente** hasta que sale: una abstención no deja el mes sin la compra de la
+     aportación.
+  3. **Reinicio con otra configuración:** si los objetivos guardados son un escalón de la escalera nueva, se
+     sigue desde ahí; si no, abstención con alerta hasta la revisión del titular. Nunca se traduce solo.
+  4. **Gemelo del runtime** (`runtime/daily.py` y `runtime/twin.py`):
+     - el código real (libro → caída real → Risk Engine → plan → ejecución → libro) se reinicia cada día desde
+       la base de datos;
+     - un bróker simulado ejecuta como el motor;
+     - el titular aporta y paga el IRPF;
+     - modela distribuciones y splits.
+     **Test:** con la regla en reposo hace exactamente las mismas operaciones que el motor validado
+     (`tests/unit/test_runtime_twin.py`). **Con datos reales:** `scripts/gemelo_fase2.py` e informe
+     `docs/calidad/2026-12-03_gemelo_fase2.md`.
+  - **Decisión:** el IRPF se sigue reservando en la cuenta y se modela como pagado desde ella, coherente con la
+    validación. En la realidad lo paga el titular desde su banco; con este capital la diferencia es pequeña.
+  - **Diferencias conocidas del gemelo:**
+    - la distribución tributa con la fecha de cobro, no con la fecha ex (solo importa en el cambio de año);
+    - las órdenes pendientes no se ajustan por un split entre la decisión y la ejecución.
+
+### 2.4 rediseñado (2026-12-03, aprobado por el titular)
+
+Con una orden al mes, el riesgo está en el momento de enviarla y en la conexión con el bróker, no en el
+intradía.
+- **Verificador previo a cada orden:** función pura con su propia lectura de la configuración, ejecutada como
+  paso separado antes del envío. Comprueba:
+  - universo, lado y títulos enteros;
+  - tamaño máximo;
+  - precio límite frente al último cierre conocido (collar);
+  - peso resultante dentro de los límites;
+  - liquidez tras la orden;
+  - referencia no enviada antes (idempotencia, con la `order_ref` del plan).
+- **Kill switches del preregistro** (`preregistro_fase2.yaml`, sin cambios): se mantienen los 10 simulacros. La
+  pérdida diaria > 4σ congela y alerta, como está preregistrado. Es barato y no dispara órdenes, pero con una
+  orden al mes su valor es bajo; queda dicho.
+- **Conciliación por Flex Web Service de IBKR** (solo lectura, con token, sin Gateway ni 2FA): posiciones, caja y
+  ejecuciones contra el libro. **A verificar con la cuenta.**
+- **Envío:** API solo el día de la orden mensual. Si la sesión del Gateway no está autenticada, alerta por
+  email al titular para que la abra; nunca un intento de saltarse el 2FA. **A verificar:** si IBKR admite
+  órdenes a la subasta de cierre (MOC/LOC) en XETRA y en Madrid, que sería lo más fiel al «cierre siguiente»
+  del motor; si no, una limitada con collar.
+
+### 2.7 ampliado: escenarios de estrés
+
+La regla no actuó en la historia real, así que el gemelo se ejecuta también con caídas forzadas sobre la cartera
+real:
+- 2008 trasladada y caída de 2020 al doble, sobre los instrumentos del sistema;
+- tablas S de la historia (no las sintéticas).
+Se comprueba que la reducción, las ventas forzosas, el tope mensual y la vuelta a subir funcionan de extremo a
+extremo, con fallos inyectados (datos atrasados, reinicios). Es información de implementación, no selección:
+no cuenta para el Deflated Sharpe.
 

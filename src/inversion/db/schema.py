@@ -390,6 +390,42 @@ risk_decision = sa.Table(
     sa.Index("ix_risk_decision_account_day", "account", "day"),
 )
 
+# Planes de órdenes (revisión del 2.3, migración 0011): solo altas. Uno con éxito por mes y cuenta
+# (`abstain` nulo); los intentos abstenidos también quedan. El plan del mes queda pendiente hasta
+# que uno sale con éxito, y sus objetivos son la referencia de las ventas forzosas pendientes: una
+# venta de la regla no se pierde por una abstención, un veto o un reinicio.
+order_plan = sa.Table(
+    "order_plan",
+    metadata,
+    sa.Column(
+        "id",
+        sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    ),
+    sa.Column("account", sa.String(32), nullable=False),
+    sa.Column("day", sa.Date, nullable=False),
+    sa.Column("month", sa.String(7), nullable=False),
+    sa.Column("abstain", sa.Text, nullable=True),
+    sa.Column("targets", sa.JSON, nullable=False),
+    sa.Column("orders", sa.JSON, nullable=False),
+    sa.Column("vetoes", sa.JSON, nullable=False),
+    sa.Column("notes", sa.JSON, nullable=False),
+    sa.Column("cash", sa.Numeric(18, 2), nullable=False),
+    sa.Column("nav", sa.Numeric(18, 2), nullable=False),
+    sa.Column("reserve", sa.Numeric(18, 2), nullable=False),
+    sa.Column("config_sha", sa.String(64), nullable=False),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Index(
+        "uq_order_plan_month_ok",
+        "account",
+        "month",
+        unique=True,
+        postgresql_where=sa.text("abstain IS NULL"),
+        sqlite_where=sa.text("abstain IS NULL"),
+    ),
+)
+
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
 # TRUNCATE (migración 0007): el contador de intentos no puede bajar.
 trial_ledger = sa.Table(

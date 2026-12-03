@@ -83,6 +83,15 @@ def weights_path(res: BacktestResult, market: Any, ids: dict[str, int]) -> pd.Da
     return df.resample("ME").last()
 
 
+def step_at(strat: SurvivalWeights, day: date) -> int:
+    """Escalón vigente al cierre de `day` según el registro de cambios de la estrategia."""
+    step = 0
+    for d, k, _dd in strat.log:
+        if date.fromisoformat(d) <= day:
+            step = k
+    return step
+
+
 def real_vs_reference(res: BacktestResult, strat: SurvivalWeights, s_by_month: dict[Any, Any],
                       max_dd: float) -> dict[str, float]:  # fmt: skip
     """Caída real (TWR del motor) frente a la de referencia en cada decisión mensual."""
@@ -166,7 +175,10 @@ def main(smoke: bool) -> Path:
             res, strat = run(win, ids, frac, s_by_month, max_dd, tag)
             twr = V.twr_series(res)
             w = weights_path(res, market, ids)
-            target = pd.Series(steps[0], index=list(CLASSES))
+            # Objetivo del escalón vigente cada mes (no siempre el escalón 0: si la regla actúa,
+            # la desviación se mide frente a lo que el sistema quería).
+            target = pd.DataFrame([steps[step_at(strat, ts.date())] for ts in w.index],
+                                  index=w.index, columns=list(CLASSES))  # fmt: skip
             dev_all = (w - target).abs().sum(axis=1) / 2  # distancia de la mezcla al objetivo
             # El arranque (100 € y compras de 500 €: cada compra va a una sola clase) se separa del
             # régimen: la mezcla tarda en formarse. Régimen = desde el mes 25.

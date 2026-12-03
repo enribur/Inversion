@@ -19,3 +19,12 @@ Desviación = ½ Σ |peso real − objetivo| a fin de mes: la fracción de la ca
 |---|---|---|---|
 | sistema (regla 25 %) | 0,33 % / 1,15 % / 2,22 % | 193 | 0 |
 | control (límite 17 %) | 0,43 % / 1,90 % / 2,22 % | 193 | 7 |
+
+## Errata (2026-12-03, revisión crítica)
+
+- Las cifras no cambian.
+- **Desviación:** se medía siempre frente al escalón 0. Es correcto aquí porque la regla no cambió de escalón en
+  ninguna de las dos ventanas, pero el script ya la mide frente al escalón vigente.
+- **Explicación retirada:** que las acciones enteras sigan mejor la mezcla no tiene un mecanismo demostrado. Ver
+  docs/plan_fase2.md §5.
+

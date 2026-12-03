@@ -64,6 +64,7 @@ class RiskEngine:
     step: int = 0
     targets: dict[str, float] | None = None  # objetivos vigentes
     decided_month: str | None = None  # último mes con decisión mensual tomada
+    blocked: str | None = None  # estado guardado que no encaja con la configuración vigente
     log: list[Decision] = field(default_factory=list)
 
     @property
@@ -87,7 +88,7 @@ class RiskEngine:
         sys = self.system
         month = month_key(day)
         due = self.decided_month != month or self.targets is None
-        stale = self._stale(day, data_dates, sessions)
+        stale = self.blocked or self._stale(day, data_dates, sessions)
         if stale:
             why = "abstención por datos" + ("; decisión del mes pendiente" if due else "")
             return self._record(Decision(day, self.step, dict(self.targets or {}), self.step > 0,
@@ -223,12 +224,28 @@ class RiskEngine:
         eng = cls(system, max_age_sessions)
         rows = conn.execute(sa.select(risk_decision).where(risk_decision.c.account == account)
                             .order_by(risk_decision.c.id)).mappings().all()  # fmt: skip
+        sha = None
         for r in rows:
             if r["targets"]:
                 eng.step = int(r["step"])
                 eng.targets = {k: float(v) for k, v in r["targets"].items()}
+                sha = str(r["config_sha"])
             if r["month"] is not None:
                 eng.decided_month = str(r["month"])
+        if eng.targets is not None and sha != system.config_sha:
+            # La configuración cambió desde la última decisión (p. ej., el titular endureció un
+            # límite). Si los objetivos vigentes son un escalón de la escalera nueva, se sigue desde
+            # ahí; si no, el escalón guardado no significa lo mismo: abstención y alerta, sin
+            # traducirlo por nuestra cuenta (ningún parámetro cambia solo).
+            same = [i for i in range(len(system.steps))
+                    if all(abs(system.weights(i).get(c, -1.0) - w) < 1e-9
+                           for c, w in eng.targets.items())]  # fmt: skip
+            if same:
+                eng.step = min(same, key=lambda i: abs(i - eng.step))
+            else:
+                eng.blocked = (f"configuración cambiada ({sha[:8] if sha else '?'} → "
+                               f"{system.config_sha[:8]}): los objetivos vigentes no son ningún "
+                               "escalón del sistema nuevo; revisión del titular")  # fmt: skip
         return eng
 
 

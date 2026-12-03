@@ -148,14 +148,13 @@ def test_runtime_orders_equal_the_validated_engine_month_by_month(
     assert compared >= 23 and forced >= 1 and bought >= 8  # ejercita compras y ventas forzosas
 
 
-def test_no_orders_without_a_monthly_decision_or_with_abstention() -> None:
+def test_no_orders_with_an_abstention() -> None:
+    """Cuándo toca plan (una vez al mes, pendiente hasta que sale) lo decide `runtime.daily`; aquí,
+    que una decisión abstenida no produce órdenes."""
     market, _ = _market()
     reader = pit_reader(market)
     day = date(2027, 2, 10)
     state = replay([], TAX)
-    calm = Decision(day, 0, SYS.weights(0), False, config_sha=SYS.config_sha)
-    plan = plan_orders(SYS, calm, None, state, [], market, reader, IDS, COSTS, TAX, A)
-    assert not plan.orders and plan.abstain == "sin decisión mensual hoy"
     stale = Decision(day, 0, SYS.weights(0), False, abstain="precio antiguo: oro",
                      month="2027-02")  # fmt: skip
     plan = plan_orders(SYS, stale, None, state, [], market, reader, IDS, COSTS, TAX, A)

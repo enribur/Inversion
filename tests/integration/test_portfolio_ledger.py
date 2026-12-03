@@ -80,3 +80,24 @@ def test_risk_decisions_are_append_only_and_one_per_month(engine: sa.Engine, stm
         save(conn, "paper", d)
     with pytest.raises(sa.exc.DBAPIError, match="solo admite altas"), engine.begin() as conn:
         conn.execute(sa.text(stmt))
+
+
+def test_order_plans_are_append_only_with_one_success_per_month(engine: sa.Engine) -> None:
+    from inversion.portfolio.orders import OrderPlan, plan_state, save_plan
+
+    ok = OrderPlan(date(2027, 2, 1), (), None, (), (), 100.0, 100.0, 0.0, "sha")
+    failed = OrderPlan(date(2027, 3, 1), (), "sin precio", (), (), 100.0, 100.0, 0.0, "sha")
+    targets = {"rv": 1.0}
+    with engine.begin() as conn:
+        if plan_state(conn, "plan").month is None:
+            save_plan(conn, "plan", "2027-02", ok, targets)
+            save_plan(conn, "plan", "2027-03", failed, targets)
+            save_plan(
+                conn, "plan", "2027-03", failed, targets
+            )  # los intentos abstenidos se repiten
+    with engine.connect() as conn:
+        assert plan_state(conn, "plan").month == "2027-02"
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        save_plan(conn, "plan", "2027-02", ok, targets)
+    with pytest.raises(sa.exc.DBAPIError, match="solo admite altas"), engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM order_plan"))

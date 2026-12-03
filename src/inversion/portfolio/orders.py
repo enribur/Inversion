@@ -25,9 +25,12 @@ from __future__ import annotations
 import copy
 import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from functools import partial
+from typing import Any
+
+import sqlalchemy as sa
 
 from inversion.backtest.config import CostConfig, TaxConfig
 from inversion.backtest.costs import trade_costs
@@ -35,6 +38,7 @@ from inversion.backtest.engine import affordable_qty, decision_as_of, pit_prices
 from inversion.backtest.market import Market
 from inversion.backtest.orders import Order, make_orders, risk_check
 from inversion.backtest.tax import add_months
+from inversion.db.schema import order_plan
 from inversion.pit.api import PitReader
 from inversion.portfolio.ledger import Event, Kind, State
 from inversion.risk.risk_engine import Decision
@@ -86,29 +90,35 @@ class Inputs:
     force_sell: frozenset[int]
 
 
-def tax_reserve(state: State, events: list[Event], day: date, tax_cfg: TaxConfig) -> float:
-    """IRPF que no se invierte, como `reserve_now` del motor: el del año anterior si aún no se ha
-    pagado (no hay un IMPUESTO con fecha de este año) y la estimación del año en curso.
+def tax_parts(state: State, events: list[Event], day: date,
+              tax_cfg: TaxConfig) -> tuple[float, bool, float]:  # fmt: skip
+    """(IRPF del año anterior, si ya se pagó este año, estimación del año en curso).
 
     Los años anteriores se liquidan en orden sobre una copia, para consumir las pérdidas
     compensables igual que el motor; el libro real no cambia."""
+    del tax_cfg
     book = copy.deepcopy(state.tax)
     years = sorted({e.valid_from.year for e in events if e.valid_from.year < day.year})
-    paid_this_year = any(e.kind == Kind.IMPUESTO and e.valid_from.year == day.year
-                         for e in events)  # fmt: skip
-    reserve = 0.0
+    paid = any(e.kind == Kind.IMPUESTO and e.valid_from.year == day.year for e in events)
+    prior = 0.0
     for y in years:
         res = book.settle(y)
-        if y == day.year - 1 and not paid_this_year:
-            reserve += max(res.payable, 0.0)
-    reserve += max(book.settle(day.year, commit=False).payable, 0.0)
-    return reserve
+        if y == day.year - 1:
+            prior = res.payable
+    return prior, paid, book.settle(day.year, commit=False).payable
+
+
+def tax_reserve(state: State, events: list[Event], day: date, tax_cfg: TaxConfig) -> float:
+    """IRPF que no se invierte, como `reserve_now` del motor: el del año anterior si aún no se ha
+    pagado (no hay un IMPUESTO con fecha de este año) y la estimación del año en curso."""
+    prior, paid, current = tax_parts(state, events, day, tax_cfg)
+    return (0.0 if paid else max(prior, 0.0)) + max(current, 0.0)
 
 
 def engine_inputs(
     system: System,
     decision: Decision,
-    previous_targets: Mapping[str, float] | None,
+    planned_targets: Mapping[str, float] | None,
     state: State,
     events: list[Event],
     market: Market,
@@ -117,6 +127,7 @@ def engine_inputs(
     costs: CostConfig,
     tax_cfg: TaxConfig,
 ) -> Inputs:
+    """`planned_targets`: objetivos del último plan con éxito (None si no hay ninguno)."""
     day = decision.day
     targets = {ids[c]: w for c, w in decision.targets.items()}
     held = state.positions()
@@ -132,11 +143,13 @@ def engine_inputs(
     tf = costs.tarifas[_tariff(system)]
     fx = any(market.info[i].currency != "EUR" for i in set(targets) | set(held))
     buffer = tf.min_eur + tf.fee_eur + (costs.cambio_divisa.min_eur if fx else 0.0)
-    # Venta forzosa de las clases cuyo peso baja con un cambio de escalón (como SurvivalWeights).
+    # Venta forzosa de las clases cuyo objetivo está por debajo del último plan con éxito. Si cada
+    # mes hay plan, son las que bajan con el cambio de escalón (lo mismo que SurvivalWeights); si un
+    # plan no salió (abstención, veto, reinicio), la venta sigue pendiente y no se pierde.
     force: frozenset[int] = frozenset()
-    if decision.changed and previous_targets:
+    if planned_targets:
         force = frozenset(ids[c] for c, w in decision.targets.items()
-                          if w < previous_targets.get(c, 0.0) - 1e-12)  # fmt: skip
+                          if w < planned_targets.get(c, 0.0) - 1e-12)  # fmt: skip
     return Inputs(targets, values, dict(held), prices, state.cash, nav,
                   tax_reserve(state, events, day, tax_cfg), buffer, force)  # fmt: skip
 
@@ -144,7 +157,7 @@ def engine_inputs(
 def plan_orders(
     system: System,
     decision: Decision,
-    previous_targets: Mapping[str, float] | None,
+    planned_targets: Mapping[str, float] | None,
     state: State,
     events: list[Event],
     market: Market,
@@ -154,8 +167,8 @@ def plan_orders(
     tax_cfg: TaxConfig,
     account: str,
 ) -> OrderPlan:
-    """Órdenes de una decisión del Risk Engine. Solo hay órdenes en una decisión mensual sin
-    abstención (el motor validado solo reequilibra el día de su decisión mensual)."""
+    """Órdenes con los objetivos de una decisión del Risk Engine. Cuándo hay plan (una vez por
+    mes, pendiente hasta que sale) lo decide `runtime.daily`."""
     day, sha = decision.day, system.config_sha
 
     def empty(why: str, cash: float = state.cash, nav: float = 0.0) -> OrderPlan:
@@ -163,12 +176,10 @@ def plan_orders(
 
     if decision.abstain:
         return empty(f"Risk Engine: {decision.abstain}")
-    if decision.month is None:
-        return empty("sin decisión mensual hoy")
     if set(decision.targets) != set(system.classes):
         return empty("objetivos incompletos")
     try:
-        inp = engine_inputs(system, decision, previous_targets, state, events, market, reader,
+        inp = engine_inputs(system, decision, planned_targets, state, events, market, reader,
                             ids, costs, tax_cfg)  # fmt: skip
     except KeyError as err:
         return empty(f"datos: {err}")
@@ -222,6 +233,33 @@ def plan_orders(
     return OrderPlan(day, tuple(planned), None,
                      tuple(f"{cls_of.get(v.order.iid, v.order.iid)}: {v.reason}" for v in vetoed),
                      tuple(notes), inp.cash, inp.nav, inp.reserve, sha)  # fmt: skip
+
+
+def save_plan(conn: sa.Connection, account: str, month: str, plan: OrderPlan,
+              targets: Mapping[str, float]) -> None:  # fmt: skip
+    """Guarda un plan (solo altas; uno con éxito por mes y cuenta)."""
+    conn.execute(order_plan.insert().values(
+        account=account, day=plan.day, month=month, abstain=plan.abstain, targets=dict(targets),
+        orders=[asdict(o) for o in plan.orders], vetoes=list(plan.vetoes), notes=list(plan.notes),
+        cash=round(plan.cash, 2), nav=round(plan.nav, 2), reserve=round(plan.reserve, 2),
+        config_sha=plan.config_sha))  # fmt: skip
+
+
+@dataclass(frozen=True)
+class PlanState:
+    month: str | None  # último mes con plan con éxito
+    targets: dict[str, float] | None  # sus objetivos (referencia de las ventas forzosas)
+    last: dict[str, Any] | None  # último plan con éxito, tal como se guardó
+
+
+def plan_state(conn: sa.Connection, account: str) -> PlanState:
+    row = conn.execute(sa.select(order_plan).where(order_plan.c.account == account,
+                                                   order_plan.c.abstain.is_(None))
+                       .order_by(order_plan.c.id.desc()).limit(1)).mappings().first()  # fmt: skip
+    if row is None:
+        return PlanState(None, None, None)
+    return PlanState(str(row["month"]), {k: float(v) for k, v in row["targets"].items()},
+                     dict(row))  # fmt: skip
 
 
 def _tariff(system: System) -> str:
