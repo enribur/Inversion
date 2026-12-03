@@ -231,6 +231,8 @@ Esto pesa más que cualquier optimización:
 
 ## 8. Decisiones del titular
 
+**Fase 1 cerrada (2026-12-03)** por el titular, con las desviaciones declaradas en `docs/calidad/2026-12-03_puerta_fase1.md`. La D1 queda fuera de la fase (§5).
+
 0. **Cierre de la Fase 0 — decidido (2026-12-02):** hito 0.9 hecho y Fase 0 cerrada.
 1. **Límites exteriores — decidido (2026-12-02):** renta variable del moderado al 30-50 % en `config/risk_limits.yaml`.
    - **Propuesta:** los de los tres perfiles de §2.5. En el moderado, la renta variable pasa del 30-60 % actual al 30-50 %.
@@ -247,16 +249,25 @@ Esto pesa más que cualquier optimización:
    - Actualizados `CLAUDE.md`, `config/risk_limits.yaml` y `docs/diseno.md`.
 4. **Oro:**
    - **Propuesta:** si no hay datos fiables desde 1971, un peso fijo del 10 % por regla, dentro de su banda del 0-15 %, en vez de optimizarlo con una muestra que empieza en su máximo.
-5. **Tendencia:**
-   - **Propuesta:** fuera mientras no haya un instrumento UCITS invertible con historia propia. Antes de descartarla del todo, buscar si existe alguno.
-6. **ETFs en IBKR o fondos indexados traspasables:**
-   - **Propuesta:** simular las dos opciones en el hito 1.4 y decidir con el resultado.
+5. **Tendencia — decidido (2026-12-03): fuera de la Fase 1, se aplaza a la Fase 2.** En la Fase 2 se buscará un
+   instrumento UCITS invertible con historia propia antes de descartarla del todo.
+   - **Propuesta original:** fuera mientras no haya un instrumento UCITS invertible con historia propia. Antes de descartarla del todo, buscar si existe alguno.
+6. **ETFs en IBKR o fondos indexados traspasables — decidido (2026-12-03): ETFs en IBKR.** No hay ningún fondo
+   traspasable de oro físico, las plataformas de fondos no tienen API (el sistema no podría actuar solo) y el ahorro
+   máximo de los fondos es de un 1 % en 10 años (`docs/plan_hito_1_6.md` §9).
+   - **Propuesta original:** simular las dos opciones en el hito 1.4 y decidir con el resultado.
    - Lo que pesa: el coste por compra, la fiscalidad del rebalanceo y si la ejecución puede automatizarse (IBKR tiene API; las plataformas de fondos, en general, no).
-7. **Divisa:**
+7. **Divisa — decidido (2026-12-03): la propuesta.** Renta variable y oro sin cubrir; bonos en euros.
    - **Propuesta:** renta variable sin cubrir. Para un inversor en euros, el dólar tiende a subir en las crisis y amortigua las caídas; además, cubrir el dólar cuesta hoy la diferencia de tipos entre el dólar y el euro.
    - Bonos: siempre en euros. Oro: sin cubrir.
-8. **Benchmark** (§14.5):
-   - **Propuesta:** la mejor alternativa simple de §2.3 con tus mismas restricciones (banda de España incluida si se mantiene), neta de costes e impuestos.
+8. **Benchmark (§14.5) — decidido (2026-12-03):**
+   - **Cartera completa:** la mezcla fija 30/35/15/20 sin regla de supervivencia, con la misma operativa (decisión
+     10) y neta de costes e impuestos.
+   - **Renta variable:** EUNL (MSCI World), neto de costes.
+   - Se aparta de la propuesta original («la mejor alternativa simple») porque en el 1.3 ninguna alternativa simple
+     cumplía las restricciones. La comparación justa es con la propia mezcla sin nada más; cualquier motor de la Fase 2
+     tiene que superarla en neto.
+   - **Propuesta original:** la mejor alternativa simple de §2.3 con tus mismas restricciones (banda de España incluida si se mantiene), neta de costes e impuestos.
    - Es el benchmark que pide §14 para que la comparación sea justa.
 9. **Perfil — decidido (2026-12-03), provisional:** moderado, con la mezcla 30 % renta variable / 35 % bonos / 15 % oro / 20 % liquidez (hito 1.3, revisión 3, `docs/calidad/2026-12-03_asignacion_rev3.md`). El titular podrá cambiarlo más adelante con las reglas de §15.1.1. `config/risk_limits.yaml` ya recoge su banda.
 10. **Forma de invertir — decidida (2026-12-03):** comprar solo cuando lo invertible llegue a 500 € (unas 2-3 aportaciones), con el 20 % de la cartera (toda la liquidez) en el ETF monetario XEON, como pide `config/risk_limits.yaml` («liquidez mínima siempre invertida en letras o monetarios»), y en efectivo solo el colchón natural (lo acumulado hasta el umbral y la reserva del IRPF); tarifa **fija** de IBKR. La versión inicial dejaba el 5 % en efectivo por un error de interpretación; corregido en la revisión 2 del preregistro 1.4 (`docs/calidad/2026-12-03_operativa_rev2.md`: +0,41 % más y algo menos de riesgo). Las ventas por banda y por límite se revisan cada mes. Oro con Invesco Physical Gold (8PSG) en lugar de Xetra-Gold, que no se puede comprar en España. Resultado de los ensayos del hito 1.4: +1,97 % de patrimonio mediano a 10 años frente a la forma anterior, casi todo por el monetario (`docs/calidad/2026-12-03_operativa.md`). Antes de usar dinero real: comprobar en IBKR que se pueden comprar EUNL, SXRP, 8PSG, XEON y LYXIB (KID en español).

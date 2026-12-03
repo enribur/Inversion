@@ -79,3 +79,17 @@ Ya decidido por el titular el 2026-12-03:
 - DSR de la Fase 2 con el N efectivo y el método congelado (se publica el bruto).
 - Margen de seguridad calibrado para nuevas evaluaciones del 1.3.
 - Se mantiene la regla v4 tras el 1.5c.
+
+## 6. Decisión del titular (2026-12-03): FASE 1 CERRADA
+
+Aprobados, con las propuestas recomendadas:
+1. Cierre de la Fase 1 con las desviaciones declaradas.
+2. Decisión 6: ETFs en IBKR.
+3. D1 fuera de la Fase 1.
+4. Decisiones 5, 7 y 8:
+   - tendencia, aplazada a la Fase 2;
+   - divisa sin cubrir (bonos en euros);
+   - benchmark: la mezcla fija sin regla y neta para la cartera, y EUNL para la renta variable.
+
+Sistema vigente: `config/sistema_fase1.yaml` (mezcla 30/35/15/20, decisión 10, regla de supervivencia v4).
+Pendiente antes de dinero real: comprobar en IBKR el KID español de EUNL, SXRP, 8PSG, XEON y LYXIB.
