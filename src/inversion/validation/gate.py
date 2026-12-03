@@ -7,9 +7,15 @@ git y de la base de datos está en `scripts/puerta_fase1.py`.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+
+import numpy as np
+from numpy.typing import NDArray
+
+Array = NDArray[np.float64]
 
 
 @dataclass(frozen=True)
@@ -70,3 +76,45 @@ def audit_prereg(name: str, commits: Sequence[Commit], first_trial: datetime | N
             out.append(f"{name}: commit {c.sha[:10]} cambia el preregistro sin subir la versión")
         prev = c.version
     return out
+
+
+def block_drawdowns(returns: Array, blocks: int) -> Array:
+    """Caída máxima (positiva) de cada columna dentro de cada bloque contiguo: (bloques, N). Se
+    descartan las primeras filas que no llenan un bloque (como en `overfit.pbo`)."""
+    t, n = returns.shape
+    size = t // blocks
+    m = returns[t - size * blocks :].reshape(blocks, size, n)
+    lvl = np.cumprod(1.0 + m, axis=1)
+    lvl = np.concatenate([np.ones((blocks, 1, n)), lvl], axis=1)
+    return np.asarray((1.0 - lvl / np.maximum.accumulate(lvl, axis=1)).max(axis=1))
+
+
+@dataclass(frozen=True)
+class RulePbo:
+    p_violation: float  # P(la elegida dentro de muestra rompe su límite fuera de muestra)
+    p_none_feasible: float  # combinaciones en las que ninguna cumple dentro de muestra
+    combos: int
+
+
+def rule_pbo(returns: Array, preference: Array, limits: Array, blocks: int = 16) -> RulePbo:
+    """Sobreajuste de la regla REAL del 1.3 (CSCV, Bailey et al. 2017, con su criterio en vez del
+    Sharpe): en cada partición de los bloques en mitades, dentro de muestra se elige la mezcla de
+    mayor `preference` (rentabilidad declarada) cuya peor caída por bloque no pasa de su límite;
+    fuera de muestra se mira si esa mezcla lo rompe. `limits`: límite − margen mensual, por
+    mezcla."""
+    dd = block_drawdowns(returns, blocks)
+    order = np.argsort(-preference, kind="stable")
+    viol = none = total = 0
+    for is_blocks in itertools.combinations(range(blocks), blocks // 2):
+        mask = np.zeros(blocks, dtype=bool)
+        mask[list(is_blocks)] = True
+        ok = dd[mask].max(axis=0) <= limits
+        total += 1
+        feasible = order[ok[order]]
+        if len(feasible) == 0:
+            none += 1
+            continue
+        best = feasible[0]
+        viol += bool(dd[~mask, best].max() > limits[best])
+    chosen = total - none
+    return RulePbo(viol / chosen if chosen else float("nan"), none / total, total)

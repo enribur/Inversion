@@ -156,3 +156,20 @@ datos nuevos y se publica el resultado; nada cambia sin validación:
   como en el 1.3.
 - **La PBO del moderado puede salir alta.** Es información para la Fase 2, no motivo para elegir otra mezcla
   ahora.
+
+## 9. Desviaciones durante la ejecución (2026-12-03)
+
+1. **PBO de la regla real (§3.4).** La PBO por CSCV clásica elige por Sharpe, pero el 1.3 no eligió por Sharpe.
+   - **Qué se calcula además:** `gate.rule_pbo` aplica el criterio del 1.3. Dentro de muestra elige la mezcla
+     de mayor rentabilidad declarada que no pasa de su límite con margen mensual. Fuera de muestra mira si esa
+     mezcla lo rompe. Se trabaja solo con la historia, en 16 bloques.
+   - **Resultado con los datos del 1.3:** la mezcla elegida rompe el límite fuera de muestra en el 63,3 % de
+     las particiones del prudente, el 23,3 % del moderado y el 23,3 % del dinámico.
+   - **Lectura:** la parte histórica de la regla, sola, sobreajusta. Si la mezcla adoptada sale bien parada es
+     por las otras restricciones del 1.3 (probabilidad simulada, crisis y sintético), que la empujaron al
+     mínimo de la banda. Esa mezcla (30/35/15/20) no rompe el límite en ningún bloque: su peor caída es del
+     11,6 %, frente a un límite con margen del 19,5 %.
+   - **Aviso:** la PBO por Sharpe (0,28) también se publica, pero no mide la decisión del 1.3.
+2. **Coherencia de la configuración.** El test de `sistema_fase1.yaml` encontró dos incoherencias de la regla
+   del 1.5b con las bandas del titular: liquidez por encima del 70 % y oro por encima del 15 %. La primera la
+   resolvió el titular (liquidez de emergencia hasta el 100 %); la segunda llevó al preregistro 1.5b versión 4.

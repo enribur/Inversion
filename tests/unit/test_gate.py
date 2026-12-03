@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 
+import pytest
+
 from inversion.validation.gate import Commit, Trial, audit_ledger, audit_prereg
 
 T0 = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
@@ -47,3 +49,34 @@ def test_prereg_rules_and_time_zones() -> None:
     assert audit_prereg("p", [first, early], T0) == []
     assert audit_prereg("p", [], T0) == ["p: no está en git"]
     assert audit_prereg("p", [first], None) == []
+
+
+def test_block_drawdowns_by_hand() -> None:
+    import numpy as np
+
+    from inversion.validation.gate import block_drawdowns
+
+    r = np.array([[0.1], [-0.5], [0.0], [0.2]])
+    dd = block_drawdowns(r, 2)
+    assert dd[0, 0] == pytest.approx(0.5) and dd[1, 0] == pytest.approx(0.0)
+
+
+def test_rule_pbo_detects_a_mix_that_only_looks_safe_in_sample() -> None:
+    import numpy as np
+
+    from inversion.validation.gate import rule_pbo
+
+    blocks, size = 4, 10
+    safe = np.full(blocks * size, 0.001)
+    risky = np.full(blocks * size, 0.002)
+    risky[3 * size : 3 * size + 3] = -0.2  # crac solo en el último bloque
+    r = np.column_stack([safe, risky])
+    res = rule_pbo(r, np.array([1.0, 2.0]), np.array([0.25, 0.25]), blocks=blocks)
+    # Elige la arriesgada cuando el bloque del crac está fuera de muestra (3 de 6 particiones) y
+    # entonces la rompe fuera de muestra: P = 3/3. Con el crac dentro, elige la segura: no rompe.
+    assert res.combos == 6
+    assert res.p_violation == pytest.approx(0.5)
+    assert res.p_none_feasible == 0.0
+    calm = rule_pbo(np.column_stack([safe, safe * 2]), np.array([1.0, 2.0]),
+                    np.array([0.25, 0.25]), blocks=blocks)  # fmt: skip
+    assert calm.p_violation == 0.0
