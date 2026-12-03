@@ -120,3 +120,19 @@ preregistro.
 - **D3:** se diseña para acciones enteras; fracciones solo si IBKR las permite para estos ETFs.
 - **D4:** alertas por email.
 - **D5:** el titular abrirá la cuenta de IBKR cuando quiera. Hasta entonces se avanza en 2.0-2.4.
+
+## 5. Avance
+
+- **2.0 (hecho):** `config/preregistro_fase2.yaml`, familia `fase2_implementacion` y método del N efectivo congelado
+  por huella (`tests/unit/test_preregistro_fase2.py`).
+- **2.1 (hecho):** libro de movimientos `portfolio_event`, solo con altas (migración 0008), y estado a una fecha
+  (`portfolio/ledger.py`) con FIFO e IRPF del `TaxBook`. TWR y caída de la cartera real (`portfolio/performance.py`),
+  con la misma convención de participaciones que el motor.
+- **2.2 (hecho):** `risk/system.py` (sistema congelado y huella de la configuración) y `risk/risk_engine.py`
+  (abstención, regla v4 mensual con la caída real y veto).
+  - Elige los mismos escalones que `SurvivalWeights` con la misma caída (test).
+  - Tiene test de no-lookahead.
+  - **Parámetro nuevo** `config/operacion.yaml: datos.antiguedad_maxima_sesiones = 0`: el precio tiene que ser del
+    día. Solo puede hacer el sistema más prudente; no es un límite del titular.
+  - **Pendiente para el 2.7:** medir cuánto difiere la caída real (con deriva y efectivo pendiente) de la de
+    referencia, y si eso cambia las fechas de los escalones.

@@ -1,0 +1,138 @@
+"""Hito 2.2: Risk Engine del runtime (decisión, veto y abstención)."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import numpy as np
+import pytest
+
+from inversion.backtest.engine import first_session_of_month
+from inversion.risk.overlay import SurvivalWeights
+from inversion.risk.risk_engine import RiskEngine
+from inversion.risk.system import load_system
+
+SYS = load_system()
+
+
+def _sessions(start: date, n: int) -> list[date]:
+    out, d = [], start
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+DAYS = _sessions(date(2027, 1, 4), 70)
+FRESH = {c: DAYS[0] for c in SYS.classes}
+S_CALM = np.full(len(SYS.steps), 0.05)  # todo cabe: escalón 0
+
+
+def test_system_loads_the_frozen_mix_and_every_step_passes_its_own_limits() -> None:
+    assert SYS.weights(0) == pytest.approx({"rv": 0.27, "es": 0.03, "bonos": 0.35, "oro": 0.15,
+                                            "mon": 0.20})  # fmt: skip
+    eng = RiskEngine(SYS)
+    for i in range(len(SYS.steps)):
+        assert eng.check(SYS.weights(i), i > 0, None) == [], i
+    assert len(SYS.config_sha) == 64
+
+
+def test_first_decision_sets_targets_and_records_config() -> None:
+    eng = RiskEngine(SYS)
+    d = eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, DAYS[:1])
+    assert d.changed and d.step == 0 and d.abstain is None and not d.vetoes
+    assert d.config_sha == SYS.config_sha and eng.targets == SYS.weights(0)
+
+
+def test_stale_or_missing_prices_abstain_and_keep_targets() -> None:
+    eng = RiskEngine(SYS)
+    eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, DAYS[:1])
+    old = {**{c: DAYS[1] for c in SYS.classes}, "oro": DAYS[0]}
+    d = eng.decide(DAYS[1], False, 0.0, S_CALM, old, DAYS[:2])
+    assert d.abstain and "oro" in d.abstain and d.targets == SYS.weights(0)
+    miss = {c: DAYS[1] for c in SYS.classes if c != "mon"}
+    assert "sin precio" in (eng.decide(DAYS[1], False, 0.0, S_CALM, miss, DAYS[:2]).abstain or "")
+
+
+def test_out_of_band_targets_are_vetoed_outside_emergency() -> None:
+    eng = RiskEngine(SYS)
+    low_equity = {"rv": 0.18, "es": 0.02, "bonos": 0.40, "oro": 0.15, "mon": 0.25}
+    assert any("renta_variable" in v for v in eng.check(low_equity, False, None))
+    assert eng.check(low_equity, True, None) == []  # en emergencia la RV puede bajar
+    too_much_gold = {"rv": 0.27, "es": 0.03, "bonos": 0.30, "oro": 0.20, "mon": 0.20}
+    assert any("oro" in v for v in eng.check(too_much_gold, True, None))
+    spain = {"rv": 0.20, "es": 0.10, "bonos": 0.35, "oro": 0.15, "mon": 0.20}
+    assert any("España" in v for v in eng.check(spain, False, None))
+    jump = SYS.weights(0) | {"rv": 0.12, "mon": 0.35}
+    assert any("cambio" in v for v in eng.check(jump, True, SYS.weights(0)))
+
+
+def test_rule_acts_only_on_the_first_session_of_the_month() -> None:
+    eng = RiskEngine(SYS)
+    eng.decide(DAYS[0], True, 0.0, S_CALM, FRESH, DAYS[:1])
+    crash = np.full(len(SYS.steps), 0.05)
+    crash[0] = 0.30  # el escalón 0 ya no cabe
+    fresh = {c: DAYS[5] for c in SYS.classes}
+    assert eng.decide(DAYS[5], False, 0.12, crash, fresh, DAYS[:6]).step == 0
+    feb = next(i for i in range(1, len(DAYS)) if first_session_of_month(DAYS[i], DAYS[i - 1]))
+    fresh = {c: DAYS[feb] for c in SYS.classes}
+    d = eng.decide(DAYS[feb], True, 0.12, crash, fresh, DAYS[: feb + 1])
+    assert d.step == 1 and d.changed and d.emergency
+
+
+def test_decisions_match_the_validated_engine_strategy() -> None:
+    """Con la misma caída al cierre anterior, el Risk Engine elige los mismos escalones que la
+    estrategia SurvivalWeights validada en la Fase 1 (sin deriva: cartera de referencia)."""
+    rng = np.random.default_rng(11)
+    days = _sessions(date(2027, 1, 4), 400)
+    rets = {d: rng.normal(-0.002, 0.03, len(SYS.classes)) * np.array([1, 1, 0.3, 0.5, 0.0])
+            for d in days}  # fmt: skip
+    months = {(d.year, d.month) for d in days}
+    s_tables = {m: np.linspace(0.20, 0.02, len(SYS.steps)) for m in months}
+    ids = {c: i for i, c in enumerate(SYS.classes)}
+    sw = SurvivalWeights(SYS.classes, ids, list(SYS.steps), rets, s_tables)
+    eng = RiskEngine(SYS)
+    prev: date | None = None
+    for i, d in enumerate(days):
+        dd_prev = 1.0 - sw.level / sw.peak
+        sw.is_rebalance_day(d, prev)
+        monthly = first_session_of_month(d, prev)
+        if monthly or i == 0:
+            eng.decide(d, True, dd_prev, s_tables[(d.year, d.month)],
+                       {c: d for c in SYS.classes}, days[: i + 1])  # fmt: skip
+            assert eng.step == sw.step, d
+        prev = d
+    assert max(e.step for e in eng.log) > 0  # la prueba ejercita la regla
+
+
+def _path_steps(rets: dict[date, np.ndarray], days: list[date]) -> list[int]:
+    months = {(d.year, d.month) for d in days}
+    s_tables = {m: np.linspace(0.20, 0.02, len(SYS.steps)) for m in months}
+    ids = {c: i for i, c in enumerate(SYS.classes)}
+    sw = SurvivalWeights(SYS.classes, ids, list(SYS.steps), rets, s_tables)
+    eng = RiskEngine(SYS)
+    out, prev = [], None
+    for i, d in enumerate(days):
+        dd_prev = 1.0 - sw.level / sw.peak
+        sw.is_rebalance_day(d, prev)
+        monthly = first_session_of_month(d, prev) or i == 0
+        fresh = {c: d for c in SYS.classes}
+        eng.decide(d, monthly, dd_prev, s_tables[(d.year, d.month)], fresh, days[: i + 1])
+        out.append(eng.step)
+        prev = d
+    return out
+
+
+def test_risk_engine_has_no_lookahead() -> None:
+    """Cambiar las rentabilidades desde el día k (incluido) no cambia ninguna decisión hasta k:
+    la del propio día k decide con la caída del cierre anterior."""
+    rng = np.random.default_rng(12)
+    days = _sessions(date(2027, 1, 4), 300)
+    base = {d: rng.normal(-0.002, 0.03, len(SYS.classes)) * np.array([1, 1, 0.3, 0.5, 0.0])
+            for d in days}  # fmt: skip
+    k = 150
+    shocked = {d: (r - 0.2 if i >= k else r) for i, (d, r) in enumerate(base.items())}
+    a, b = _path_steps(base, days), _path_steps(shocked, days)
+    assert a[: k + 1] == b[: k + 1]
+    assert a != b  # el choque sí cambia decisiones posteriores

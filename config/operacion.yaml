@@ -1,0 +1,5 @@
+# Parámetros de operación del runtime (Fase 2, docs/plan_fase2.md). No son límites de riesgo del titular
+# (esos están en risk_limits.yaml): solo pueden hacer el sistema MÁS prudente (abstenerse antes).
+version: 1
+datos:
+  antiguedad_maxima_sesiones: 0     # el precio de cada clase tiene que ser del día de la decisión; si no, abstención
