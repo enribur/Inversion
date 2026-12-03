@@ -57,6 +57,9 @@ class PolicySpec:
     taxes: bool = True
     scale: tuple[tuple[float | None, float], ...] = ((6000.0, 0.19), (50000.0, 0.21), (None, 0.23))
     cash_rule: CashRule = field(default_factory=CashRule)
+    # Umbral de compra (hito 1.4), como `min_order_eur` del motor: si lo invertible no llega, no se
+    # compra y la liquidez se acumula. Las ventas por banda o por límite se revisan cada mes igual.
+    min_order: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -215,6 +218,7 @@ def simulate(
         jb = np.argmax(deficit, axis=1)
         ok = (investable > 0) & (deficit[rows, jb] > 0)
         amount = np.where(ok, investable - commission(investable), 0.0)
+        amount = np.where(amount >= spec.min_order, amount, 0.0)
         amount = np.maximum(amount, 0.0)
         comm = commission(amount)
         spread = amount * hs[jb]

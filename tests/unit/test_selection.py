@@ -136,8 +136,9 @@ def _synthetic_state(n_paths: int = 30, months: int = 24):  # type: ignore[no-un
     rng = np.random.default_rng(7)
     idx = pd.date_range("1972-10-01", "2026-11-01", freq="MS")
     n = len(idx)
-    rets = pd.DataFrame(rng.normal([0.007, 0.007, 0.003, 0.004], [0.045, 0.06, 0.012, 0.05],
-                                   (n, 4)), index=idx, columns=list(CLASSES))  # fmt: skip
+    rets = pd.DataFrame(rng.normal([0.007, 0.007, 0.003, 0.004, 0.0016],
+                                   [0.045, 0.06, 0.012, 0.05, 0.0], (n, len(CLASSES))),
+                        index=idx, columns=list(CLASSES))  # fmt: skip
     hist = History(rets, pd.Series(0.02, index=idx), 0, dict.fromkeys(CLASSES, 0.0))
     lin = Shapes.linear(n)
     shapes = Shapes(rng.normal(0, 0.01, lin.dev.shape), lin.frac, lin.source)
@@ -145,7 +146,7 @@ def _synthetic_state(n_paths: int = 30, months: int = 24):  # type: ignore[no-un
     pr = Prereg(raw)
     subs = {k: subset(hist, shapes, a, b) for k, (a, b) in
             {**raw["submuestras"], **raw["mitades"]}.items()}  # fmt: skip
-    annual = {p: np.array([0.02 + p, 0.02 + p, 0.03, 0.04]) for p in raw["primas"]}
+    annual = {p: np.array([0.02 + p, 0.02 + p, 0.03, 0.04, 0.019]) for p in raw["primas"]}
     hs = dict.fromkeys(CLASSES, 5.0)
     return State(pr, hist, shapes, {k: (h, s) for k, (h, s) in subs.items() if s is not None},
                  annual, 0.02, hs, 2026)  # fmt: skip

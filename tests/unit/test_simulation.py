@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import numpy as np
@@ -245,9 +246,11 @@ def test_expectations_abstain_without_data() -> None:
 
 
 def test_declared_returns_per_class() -> None:
-    drag = {"rv": 0.002, "es": 0.005, "bonos": 0.0015, "oro": 0.003}
+    drag = {"rv": 0.002, "es": 0.005, "bonos": 0.0015, "oro": 0.003, "mon": 0.001}
     ann = Expectations(estr=0.02, bond_yield=0.03, premium=0.035).annual(drag)
-    assert ann == pytest.approx([0.019 + 0.035 - 0.002, 0.019 + 0.035 - 0.005, 0.0285, 0.016])
+    assert ann == pytest.approx(
+        [0.019 + 0.035 - 0.002, 0.019 + 0.035 - 0.005, 0.0285, 0.016, 0.019]
+    )  # monetario = €STR − TER
 
 
 # --- Escenarios de crisis, margen y rapidez ------------------------------------------------------
@@ -256,7 +259,9 @@ def test_declared_returns_per_class() -> None:
 def _history(n: int = 600, seed: int = 5) -> History:
     rng = np.random.default_rng(seed)
     idx = pd.date_range("1972-10-01", periods=n, freq="MS")
-    rets = pd.DataFrame(rng.normal(0.005, 0.03, (n, 4)), index=idx, columns=list(CLASSES))
+    rets = pd.DataFrame(rng.normal(0.005, 0.03, (n, len(CLASSES))), index=idx,
+                        columns=list(CLASSES))  # fmt: skip
+    rets["mon"] = 0.03 / 12  # el monetario rinde la liquidez, sin volatilidad
     rate = pd.Series(0.03, index=idx)
     return History(rets, rate, 0, dict.fromkeys(CLASSES, 0.0))
 
@@ -265,7 +270,7 @@ def test_scenarios_reproduce_history_and_gold_as_cash() -> None:
     h = _history()
     sc = Scenario("t", "1973-01", "1974-12")
     rets, rate = scenario_returns(h, sc)
-    assert rets.shape == (24, 4)
+    assert rets.shape == (24, len(CLASSES))
     assert np.allclose(rets, h.returns.loc["1973-01":"1974-12", list(CLASSES)].to_numpy())
     gold, _ = scenario_returns(h, Scenario("t", "1973-01", "1974-12", gold_as_cash=True))
     assert np.allclose(gold[:, CLASSES.index("oro")], rate / 12)
@@ -317,10 +322,10 @@ def test_ten_thousand_paths_under_thirty_seconds() -> None:
     mix = Mix("60_40", {"rv": 0.6, "bonos": 0.4})
     spec = PolicySpec(targets=mix.vector())
     t = time.perf_counter()
-    res = simulate_mix(h, np.array([0.05, 0.05, 0.03, 0.02]), 0.02, mix, spec)
+    res = simulate_mix(h, np.array([0.05, 0.05, 0.03, 0.02, 0.03]), 0.02, mix, spec)
     assert time.perf_counter() - t < 30
     assert res.nav.shape == (10_000, 121)
-    again = simulate_mix(h, np.array([0.05, 0.05, 0.03, 0.02]), 0.02, mix, spec)
+    again = simulate_mix(h, np.array([0.05, 0.05, 0.03, 0.02, 0.03]), 0.02, mix, spec)
     assert np.array_equal(res.nav, again.nav)  # semilla fija
 
 
@@ -328,7 +333,7 @@ def test_same_paths_for_every_mix() -> None:
     h = _history()
     a = Mix("a", {"rv": 0.6, "bonos": 0.4})
     b = Mix("b", {"rv": 0.3, "bonos": 0.7})
-    ann = np.array([0.05, 0.05, 0.03, 0.02])
+    ann = np.array([0.05, 0.05, 0.03, 0.02, 0.03])
     ra = simulate_mix(h, ann, 0.0, a, PolicySpec(targets=a.vector(), **NO_COST), n_paths=200)
     rb = simulate_mix(h, ann, 0.0, b, PolicySpec(targets=b.vector(), **NO_COST), n_paths=200)
     # Con los mismos meses, la mezcla con más renta variable gana más donde la renta variable
@@ -432,3 +437,20 @@ def test_etf_levels_are_split_adjusted_and_cut_at_as_of() -> None:
     s = _etf(m, 1, datetime(2020, 1, 25, tzinfo=UTC))
     assert (s == 50.0).all()  # el split 2:1 no es una caída
     assert s.index.max() < pd.Timestamp("2020-01-25")  # nada conocido después de as_of
+
+
+def test_buy_threshold_accumulates_cash_like_the_engine_min_order() -> None:
+    # Una sola clase al 100 %, sin rentabilidad ni IRPF; comisión fija de 3 € por orden, que se
+    # descuenta antes de comparar con el umbral (como `min_order_eur` en el motor). Aportaciones de
+    # 100 € y luego 250 €/mes durante 8 meses. Sin umbral: 8 órdenes. Con 500 €: compra en el mes 3
+    # (600 − 3 = 597) y en el 6 (750 − 3 = 747); en el 5 y el 8 (500 − 3 = 497) espera: 2 órdenes.
+    k = len(CLASSES)
+    tg = np.zeros(k)
+    tg[0] = 1.0
+    rets = np.zeros((1, 8, k))
+    spec = PolicySpec(targets=tg, commission_rate=0.0, commission_min=3.0, taxes=False,
+                      min_liquidity=0.0)  # fmt: skip
+    every = simulate(rets, spec, 0.0)
+    thr = simulate(rets, replace(spec, min_order=500.0), 0.0)
+    assert every.costs[0] == pytest.approx(24.0)
+    assert thr.costs[0] == pytest.approx(6.0)

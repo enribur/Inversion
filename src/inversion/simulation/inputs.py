@@ -22,7 +22,7 @@ from inversion.splice.build import build_class, load_splice_config
 from inversion.splice.report import blocked_sessions, instrument_ids
 from inversion.splice.sources import eur_cash_monthly
 
-CLASSES = ("rv", "es", "bonos", "oro")
+CLASSES = ("rv", "es", "bonos", "oro", "mon")
 SPLICE = {
     "rv": "renta_variable_global",
     "es": "renta_variable_espana",
@@ -30,6 +30,11 @@ SPLICE = {
     "oro": "oro",
 }
 REFERENCE_SPREAD = 0.001  # liquidez de referencia = €STR − 0,1 pp (fondo monetario)
+# Clase monetaria (hito 1.4): ETF del €STR (XEON, TER 0,10 %, índice €STR + 8,5 pb;
+# docs/fuentes/instrumentos_1_4.md). Rentabilidad = tipo de la liquidez − 0,10 %: se ignoran los
+# +8,5 pb del índice (prudente). Sin volatilidad propia ni recorrido diario (forma lineal).
+MONEY = "mon"
+MONEY_DRAG = 0.001
 
 
 @dataclass(frozen=True)
@@ -63,7 +68,9 @@ def load_history(engine: sa.Engine, reader: PitReader, as_of: datetime) -> Histo
     if rate.isna().any():
         raise ValueError("faltan meses de liquidez en el periodo de las clases")
     drag = {k: cfg.classes[n].annual_drag for k, n in SPLICE.items()}
-    return History(df, rate, filled, drag)
+    df[MONEY] = rate / 12 - MONEY_DRAG / 12
+    drag[MONEY] = MONEY_DRAG
+    return History(df[list(CLASSES)], rate, filled, drag)
 
 
 @dataclass(frozen=True)
@@ -77,7 +84,7 @@ class Expectations:
     def annual(self, drag: dict[str, float]) -> np.ndarray:
         ref = self.estr - REFERENCE_SPREAD
         gross = {"rv": ref + self.premium, "es": ref + self.premium, "bonos": self.bond_yield,
-                 "oro": ref}  # fmt: skip
+                 "oro": ref, MONEY: self.estr}  # fmt: skip
         return np.array([gross[k] - drag[k] for k in CLASSES])
 
 
