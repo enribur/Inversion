@@ -99,8 +99,9 @@ def main() -> Path:
     out.write_text("\n".join(lines) + "\n")
     print(out)
     for kind, c in rows:
+        tax = f"IRPF {c.tax_engine:.0f}/{c.tax_sim:.0f}"
         print(kind, c.variant, f"CAGR {c.cagr_diff_pp:+.3f} pp, caída {c.dd_diff_pp:+.2f} pp,",
-              f"IRPF {c.tax_engine:.0f}/{c.tax_sim:.0f}", "pasa" if c.passes else "FALLA")  # fmt: skip
+              tax, "pasa" if c.passes else "FALLA")  # fmt: skip
     return out
 
 
