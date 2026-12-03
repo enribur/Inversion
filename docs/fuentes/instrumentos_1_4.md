@@ -28,11 +28,13 @@
 ## Costes
 
 - **XEON:** TER del 0,10 %; acumula; índice €STR + 8,5 pb ([Deutsche Börse](https://live.deutsche-boerse.com/en/etf/xtrackers-ii-eur-overnight-rate-swap-ucits-etf-1c)).
-- **Invesco Physical Gold:** TER del 0,12 %. **WisdomTree Physical Swiss Gold:** 0,15 %. Fuente: OCU, 2024-10.
+- **Invesco Physical Gold:** TER del 0,12 %. **WisdomTree Physical Swiss Gold:** 0,15 %. Fuente: OCU, 2024-10. **Medido** (2026-12-03, 2020-04 a 2026-11, frente al oro al contado en EUR): 8PSG −0,42 pp/año, 4GLD −0,29 pp/año, con un error de ±1,2 pp/año. El TER menor de 8PSG no se ve en los datos: no se puede afirmar que sea más barato.
 - **IBKR, tarifa escalonada:** mínimo de 1,25 € y máximo de 29 € ([IBKR Ireland](https://www.interactivebrokers.ie/en/pricing/commissions-stocks-europe.php)). Tasas de Xetra de unos 0,15-0,20 € por orden según una fuente secundaria ([eupersonalfinance](https://www.eupersonalfinance.eu/articles/ibkr-tiered-vs-fixed)). Para Madrid las fuentes se contradicen.
 - **IBKR, intereses:** 0 % sobre los primeros 10.000 € y el índice de referencia − 0,5 % por encima (IBKR Pro). Con un patrimonio inferior a 100.000 € el tipo es menor, pero la fórmula no está publicada ([IBKR](https://www.interactivebrokers.ie/en/index.php?f=1595)).
 
 ## Decisión operativa para la validación
+
+**Aplicada el 2026-12-03:** la clase oro se empalma con 8PSG desde 2020-04 (`config/empalmes.yaml`), con el 0,30 % anual antes. La validación con 8PSG desde 2020-04 pasa (`docs/calidad/2026-12-03_validacion_topes_8psg.md`). El KID en español sigue pendiente de comprobar en IBKR.
 
 La rentabilidad de la clase oro sale del oro al contado desde 1971, así que el instrumento solo cambia costes, spread y recorridos recientes.
 
