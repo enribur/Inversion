@@ -99,3 +99,12 @@ def test_risk_spec_drops_every_minimum_commission_including_spain() -> None:
     assert wealth.class_commission[0][2] == pytest.approx(3.0)  # España, mínimo de la fija
     assert risk.commission_min == 0.0
     assert all(c[2] == 0.0 for c in risk.class_commission)
+
+
+def test_all_liquidity_in_money_market_without_cash_minimum() -> None:
+    st = State(Prereg({"riesgo_sin_comision_minima": True}), None, None, {}, {}, 0.02, {}, 2026)  # type: ignore[arg-type]
+    t = Task("m", (0.3, 0.35, 0.15, 0.2), PR.profiles[0], es_share=0.1, money=0.20,
+             min_liquidity=0.0)  # fmt: skip
+    mix, _, w = specs(t, st)
+    assert mix.weights["mon"] == pytest.approx(0.20)
+    assert w.targets.sum() == pytest.approx(1.0) and w.min_liquidity == 0.0

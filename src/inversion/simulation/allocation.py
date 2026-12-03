@@ -53,6 +53,9 @@ class Task:
     tariff: str = "ibkr_fija"
     min_order: float = 0.0  # umbral de compra (EUR)
     money: float = 0.0  # parte de la liquidez en el ETF monetario
+    # Liquidez mínima en efectivo; None = la de config/risk_limits.yaml. 0 cuando la cubre el
+    # monetario (revisión 2 del preregistro 1.4: «siempre invertida en letras o monetarios»).
+    min_liquidity: float | None = None
 
 
 def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySpec]:
@@ -68,6 +71,8 @@ def specs(task: Task, st: State, **kw: Any) -> tuple[R.Mix, PolicySpec, PolicySp
     if not task.caps:
         limits = {"caps": None, "group_caps": ()}
     kw = {"min_order": task.min_order, **kw}
+    if task.min_liquidity is not None:
+        kw = {"min_liquidity": task.min_liquidity, **kw}
     wealth = R.base_spec(mix, st.half_spread_bp, st.tax_year, task.tariff, **limits, **kw)
     risk = wealth
     if st.pr["riesgo_sin_comision_minima"]:  # también sin el mínimo de la tarifa fija de España
