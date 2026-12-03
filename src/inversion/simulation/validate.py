@@ -27,6 +27,7 @@ from inversion.backtest.config import (
     BacktestConfig,
     CostConfig,
     OrderPolicy,
+    Tariff,
     load_costs,
     load_delisting,
     load_tax,
@@ -78,6 +79,8 @@ def engine_run(
     capital: float | None = None,
     limits: bool = False,
     configuracion: str | None = None,
+    tariff: str = "ibkr_fija",
+    min_order: float = 0.0,
 ) -> BacktestResult:
     """Motor con la política del titular. `capital`: inicial sin aportaciones (para el margen).
     `limits`: con los límites exteriores de `config/risk_limits.yaml` (hito 1.4), igual que el
@@ -107,6 +110,8 @@ def engine_run(
         max_orders_per_rebalance=1,
         fractional=fractional,
         min_liquidity=MIN_LIQUIDITY,
+        tariff=Tariff(tariff),
+        min_order_eur=min_order,
         **lim,
     )
     strat = FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
@@ -174,7 +179,12 @@ class EngineComparison:
 
 
 def sim_history_run(
-    history: History, mix: Mix, half_spread_bp: Mapping[str, float], limits: bool = False
+    history: History,
+    mix: Mix,
+    half_spread_bp: Mapping[str, float],
+    limits: bool = False,
+    tariff: str = "ibkr_fija",
+    min_order: float = 0.0,
 ) -> tuple[pd.Series, float, float]:
     """(índice TWR mensual, IRPF pagado, patrimonio final) del simulador con la historia real."""
     rets = history.returns.loc[pd.Timestamp(START) : pd.Timestamp(END), list(CLASSES)]
@@ -184,8 +194,8 @@ def sim_history_run(
     # Sin límites exteriores ni dividendo de España: el motor no los tiene en esta prueba.
     no_limits: dict[str, Any] = {} if limits else {"caps": None, "group_caps": ()}
     spec = base_spec(
-        mix, half_spread_bp, 2016, distribution_yield=None,
-        min_liquidity=MIN_LIQUIDITY, band=BAND, **no_limits,
+        mix, half_spread_bp, 2016, tariff, distribution_yield=None,
+        min_liquidity=MIN_LIQUIDITY, band=BAND, min_order=min_order, **no_limits,
     )  # fmt: skip
     res = simulate(rets.to_numpy()[None], spec, rate.to_numpy(), start_month=START.month)
     index = pd.Series(
@@ -205,9 +215,12 @@ def compare(
     half_spread_bp: Mapping[str, float],
     variant: str,
     limits: bool = False,
+    tariff: str = "ibkr_fija",
+    min_order: float = 0.0,
 ) -> EngineComparison:
     eng = twr_series(engine_res)
-    sim, tax_sim, final_sim = sim_history_run(history, mix, half_spread_bp, limits)
+    sim, tax_sim, final_sim = sim_history_run(history, mix, half_spread_bp, limits, tariff,
+                                              min_order)  # fmt: skip
     last = engine_res.records[-1]
     return EngineComparison(
         mix.name,
