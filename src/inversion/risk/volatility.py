@@ -13,7 +13,6 @@ from dataclasses import dataclass
 import numpy as np
 from arch import arch_model
 from numpy.typing import NDArray
-from sklearn.covariance import LedoitWolf
 
 Array = NDArray[np.float64]
 
@@ -84,8 +83,3 @@ def gjr_garch_var(
             h = fit.omega + (fit.alpha + fit.gamma * (prev < 0)) * prev**2 + fit.beta * h
             out[t] = h
     return out, failed
-
-
-def ledoit_wolf_cov(r: Array, t: int, window: int) -> Array:
-    """Covarianza de Ledoit-Wolf con las `window` filas anteriores a t."""
-    return np.asarray(LedoitWolf().fit(r[t - window : t]).covariance_)

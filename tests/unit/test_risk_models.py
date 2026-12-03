@@ -11,6 +11,7 @@ from inversion.risk.models import (
     MODELS,
     Params,
     empirical,
+    fhs,
     fit_nu,
     forecast_all,
     month_starts,
@@ -109,3 +110,26 @@ def test_no_lookahead_in_any_model() -> None:
         assert np.allclose(
             base.by_model[m].loc[cut].to_numpy(), alt.by_model[m].loc[cut].to_numpy()
         )
+
+
+def test_fhs_with_constant_volatility_reproduces_historical() -> None:
+    rng = np.random.default_rng(5)
+    r = rng.standard_t(4, (500, 3)) * 0.01
+    w = np.array([0.5, 0.3, 0.2])
+    sd = np.array([0.012, 0.007, 0.003])
+    assert fhs(r / sd, sd, w) == pytest.approx(empirical(-(r @ w)))
+
+
+def test_ledoit_wolf_matches_sklearn_and_sign_regime() -> None:
+    from sklearn.covariance import LedoitWolf
+
+    from inversion.risk.dependence import corr_from_cov, ledoit_wolf_cov, sign_regime
+
+    rng = np.random.default_rng(6)
+    r = rng.standard_normal((300, 3))
+    np.testing.assert_allclose(ledoit_wolf_cov(r, 300, 100), LedoitWolf().fit(r[200:]).covariance_)
+    cov = ewma_cov(r, 0.94, seed=50)
+    c = corr_from_cov(cov)
+    assert np.allclose(c[100, [0, 1, 2], [0, 1, 2]], 1.0)
+    rho = np.array([np.nan, 0.1, 0.2, -0.1, 0.3, 0.4, 0.5])
+    assert sign_regime(rho, 0.0, 2).tolist() == [False, False, True, False, False, True, True]

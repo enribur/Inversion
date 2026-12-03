@@ -15,7 +15,8 @@ import pandas as pd
 from numpy.typing import NDArray
 from scipy import optimize, stats
 
-from inversion.risk.volatility import Array, ewma_cov, gjr_garch_var, ledoit_wolf_cov
+from inversion.risk.dependence import ledoit_wolf_cov
+from inversion.risk.volatility import Array, ewma_cov, gjr_garch_var
 
 LEVELS = (0.95, 0.975, 0.99)
 ES_LEVEL = 0.975
@@ -44,6 +45,12 @@ def empirical(losses: Array) -> dict[str, float]:
     v = out[f"var_{ES_LEVEL}"]
     out[f"es_{ES_LEVEL}"] = float(losses[losses >= v].mean())
     return out
+
+
+def fhs(z_win: Array, sd: Array, w: Array) -> dict[str, float]:
+    """Histórica filtrada: residuos conjuntos de la ventana, reescalados a la volatilidad
+    prevista."""
+    return empirical(-(z_win @ (w * sd)))
 
 
 def normal(sigma: float) -> dict[str, float]:
@@ -125,8 +132,8 @@ def forecast_all(
         c = student(float(sig_p[t]), nu_now)
         rows["C_ewma_t"].append(c)
         win = slice(t - p.fhs_window, t)
-        rows["D_fhs_ewma"].append(empirical(-(z_ewma[win] @ (w[t] * ewma_sd[t]))))
-        e = empirical(-(z_garch[win] @ (w[t] * np.sqrt(gvar[t]))))
+        rows["D_fhs_ewma"].append(fhs(z_ewma[win], ewma_sd[t], w[t]))
+        e = fhs(z_garch[win], np.sqrt(gvar[t]), w[t])
         rows["E_fhs_garch"].append(e)
         vs = float(w[t] @ ledoit_wolf_cov(r, t, p.lw_short) @ w[t])
         vl = float(w[t] @ ledoit_wolf_cov(r, t, p.lw_long) @ w[t])
