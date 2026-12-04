@@ -1,0 +1,30 @@
+# Preregistro 2.7d (hito 2.7). Escrito ANTES de implementar y de medir (titular, 2026-12-04: «Subasta de cierre
+# con límite», y «avanza … ni seguir con lo mismo una y otra vez»).
+version: 1
+motivo: >-
+  Cuarta ejecución de la puerta (docs/calidad/2026-12-04_puerta_fase2_ejecucion4.md): 3 violaciones del peso real
+  (renta variable al 22,1-22,2 % en los arranques 2016-07 y 2016-12; oro al 22,7 % en 2026-03 en el completo). Las
+  tres son órdenes limitadas (último cierre ± 1 %, válidas 5 sesiones con el límite fijo) que no se ejecutaron: en
+  2026-03 la venta de oro del plan del día 2 no se ejecutó porque el oro bajó más de un 1 % y el plan extra del
+  2.7c llegó tarde. El motor validado ejecuta en el cierre de la sesión siguiente.
+cambio:
+  ejecucion: >-
+    Cada orden se envía a la subasta de cierre con límite (LOC, orden del día), con el límite en el último cierre
+    × (1 ± 3 %): el collar que el verificador ya admite (operacion.yaml `collar`), sin parámetro nuevo
+    (`limite_precio` pasa de 0,01 a 0,03). Si no se ejecuta, se reenvía en la sesión siguiente con el límite sobre
+    el nuevo cierre y los mismos títulos, hasta 5 sesiones tras el plan (como el motor retiene sus órdenes); después
+    caduca. Las compras pagadas con ventas siguen esperando a que se ejecute la venta (auditoría, I2).
+  plan_extra: "se mantiene (2.7c) como respaldo, una sola vez, en la sesión en que caduca la última orden del plan
+    (no semanas después), con los límites de emergencia cuando la decisión es de emergencia"
+  ib_kr: "la validez depende de que IBKR admita LOC en XETRA y Madrid: se comprueba en la cuenta paper (hito 2.5);
+    si no la admite, decide el titular antes de operar"
+  parametros_nuevos: ninguno (el 3 % es el collar ya configurado)
+medida: "la quinta ejecución de la puerta (preregistro de la Fase 2 con las correcciones declaradas del 2.7b y 2.7c),
+  con los arreglos de la revisión del 2026-12-04 (columna del mes, reenvío de órdenes ya ejecutadas, plan extra al
+  caducar y en emergencia, medida B con las ejecuciones del propio plan)"
+regla_de_parada: >-
+  Es la última ejecución de la puerta de la Fase 2. Si pasa, se cierra el backtest de la puerta. Si falla solo por
+  órdenes que no se ejecutan (riesgo de ejecución, no de la política), decide el titular sin más cambios de política.
+  Si falla por otra causa, se informa y decide el titular. En ningún caso se hace una sexta ejecución con cambios de
+  política sin un preregistro aprobado por el titular.
+dsr: "no aplica: corrección de la ejecución, no selección; fase2_implementacion"
