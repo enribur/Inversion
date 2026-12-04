@@ -465,3 +465,17 @@ no cuenta para el Deflated Sharpe.
   ejecución. **Decisión del titular: aceptar con salvedad** (tras ver el resultado; declarado). Backtest de la puerta
   aprobado con salvedad. **Falta para cerrar la Fase 2:** hito 2.5 con la cuenta (Flex, importación diaria y una
   semana de órdenes de prueba en paper conciliadas al céntimo).
+- **2.6, parte sin cuenta** (aprobada por el titular el 2026-12-04; copias en disco externo, señal de vida con
+  healthchecks.io, avisos por email según D4):
+  - contexto de producción del runtime (`runtime/context.py`) y **cuenta sombra** (`runtime/shadow.py`): el ciclo
+    diario con datos reales y ejecuciones simuladas al cierre; hace las mismas operaciones que el gemelo validado
+    y repetir un momento no duplica nada (tests);
+  - dos fallos encontrados al montarlo, arreglados: un envío repetido el mismo día lo rechazaba el verificador, y
+    al repetir la mañana una orden de hoy se ejecutaba con el cierre de ayer;
+  - avisos por email (`ops/notify.py`), señal de vida (`ops/heartbeat.py`), copias con verificación, retención y
+    prueba de restauración (`ops/backup.py`), trabajos y horarios de Dagster con sensor de fallos
+    (`orchestration/operacion.py`), migraciones 0013-0014 aplicadas a la base principal, guía
+    `docs/operacion_diaria.md`;
+  - en marcha desde el 2026-12-04 en la cuenta sombra (primer día: aportación de 100 €, escalón 0, plan sin
+    órdenes por debajo de la orden mínima). Pendiente del titular: SMTP, healthchecks.io y disco externo en `.env`.
+  - **Puerta del 2.6:** dos semanas sin intervención en paper, con la cuenta de IBKR.
