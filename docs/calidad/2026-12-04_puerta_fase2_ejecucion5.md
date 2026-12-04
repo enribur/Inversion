@@ -71,3 +71,12 @@ Ninguna es de ejecución: todas las órdenes de esos planes se ejecutaron.
 Exceso máximo sobre la banda: 0,6 pp (oro) y 0,2 pp (RV), en 2 de 7.223 comprobaciones. Según la regla de parada
 del preregistro 2.7d («si falla por otra causa, se informa y decide el titular»), decide el titular; no se hace
 ninguna sexta ejecución con cambios de política sin un preregistro aprobado por él.
+
+## Decisión del titular (2026-12-04)
+
+«Aceptar con salvedad». Decidida **después de ver el resultado** y así se declara: los límites se cumplen en cada
+revisión mensual de la política validada; entre revisiones el peso puede moverse con el mercado (exceso visto
+≤ 0,6 pp sobre máximo + banda) y, con poco patrimonio, la orden mínima puede impedir corregir déficits pequeños. Sin
+cambios de política. **Backtest de la puerta de la Fase 2: aprobado con salvedad.** Fase 3: alerta en el panel si
+una clase sale de su banda entre revisiones (solo aviso; no opera). La Fase 2 se cierra cuando la cuenta paper de
+IBKR supere su semana de órdenes de prueba conciliadas (hito 2.5).

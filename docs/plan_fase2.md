@@ -460,3 +460,8 @@ no cuenta para el Deflated Sharpe.
   `docs/ibkr_paper.md`. Pendiente con la cuenta: Flex (hasta entonces el envío se abstiene), importación diaria y
   la semana de órdenes de prueba. Limitación declarada: una orden ejecutada en parte no se reenvía (el plan del mes
   siguiente corrige).
+- **Quinta ejecución** (`docs/calidad/2026-12-04_puerta_fase2_ejecucion5.md`): fidelidad, regla y coste ✔; 2
+  violaciones del peso real (de 7.223 comprobaciones, exceso ≤ 0,6 pp), ambas de la política validada y no de la
+  ejecución. **Decisión del titular: aceptar con salvedad** (tras ver el resultado; declarado). Backtest de la puerta
+  aprobado con salvedad. **Falta para cerrar la Fase 2:** hito 2.5 con la cuenta (Flex, importación diaria y una
+  semana de órdenes de prueba en paper conciliadas al céntimo).
