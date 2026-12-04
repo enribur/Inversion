@@ -223,6 +223,21 @@ def test_case_07_itf_only_on_listed_spanish_buys() -> None:
     assert trade_costs(COSTS, m, Tariff.ESCALONADA, 1, d, +1, 10, 50.0).commission == 3.0
 
 
+def test_case_07b_a_missing_aeat_list_is_not_an_exemption() -> None:
+    """Auditoría 2026-12-04: sin la lista del ITF de un año, una compra de una acción española no
+    se supone exenta (se abstiene); una no española sigue sin ITF."""
+    from inversion.backtest.market import ItfListMissing
+
+    days = weekdays(date(2024, 1, 2), date(2024, 1, 31))
+    es = InstrumentInfo(1, "EUR", "accion", "MC", "ES0000000001")
+    ie = InstrumentInfo(2, "EUR", "etf", "XETRA", "IE0000000002")
+    m = Market(info={1: es, 2: ie}, bars={1: flat_bars(days, 50.0), 2: flat_bars(days, 50.0)},
+               itf_lists={2023: frozenset({"ES0000000001"})})  # fmt: skip
+    with pytest.raises(ItfListMissing, match="2024"):
+        trade_costs(COSTS, m, Tariff.FIJA, 1, days[5], +1, 10, 50.0)
+    assert trade_costs(COSTS, m, Tariff.FIJA, 2, days[5], +1, 10, 50.0).itf == 0.0
+
+
 # --- 8. Compensación y arrastre -------------------------------------------------------------------
 
 

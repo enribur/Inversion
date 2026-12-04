@@ -98,6 +98,11 @@ def git_sha() -> str:
         return "desconocido"
 
 
+# Lo que decide un resultado: código, configuración, scripts de medida (reglas de adopción) y
+# migraciones (auditoría 2026-12-04: antes solo src y config).
+TRACKED = ("src", "config", "scripts", "migrations")
+
+
 def git_dirty() -> tuple[bool, str]:
     """(¿hay cambios sin commitear en ficheros versionados?, sha256 del diff).
 
@@ -105,7 +110,7 @@ def git_dirty() -> tuple[bool, str]:
     que se ejecutó; sin esta marca no se distinguen versiones de código."""
     try:
         diff = subprocess.run(
-            ["git", "diff", "HEAD", "--", "src", "config"],
+            ["git", "diff", "HEAD", "--", *TRACKED],
             capture_output=True,
             text=True,
             check=True,
