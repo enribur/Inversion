@@ -53,8 +53,9 @@ Con Gmail (o cualquier proveedor SMTP con STARTTLS en el puerto 587):
    touch /Volumes/<disco>/inversion-copias/.inversion-backup
    ```
 3. Añade a `.env`: `INVERSION_BACKUP_DIR=/Volumes/<disco>/inversion-copias`
-4. Espacio: unos 40-50 GB (14 copias diarias y 12 mensuales de una base de ≈ 7,6 GB comprimida, y
-   el raw con enlaces duros). Si el disco no está conectado, no se copia nada y llega un aviso.
+4. Espacio: unos 15 GB hoy (cada copia de la base ocupa ≈ 0,45 GB comprimida; se guardan 14 diarias
+   y 12 mensuales; el raw y MLflow, ≈ 0,7 GB, con enlaces duros entre días). Probado el 2026-12-04:
+   copia y restauración completas en ≈ 3 minutos. Si el disco no está conectado, no se copia nada y llega un aviso.
 
 ## 4. Aplicar los cambios
 
