@@ -30,7 +30,7 @@ from inversion.calendar.exchanges import sessions_since
 from inversion.guard import killswitch as K
 from inversion.guard.killswitch import GuardConfig
 from inversion.pit.api import PitReader
-from inversion.portfolio.ledger import Event, load, replay
+from inversion.portfolio.ledger import Event, load, order_ref_of, replay
 from inversion.portfolio.orders import OrderPlan, plan_orders, plan_state, save_plan
 from inversion.portfolio.performance import drawdown, twr_index, valuations
 from inversion.risk.risk_engine import Decision, RiskEngine, month_key, save
@@ -241,7 +241,7 @@ def run_day(
         # Preregistro 2.7c: una orden caducó sin ejecutarse y la cartera quedó fuera de banda →
         # un plan extra hoy, con la misma política, en vez de esperar al mes siguiente.
         retry = ctx.guard.retry_sessions if ctx.guard is not None else 5
-        filled = {e.ref for e in events if e.ref}
+        filled = {order_ref_of(e.ref) for e in events if e.ref}
         why = None
         if plan_expired_unfilled(ps.last, filled, day, retry):  # lo barato primero
             state = replay(events, ctx.tax_cfg, until=day)

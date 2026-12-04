@@ -43,7 +43,7 @@ from inversion.calendar.exchanges import nth_session_after, sessions_between, se
 from inversion.db.schema import order_submission
 from inversion.guard import killswitch as K
 from inversion.guard.verifier import Verdict, cost_of, load_rules, verify
-from inversion.portfolio.ledger import load, replay
+from inversion.portfolio.ledger import load, order_ref_of, replay
 from inversion.portfolio.orders import plan_state, tax_reserve
 from inversion.risk.system import System
 
@@ -255,7 +255,7 @@ def submit_plan(
                        "good_till": str(day), "broker_ref": f"{o['order_ref']}@{day}"})  # fmt: skip
     # Ya ejecutadas (las ejecuciones entran en el libro con la referencia de la orden): nunca se
     # reenvían, ni tras un envío incierto (revisión del 2026-12-04, I4).
-    filled = {e.ref for e in events}
+    filled = {order_ref_of(e.ref) for e in events}
     orders = [o for o in orders if o["ref"] not in filled]
     if fz is not None:  # congelado sin riesgo nuevo: solo ventas y compras de liquidez
         liquid = {s for c, s in system.instruments.items()

@@ -441,3 +441,43 @@ def test_dead_man_does_not_block_mondays_but_catches_a_missed_session(s: Setup) 
         tuesday = datetime(2027, 6, 8, 7, 0, tzinfo=UTC)
         assert "no corrió" in (K.dead_man(conn, A, tuesday, CFG.dead_man_hours,
                                           date(2027, 6, 7)) or "")  # fmt: skip
+
+
+def _ibkr(s: Setup, flex: bool) -> Any:
+    """El adaptador de IBKR del 2.5 sobre un IBKR falso con la misma cartera que el bróker simulado;
+    `flex`: el extracto de cierre se sustituye por la foto (hasta que exista Flex)."""
+    from test_ibkr_adapter import CON, FakeIB
+
+    from inversion.broker.ibkr import IbkrBroker, load_ibkr_config
+
+    class WithStatement(IbkrBroker):
+        def statement(self, day: date) -> Any:
+            return self.snapshot()
+
+    assert set(SYS.instruments.values()) <= set(CON)  # el falso conoce los del sistema
+    ib = FakeIB(pos=dict(s.broker.positions), cash={"EUR": s.broker.cash})
+    cls = WithStatement if flex else IbkrBroker
+    return ib, cls(ib, load_ibkr_config(), list(SYS.instruments.values()),
+                   make_contract=lambda x: type("C", (), {"symbol": x})())  # fmt: skip
+
+
+def test_a_plan_goes_out_through_the_ibkr_adapter_as_closing_auction_orders(s: Setup) -> None:
+    """Hito 2.5: el circuito real de envío con el adaptador de IBKR: órdenes LOC del día, títulos
+    enteros, `orderRef` = referencia de bróker del sistema y límite dentro del collar."""
+    ib, s.broker = _ibkr(s, flex=True)
+    out = s.submit()
+    assert out.blocked is None and out.sent, out
+    assert len(ib.placed) == len(out.sent)
+    rows = {r["order"]["broker_ref"]: r["order"] for r in s.rows(order_submission)
+            if r["status"] == "enviada"}  # fmt: skip
+    for _, o in ib.placed:
+        assert o.orderType == "LOC" and o.tif == "DAY" and o.totalQuantity == int(o.totalQuantity)
+        mine = rows[o.orderRef]
+        assert abs(o.lmtPrice / mine["limit_eur"] - 1) < 0.001  # solo el redondeo al tick
+        assert (o.action == "BUY") == (mine["side"] > 0)
+
+
+def test_without_the_flex_statement_nothing_is_sent_to_ibkr(s: Setup) -> None:
+    ib, s.broker = _ibkr(s, flex=False)
+    out = s.submit()
+    assert out.blocked and not out.sent and not ib.placed, out

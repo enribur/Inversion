@@ -41,6 +41,12 @@ _SYNTHETIC = {Kind.SPLIT: time(0, 0), Kind.APORTACION: time(0, 1), Kind.DIVIDEND
 EPS = 1e-9
 
 
+def order_ref_of(ref: str) -> str:
+    """La orden del sistema de un movimiento: una ejecución del bróker lleva la referencia de bróker
+    «<order_ref>@<día>» (una por subasta, hito 2.5); el gemelo, la `order_ref` sin más."""
+    return ref.split("@", 1)[0]
+
+
 @dataclass(frozen=True)
 class Event:
     account: str

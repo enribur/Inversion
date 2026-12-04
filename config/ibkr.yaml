@@ -1,0 +1,12 @@
+# Conexión con IBKR (hito 2.5). Sin credenciales: el titular entra en IB Gateway; el sistema solo se
+# conecta a la API local. Ver docs/ibkr_paper.md.
+host: 127.0.0.1                 # solo local
+port: 4002                      # IB Gateway, cuenta paper (4001 es la real)
+client_id: 17
+timeout_s: 10                   # conexión; sin respuesta → abstención (sin bucles de reintento)
+espera_estado_s: 2              # espera al estado de una orden tras enviarla
+cuentas_permitidas: [DU]        # prefijos de cuenta paper; cualquier otra → abstención (real prohibida hasta la Fase 5)
+divisa: EUR
+bolsas:                         # sufijo del símbolo del sistema → código de bolsa de IBKR
+  XETRA: IBIS
+  MC: BM

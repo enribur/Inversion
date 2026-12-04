@@ -144,3 +144,11 @@ def test_backfill_old_runs_is_idempotent_and_marks_untagged_as_draft(tmp_path: P
         drafts = sorted(conn.execute(sa.select(trial_ledger.c.borrador)).scalars())
     assert drafts == [False, True]
     assert count_trials(eng, "fase0_referencia") == 1
+
+
+def test_the_draft_mark_covers_the_measurement_scripts() -> None:
+    """Auditoría 2026-12-04: las reglas de adopción viven en scripts/; un cambio sin commitear ahí
+    también marca el ensayo como borrador."""
+    from inversion.backtest.results import TRACKED
+
+    assert {"src", "config", "scripts", "migrations"} <= set(TRACKED)

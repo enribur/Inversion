@@ -54,7 +54,7 @@ from inversion.core.config import REPO_ROOT, config_dir
 from inversion.db import schema as S
 from inversion.guard.killswitch import load_guard_config
 from inversion.pit.api import SqlPitReader
-from inversion.portfolio.ledger import load, replay
+from inversion.portfolio.ledger import load, order_ref_of, replay
 from inversion.risk.overlay import SurvivalWeights
 from inversion.risk.survival import monthly_tables, survival_table
 from inversion.risk.system import System, load_system
@@ -245,7 +245,11 @@ class Gate:
             last = min(i + self.guard.retry_sessions, len(days) - 1) if n_orders else i + 1
             ex = days[last]
             for j in range(i + 1, last + 1):
-                done = {e.ref for e in run["events"] if e.ref in refs and e.valid_from <= days[j]}
+                done = {
+                    order_ref_of(e.ref)
+                    for e in run["events"]
+                    if order_ref_of(e.ref) in refs and e.valid_from <= days[j]
+                }
                 if len(done) >= n_orders:
                     ex = days[j]
                     break

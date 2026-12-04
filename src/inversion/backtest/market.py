@@ -184,9 +184,20 @@ class Market:
         return self.cash_rate_pct[self._rate_dates[i - 1]] / 100 if i else 0.0
 
     def itf_applies(self, iid: int, day: date) -> bool:
+        """¿Paga el ITF una compra de `iid` en `day`? Una acción española (ISIN ES) en un año sin
+        la lista de la AEAT no se supone exenta: se abstiene (auditoría 2026-12-04)."""
         info = self.info[iid]
         isin = info.isin_on(day)
-        return isin is not None and isin in self.itf_lists.get(day.year, frozenset())
+        if isin is None:
+            return False
+        if day.year not in self.itf_lists and isin.startswith("ES"):
+            raise ItfListMissing(f"sin la lista del ITF de la AEAT de {day.year} para {isin}: "
+                                 "no se supone exenta (se abstiene)")  # fmt: skip
+        return isin in self.itf_lists.get(day.year, frozenset())
+
+
+class ItfListMissing(LookupError):
+    """Falta la lista anual de la AEAT de sociedades sujetas al ITF: no se inventa la exención."""
 
 
 def normalize_currency(ccy: str, value: float) -> tuple[str, float]:
