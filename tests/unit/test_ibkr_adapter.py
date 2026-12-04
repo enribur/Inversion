@@ -1,0 +1,214 @@
+"""Adaptador de IBKR (hito 2.5) contra un IBKR falso que imita las respuestas de la API.
+
+Datos sintéticos: contratos, tabla de ticks y cuentas son inventados para el test (no son los de
+IBKR); los reales los muestra `scripts/ibkr_comprobar.py` con la cuenta paper.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from types import SimpleNamespace as NS
+from typing import Any
+
+import pytest
+
+from inversion.broker.ibkr import IbkrBroker, fills_to_events, load_ibkr_config, round_to_tick
+from inversion.portfolio.ledger import Kind, order_ref_of
+from inversion.runtime.submit import BrokerDown
+
+CFG = load_ibkr_config()
+SYMS = ["EUNL.XETRA", "LYXIB.MC", "SXRP.XETRA", "8PSG.XETRA", "XEON.XETRA"]
+CON = {s: 1000 + i for i, s in enumerate(SYMS)}
+TICKS = [NS(lowEdge=0.0, increment=0.001), NS(lowEdge=10.0, increment=0.005)]  # sintéticos
+
+
+@dataclass
+class FakeIB:
+    connected: bool = True
+    accounts: list[str] = field(default_factory=lambda: ["DU1234567"])
+    pos: dict[str, float] = field(default_factory=dict)
+    cash: dict[str, float] = field(default_factory=lambda: {"EUR": 1000.0, "BASE": 1000.0})
+    status_after_place: str = "PreSubmitted"
+    placed: list[tuple[Any, Any]] = field(default_factory=list)
+    completed: list[Any] = field(default_factory=list)
+    ambiguous: bool = False
+    usd: set[str] = field(default_factory=set)
+
+    def isConnected(self) -> bool:
+        return self.connected
+
+    def managedAccounts(self) -> list[str]:
+        return list(self.accounts)
+
+    def _c(self, s: str) -> Any:
+        return NS(conId=CON[s], exchange="IBIS", currency="USD" if s in self.usd else "EUR",
+                  symbol=s)  # fmt: skip
+
+    def positions(self, account: str = "") -> list[Any]:
+        other = [NS(contract=NS(conId=999), position=3.0)] if "ajena" in self.pos else []
+        return [NS(contract=self._c(s), position=q) for s, q in self.pos.items()
+                if s != "ajena"] + other  # fmt: skip
+
+    def accountValues(self, account: str = "") -> list[Any]:
+        return [NS(tag="CashBalance", value=str(v), currency=c) for c, v in self.cash.items()]
+
+    def qualifyContracts(self, *contracts: Any) -> list[Any]:
+        c = self._c(contracts[0].symbol)
+        return [c, c] if self.ambiguous else [c]
+
+    def reqContractDetails(self, contract: Any) -> list[Any]:
+        return [NS(marketRuleIds="7,8", validExchanges="SMART,IBIS", orderTypes="LMT,LOC,MOC")]
+
+    def reqMarketRule(self, marketRuleId: int) -> Any:
+        return TICKS if marketRuleId == 8 else []
+
+    def placeOrder(self, contract: Any, order: Any) -> Any:
+        self.placed.append((contract, order))
+        order.permId = 500 + len(self.placed)
+        log = [NS(message="Order rejected - reason: sintético")]
+        return NS(order=order, orderStatus=NS(status=self.status_after_place, filled=0), log=log)
+
+    def trades(self) -> list[Any]:
+        return [NS(order=o, orderStatus=NS(status="Submitted", filled=0)) for _, o in self.placed]
+
+    def reqCompletedOrders(self, apiOnly: bool) -> list[Any]:
+        return list(self.completed)
+
+    def reqExecutions(self, execFilter: Any = None) -> list[Any]:
+        return []
+
+    def sleep(self, secs: float) -> None:
+        pass
+
+
+def broker(ib: FakeIB) -> IbkrBroker:
+    return IbkrBroker(ib, CFG, SYMS, make_contract=lambda s: NS(symbol=s))
+
+
+ORDER = {"ref": "abc", "symbol": "EUNL.XETRA", "side": 1, "qty": 3.0, "limit_eur": 101.2377,
+         "tif": "LOC", "good_till": "2027-06-08", "broker_ref": "abc@2027-06-08"}  # fmt: skip
+
+
+def test_config_is_paper_and_local_only() -> None:
+    assert CFG.port == 4002 and CFG.host == "127.0.0.1" and CFG.allowed_prefixes == ("DU",)
+
+
+def test_limits_round_to_the_tick_towards_the_close() -> None:
+    inc = [(0.0, 0.001), (10.0, 0.005)]
+    assert round_to_tick(101.2377, +1, inc) == pytest.approx(101.235)  # compra: abajo
+    assert round_to_tick(101.2377, -1, inc) == pytest.approx(101.240)  # venta: arriba
+    assert round_to_tick(9.99951, +1, inc) == pytest.approx(9.999)
+    assert round_to_tick(101.235, -1, inc) == pytest.approx(101.235)  # ya en tick: sin cambio
+    with pytest.raises(ValueError):
+        round_to_tick(1.0, 1, [])
+
+
+@pytest.mark.parametrize(
+    "ib",
+    [
+        FakeIB(connected=False),
+        FakeIB(accounts=[]),
+        FakeIB(accounts=["U7654321"]),
+        FakeIB(accounts=["DU1", "DU2"]),
+    ],
+    ids=["sin_conexion", "sin_sesion_2fa", "cuenta_real", "dos_cuentas"],
+)
+def test_anything_but_one_logged_in_paper_account_abstains(ib: FakeIB) -> None:
+    b = broker(ib)
+    for call in (b.snapshot, lambda: b.submit(ORDER), lambda: b.find("abc@2027-06-08")):
+        with pytest.raises(BrokerDown):
+            call()
+    assert not ib.placed
+
+
+def test_snapshot_maps_positions_and_eur_cash_and_flags_foreign_ones() -> None:
+    ib = FakeIB(pos={"EUNL.XETRA": 5.0, "XEON.XETRA": 2.0, "ajena": 3.0})
+    snap = broker(ib).snapshot()
+    assert snap.positions == {"EUNL.XETRA": 5.0, "XEON.XETRA": 2.0, "IB:999": 3.0}
+    assert snap.cash == 1000.0
+    with pytest.raises(BrokerDown, match="otra divisa"):
+        broker(FakeIB(cash={"EUR": 10.0, "USD": 5.0})).snapshot()
+    with pytest.raises(BrokerDown, match="EUR"):
+        broker(FakeIB(cash={"BASE": 10.0})).snapshot()
+
+
+def test_submit_sends_a_closing_auction_limit_order_with_the_system_reference() -> None:
+    ib = FakeIB()
+    ack = broker(ib).submit(ORDER)
+    assert ack.status == "enviada" and ack.broker_id == "501"
+    _, o = ib.placed[0]
+    assert (o.action, o.totalQuantity, o.orderType, o.tif) == ("BUY", 3, "LOC", "DAY")
+    assert o.orderRef == "abc@2027-06-08" and o.account == "DU1234567"
+    assert o.lmtPrice == pytest.approx(101.235)  # regla 8 (IBIS), hacia el cierre
+    sell = broker(ib).submit({**ORDER, "side": -1, "broker_ref": "s@x"})
+    assert sell.status == "enviada" and ib.placed[1][1].lmtPrice == pytest.approx(101.24)
+
+
+def test_submit_rejects_what_the_system_must_not_send() -> None:
+    ib = FakeIB(usd={"EUNL.XETRA"})
+    b = broker(ib)
+    assert b.submit({**ORDER, "tif": "GTD"}).status == "rechazada"
+    assert b.submit({**ORDER, "qty": 2.5}).status == "rechazada"
+    assert "USD" in b.submit(ORDER).detail
+    assert not ib.placed
+    with pytest.raises(BrokerDown, match="contrato"):
+        broker(FakeIB(ambiguous=True)).submit(ORDER)
+
+
+def test_a_rejection_by_ibkr_is_reported_as_such() -> None:
+    ack = broker(FakeIB(status_after_place="Inactive")).submit(ORDER)
+    assert ack.status == "rechazada" and "sintético" in ack.detail
+
+
+def test_find_by_reference_among_live_and_completed_orders() -> None:
+    ib = FakeIB()
+    b = broker(ib)
+    b.submit(ORDER)
+    assert b.find("abc@2027-06-08") == b.find("abc@2027-06-08") and b.find("abc@2027-06-08")
+    assert b.find("otra@2027-06-08") is None
+    ib.completed = [NS(order=NS(orderRef="dead@1", permId=7, orderId=1),
+                       orderStatus=NS(status="Cancelled", filled=0))]  # fmt: skip
+    dead = b.find("dead@1")
+    assert dead is not None and dead.status == "rechazada"
+
+
+def test_statement_abstains_until_flex_exists() -> None:
+    with pytest.raises(BrokerDown, match="Flex"):
+        broker(FakeIB()).statement(date(2027, 6, 8))
+
+
+def _fill(ref: str, shares: float, price: float, fee: float, eid: str, side: str = "BOT",
+          con: int = 1000, ccy: str = "EUR") -> Any:  # fmt: skip
+    t = datetime(2027, 6, 8, 15, 35, 2, tzinfo=UTC)  # 17:35 en Madrid: subasta de cierre
+    return NS(contract=NS(conId=con, currency="EUR"),
+              execution=NS(orderRef=ref, execId=eid, shares=shares, price=price, side=side, time=t),
+              commissionReport=NS(commission=fee, currency=ccy))  # fmt: skip
+
+
+def test_fills_enter_the_ledger_once_per_auction_with_the_order_reference() -> None:
+    known = datetime(2027, 6, 8, 20, 0, tzinfo=UTC)
+    a = "abc@2027-06-08"
+    fills = [_fill(a, 2, 100.0, 1.0, "e1"), _fill(a, 1, 100.5, 0.5, "e2"),
+             _fill("s@2027-06-08", 4, 50.0, 1.25, "e3", side="SLD", con=1004)]  # fmt: skip
+    evs = fills_to_events(fills, "paper", {1000: 1, 1004: 5}, known)
+    buy, sell = evs
+    assert (buy.ref, buy.kind, buy.qty, buy.instrument_id) == ("abc@2027-06-08", Kind.COMPRA, 3, 1)
+    assert buy.cash_eur == pytest.approx(-(200.0 + 100.5 + 1.5)) and buy.fee_eur == 1.5
+    assert buy.valid_from == date(2027, 6, 8) and buy.known_at == known
+    assert (sell.kind, sell.cash_eur, sell.fee_eur) == (Kind.VENTA, pytest.approx(198.75), 1.25)
+    assert order_ref_of(buy.ref) == "abc"  # el envío reconoce la orden ejecutada
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _fill("", 1, 1.0, 0.1, "x"),
+        _fill("abc@1", 1, 1.0, 0.1, "x", con=42),
+        _fill("abc@1", 1, 1.0, 0.1, "x", ccy="USD"),
+    ],
+    ids=["sin_referencia", "contrato_ajeno", "comision_en_usd"],
+)
+def test_foreign_or_unexplained_fills_are_refused(bad: Any) -> None:
+    with pytest.raises(ValueError):
+        fills_to_events([bad], "paper", {1000: 1}, datetime.now(UTC))

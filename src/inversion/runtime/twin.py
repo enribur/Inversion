@@ -31,7 +31,7 @@ from inversion.backtest.config import Tariff
 from inversion.backtest.costs import trade_costs
 from inversion.backtest.engine import affordable_qty, decision_as_of, first_session_of_month
 from inversion.backtest.market import normalize_currency
-from inversion.portfolio.ledger import Event, Kind, append, load, replay
+from inversion.portfolio.ledger import Event, Kind, append, load, order_ref_of, replay
 from inversion.portfolio.orders import plan_state, tax_parts, tax_reserve
 from inversion.risk.system import System
 from inversion.runtime.daily import Context, DayOutcome, run_day
@@ -188,7 +188,7 @@ def _through_broker(conn: sa.Connection, account: str, system: System, ctx: Cont
     last: dict[str, tuple[str, Any]] = {}
     for ref, st, o in rows:
         last[ref] = (st, o if o is not None else last.get(ref, (None, None))[1])
-    filled = {e.ref for e in load(conn, account, decision_as_of(day))}
+    filled = {order_ref_of(e.ref) for e in load(conn, account, decision_as_of(day))}
     sent = [{"order_ref": o["ref"], "instrument_id": iid[o["symbol"]], "side": o["side"],
              "qty": o["qty"], "limit_eur": o["limit_eur"]}
             for ref, (st, o) in last.items()

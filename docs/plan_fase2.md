@@ -452,3 +452,11 @@ no cuenta para el Deflated Sharpe.
   `limite_precio` 0,01 → 0,03, redondeado hacia el cierre), reenvío diario con los mismos títulos hasta la quinta
   sesión tras el plan; el plan extra queda de respaldo. Validez pendiente de que IBKR admita LOC en XETRA y Madrid
   (hito 2.5). **Regla de parada:** la quinta ejecución es la última de la puerta de la Fase 2.
+- **2.5, parte sin cuenta** (aprobada por el titular el 2026-12-04): adaptador `broker/ibkr.py` sobre `ib_async`
+  (órdenes LOC del día con `orderRef` = «<order_ref>@<día>», límite al tick de la bolsa hacia el cierre, solo una
+  cuenta paper `DU…` en `127.0.0.1:4002`, abstención sin conexión o sin sesión), importación de ejecuciones al libro
+  (una por subasta, parciales agregadas; `ledger.order_ref_of` es el contrato con el envío: auditoría I4), tests con
+  un IBKR falso y dos simulacros del circuito real con el adaptador; `scripts/ibkr_comprobar.py` (solo lectura) y
+  `docs/ibkr_paper.md`. Pendiente con la cuenta: Flex (hasta entonces el envío se abstiene), importación diaria y
+  la semana de órdenes de prueba. Limitación declarada: una orden ejecutada en parte no se reenvía (el plan del mes
+  siguiente corrige).
