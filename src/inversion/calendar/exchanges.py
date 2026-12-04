@@ -55,3 +55,11 @@ def nth_session_after(day: date, n: int) -> date:
 def sessions_since(start: date, end: date) -> int:
     """Sesiones en (start, end]: cuántas han pasado desde `start` hasta `end` incluido."""
     return len(sessions_between(start + timedelta(days=1), end)) if end > start else 0
+
+
+def previous_session(day: date) -> date:
+    """La última sesión ANTERIOR a `day` (estricta)."""
+    d = day - timedelta(days=1)
+    while not is_session(d):
+        d -= timedelta(days=1)
+    return d

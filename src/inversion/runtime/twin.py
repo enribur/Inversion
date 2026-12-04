@@ -164,9 +164,46 @@ def _through_broker(conn: sa.Connection, account: str, system: System, ctx: Cont
                     prev: date, guard: Any) -> tuple[list[dict[str, Any]], Any]:  # fmt: skip
     """Envío de hoy por el circuito real (guardarraíles, verificador) a un bróker simulado que tiene
     lo mismo que el libro: el extracto de ayer y, encima, lo llegado hoy."""
-    from inversion.db.schema import order_submission
     from inversion.guard import killswitch as K
-    from inversion.runtime.submit import PaperBroker, submit_plan
+    from inversion.runtime.submit import submit_plan
+
+    broker = paper_broker_from_ledger(conn, account, system, ctx, day, prev)
+    at = decision_as_of(prev) + timedelta(hours=10)
+    K.heartbeat(conn, account, at)
+    out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, day, prev, at, guard,
+                      ctx.tax_cfg, separate_process=False,
+                      durable=lambda: None)  # simulación: una transacción por día  # fmt: skip
+    return live_orders(conn, account, system, ctx, day), out
+
+
+def live_orders(conn: sa.Connection, account: str, system: System, ctx: Context,
+                day: date) -> list[dict[str, Any]]:  # fmt: skip
+    """Órdenes vivas en `day`: enviadas (último estado), sin ejecutar y dentro de su plazo. Las
+    ejecuta el bróker simulado al cierre de `day`."""
+    from inversion.db.schema import order_submission
+
+    iid = {s: ctx.ids[c] for c, s in system.instruments.items()}
+    # Solo lo enviado hasta `day` (un envío posterior no se ejecuta con un cierre anterior: al
+    # repetir la mañana, la orden de hoy se ejecutaba con el cierre de ayer; 2.6).
+    rows = conn.execute(sa.select(order_submission.c.order_ref, order_submission.c.status,
+                                  order_submission.c.order).where(
+        order_submission.c.account == account, order_submission.c.day <= day).order_by(
+        order_submission.c.id)).all()  # fmt: skip
+    last: dict[str, tuple[str, Any]] = {}
+    for ref, st, o in rows:
+        last[ref] = (st, o if o is not None else last.get(ref, (None, None))[1])
+    filled = {order_ref_of(e.ref) for e in load(conn, account, decision_as_of(day))}
+    return [{"order_ref": o["ref"], "instrument_id": iid[o["symbol"]], "side": o["side"],
+             "qty": o["qty"], "limit_eur": o["limit_eur"]}
+            for ref, (st, o) in last.items()
+            if st == "enviada" and o is not None and ref not in filled
+            and str(day) <= str(o.get("good_till", day))]  # fmt: skip
+
+
+def paper_broker_from_ledger(conn: sa.Connection, account: str, system: System, ctx: Context,
+                             day: date, prev: date) -> Any:  # fmt: skip
+    """Bróker simulado con lo mismo que el libro: el extracto de `prev` y lo llegado hoy."""
+    from inversion.runtime.submit import PaperBroker
 
     sym = {ctx.ids[c]: s for c, s in system.instruments.items()}
     then = replay(load(conn, account, decision_as_of(prev)), ctx.tax_cfg)
@@ -174,27 +211,7 @@ def _through_broker(conn: sa.Connection, account: str, system: System, ctx: Cont
                   ctx.tax_cfg, until=day)  # fmt: skip
     broker = PaperBroker({sym[i]: q for i, q in then.positions().items()}, then.cash)
     broker.deposit(now_.cash - then.cash)
-    at = decision_as_of(prev) + timedelta(hours=10)
-    K.heartbeat(conn, account, at)
-    out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, day, prev, at, guard,
-                      ctx.tax_cfg, separate_process=False,
-                      durable=lambda: None)  # simulación: una transacción por día  # fmt: skip
-    iid = {s: i for i, s in sym.items()}
-    # Órdenes vivas: enviadas (último estado), sin ejecutar y dentro de su plazo (GTD). El bróker
-    # las intenta cada sesión hasta que caducan, como el motor retiene las suyas.
-    rows = conn.execute(sa.select(order_submission.c.order_ref, order_submission.c.status,
-                                  order_submission.c.order).where(
-        order_submission.c.account == account).order_by(order_submission.c.id)).all()  # fmt: skip
-    last: dict[str, tuple[str, Any]] = {}
-    for ref, st, o in rows:
-        last[ref] = (st, o if o is not None else last.get(ref, (None, None))[1])
-    filled = {order_ref_of(e.ref) for e in load(conn, account, decision_as_of(day))}
-    sent = [{"order_ref": o["ref"], "instrument_id": iid[o["symbol"]], "side": o["side"],
-             "qty": o["qty"], "limit_eur": o["limit_eur"]}
-            for ref, (st, o) in last.items()
-            if st == "enviada" and o is not None and ref not in filled
-            and str(day) <= str(o.get("good_till", day))]  # fmt: skip
-    return sent, out
+    return broker
 
 
 def run_twin(engine: sa.Engine, account: str, system: System, ctx: Context, days: Sequence[date],

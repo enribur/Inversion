@@ -303,6 +303,12 @@ def submit_plan(
     _size_to_limit(orders, status, sent, pending, conn, account, snap.cash, state, events,
                    prev_session, tax_cfg, out, today=day, good_till=window_end)  # fmt: skip
     orders = [o for o in orders if o["qty"] > 0 or o["ref"] in sent]
+    if not any(o["ref"] not in sent for o in orders):
+        # Nada nuevo que enviar (p. ej., el envío se repite el mismo día con todo ya enviado): no
+        # hay lote que verificar. Antes, el verificador comparaba la caja del plan, previa a lo
+        # enviado hoy, con la cuenta tras lo enviado, y rechazaba el lote (2.6).
+        out.skipped = [o["ref"] for o in orders]
+        return out
     # Lo que vio el motor: el plan, si se envía en la sesión siguiente; en un reintento, el libro
     # valorado con los cierres de ayer (los precios del plan ya no son los de hoy).
     if waited == 1:
