@@ -1,0 +1,148 @@
+"""Operación diaria en Dagster (hito 2.6): horarios en días laborables, hora de Madrid.
+
+- sombra_manana (07:30 L-V): cierra la sesión anterior (ejecuciones, aportaciones) y decide el
+  plan; señal de vida.
+- sombra_envio (11:00 L-V): envía el plan por el circuito real (antes de la subasta de cierre).
+- avisos_urgentes (cada 10 min): email de las alertas urgentes nuevas.
+- resumen_diario (21:00 L-V) y resumen_mensual (día 1, 08:00): emails.
+- copia_seguridad (03:30): base de datos, raw y MLflow al disco externo.
+- prueba_restauracion (domingo 05:00): restaura la última copia en una base temporal.
+
+Los datos de EODHD (23:00 L-V, 2-3 h) llegan antes de `sombra_manana`; si no, el Risk Engine se
+abstiene por datos atrasados. Cualquier fallo de un trabajo crea una alerta urgente (sensor) y
+avisa a la señal de vida externa con `/fail`.
+"""
+
+import os
+from datetime import UTC, datetime, timedelta
+
+import dagster as dg
+
+from inversion.core.config import data_dir
+from inversion.guard import killswitch as K
+from inversion.ops import heartbeat as H
+from inversion.ops import notify as N
+from inversion.ops.backup import backup, restore_test
+from inversion.runtime import shadow as SH
+
+TZ = "Europe/Madrid"
+
+
+def _engine(context: dg.OpExecutionContext):  # type: ignore[no-untyped-def]
+    from inversion.orchestration.definitions import _engine as eng
+
+    return eng("INVERSION_DATABASE_URL")
+
+
+@dg.op
+def op_sombra_manana(context: dg.OpExecutionContext) -> None:
+    out = SH.morning(_engine(context), datetime.now(UTC))
+    context.log.info(f"mañana: {out}")
+    context.log.info(f"señal de vida: {H.ping('ok')}")
+
+
+@dg.op
+def op_sombra_envio(context: dg.OpExecutionContext) -> None:
+    out = SH.submit_window(_engine(context), datetime.now(UTC))
+    context.log.info(f"envío: {out}")
+
+
+@dg.op
+def op_avisos_urgentes(context: dg.OpExecutionContext) -> None:
+    n = N.dispatch_urgent(_engine(context), N.SmtpMailer.from_env(), datetime.now(UTC))
+    context.log.info(f"avisos urgentes enviados: {n}")
+
+
+@dg.op
+def op_resumen_diario(context: dg.OpExecutionContext) -> None:
+    now = datetime.now(UTC)
+    day = now.astimezone(N.MAD).date()
+    context.log.info(
+        f"resumen: {N.daily_digest(_engine(context), N.SmtpMailer.from_env(), day, now)}"
+    )
+
+
+@dg.op
+def op_resumen_mensual(context: dg.OpExecutionContext) -> None:
+    now = datetime.now(UTC)
+    last_month = now.astimezone(N.MAD).date().replace(day=1) - timedelta(days=1)
+    sent = N.monthly_digest(_engine(context), N.SmtpMailer.from_env(), last_month, now)
+    context.log.info(f"resumen mensual: {sent}")
+
+
+@dg.op
+def op_copia_seguridad(context: dg.OpExecutionContext) -> None:
+    url = os.environ["INVERSION_DATABASE_URL"]
+    dirs = [("raw", data_dir() / "raw"), ("mlflow", data_dir() / "mlflow")]
+    res = backup(_engine(context), url, datetime.now(UTC).astimezone(N.MAD).date(), dirs)
+    context.log.info(f"copia: {res.dump.name} sha256 {res.sha256[:12]} recuentos {res.counts} "
+                     f"raw {res.raw_files} ficheros ({res.linked} enlazados)")  # fmt: skip
+
+
+@dg.op
+def op_prueba_restauracion(context: dg.OpExecutionContext) -> None:
+    out = restore_test(_engine(context), os.environ["INVERSION_DATABASE_URL"])
+    context.log.info(f"restauración correcta: {out}")
+
+
+JOBS = {
+    "sombra_manana": (op_sombra_manana, "30 7 * * 1-5"),
+    "sombra_envio": (op_sombra_envio, "0 11 * * 1-5"),
+    "avisos_urgentes": (op_avisos_urgentes, "*/10 * * * *"),
+    "resumen_diario": (op_resumen_diario, "0 21 * * 1-5"),
+    "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),
+    "copia_seguridad": (op_copia_seguridad, "30 3 * * *"),
+    "prueba_restauracion": (op_prueba_restauracion, "0 5 * * 0"),
+}
+
+
+def _job_of(name: str, op: dg.OpDefinition) -> dg.JobDefinition:
+    @dg.job(name=name, tags={"inversion/operacion": "2.6"})
+    def _job() -> None:
+        op()
+
+    return _job
+
+
+def build_jobs() -> list[dg.JobDefinition]:
+    return [_job_of(name, op) for name, (op, _cron) in JOBS.items()]
+
+
+MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual")
+BACKUP = ("copia_seguridad", "prueba_restauracion")
+
+
+def paused() -> set[str]:
+    """Horarios en pausa por falta de configuración (si no, fallarían una y otra vez y cada fallo
+    sería otra alerta): el correo sin SMTP y las copias sin disco definido."""
+    out: set[str] = set()
+    try:
+        N.SmtpMailer.from_env()
+    except N.NotConfigured:
+        out |= set(MAIL)
+    if not os.environ.get("INVERSION_BACKUP_DIR"):
+        out |= set(BACKUP)
+    return out
+
+
+def build_schedules(jobs: list[dg.JobDefinition]) -> list[dg.ScheduleDefinition]:
+    by, off = {j.name: j for j in jobs}, paused()
+    return [dg.ScheduleDefinition(
+        name=f"{n}_horario", job=by[n], cron_schedule=cron, execution_timezone=TZ,
+        default_status=dg.DefaultScheduleStatus.STOPPED if n in off
+        else dg.DefaultScheduleStatus.RUNNING) for n, (_op, cron) in JOBS.items()]  # fmt: skip
+
+
+@dg.run_failure_sensor(name="fallo_de_trabajo", default_status=dg.DefaultSensorStatus.RUNNING,
+                       monitor_all_code_locations=False)  # fmt: skip
+def fallo_de_trabajo(context: dg.RunFailureSensorContext) -> None:
+    """Un trabajo falló: alerta urgente (sale por email) y `/fail` a la señal de vida externa (por
+    si el fallo es el propio correo)."""
+    from inversion.orchestration.definitions import _engine as eng
+
+    run = context.dagster_run
+    msg = f"falló el trabajo {run.job_name} (ejecución {run.run_id[:8]}): " + (
+        context.failure_event.message or "sin detalle")[:500]  # fmt: skip
+    with eng("INVERSION_DATABASE_URL").begin() as conn:
+        K.raise_alert(conn, "sistema", "urgente", "dagster", msg, datetime.now(UTC))
+    context.log.info(f"señal de vida (fallo): {H.ping('fail')}")

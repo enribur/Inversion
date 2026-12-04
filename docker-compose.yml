@@ -49,9 +49,21 @@ services:
       FRED_API_KEY: ${FRED_API_KEY:-}
       EODHD_API_KEY: ${EODHD_API_KEY:-}
       TZ: Europe/Madrid
+      # Operación diaria (2.6). Las pone el titular en .env; sin ellas, sus horarios quedan en pausa.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ALERT_TO: ${ALERT_TO:-}
+      HEALTHCHECK_URL: ${HEALTHCHECK_URL:-}
+      # Ruta del Mac (p. ej. /Volumes/<disco>/inversion-copias): /Volumes se monta con la misma ruta,
+      # así que vale igual dentro y fuera. Con el disco desconectado, falta la marca y se avisa.
+      INVERSION_BACKUP_DIR: ${INVERSION_BACKUP_DIR:-}
     volumes:
       - ./config:/app/config:ro
       - ${INVERSION_DATA_DIR:-./data}/raw:/data/raw
+      - ${INVERSION_DATA_DIR:-./data}/mlflow:/data/mlflow:ro
+      - /Volumes:/Volumes
     ports:
       - "127.0.0.1:3000:3000"   # solo accesible desde la propia máquina
     depends_on:

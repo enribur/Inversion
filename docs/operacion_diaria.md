@@ -1,0 +1,71 @@
+# Operación diaria (hito 2.6): lo que configura el titular
+
+El ciclo diario corre solo en Dagster (http://localhost:3000). Hasta que exista la cuenta paper de
+IBKR opera la **cuenta sombra**: datos reales, aportaciones como las tuyas (100 € al inicio, 250 €
+al mes) y ejecuciones simuladas al cierre. Sin dinero y sin bróker.
+
+| Hora (Madrid) | Trabajo | Qué hace |
+|---|---|---|
+| 23:00 L-V | eodhd_diario | descarga los cierres del día |
+| 03:30 | copia_seguridad | base de datos, raw y MLflow al disco externo |
+| 07:30 L-V | sombra_manana | cierra la sesión anterior y decide el plan; señal de vida |
+| 11:00 L-V | sombra_envio | envía el plan por el circuito real (verificador incluido) |
+| cada 10 min | avisos_urgentes | email si hay alertas urgentes |
+| 21:00 L-V | resumen_diario | email con el día |
+| día 1, 08:00 | resumen_mensual | email con el mes |
+| domingo 05:00 | prueba_restauracion | restaura la última copia en una base temporal y la comprueba |
+
+Las claves van solo en `.env` (permisos 600), que no está en git. Claude no las ve ni las escribe.
+
+## 1. Correo de avisos
+
+Con Gmail (o cualquier proveedor SMTP con STARTTLS en el puerto 587):
+
+1. Activa la verificación en dos pasos de la cuenta de Google desde la que saldrán los avisos.
+2. Crea una **contraseña de aplicación** (Cuenta de Google → Seguridad → Contraseñas de aplicaciones).
+   No uses la contraseña normal.
+3. Añade a `.env`:
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=<la cuenta que envía>
+   SMTP_PASSWORD=<la contraseña de aplicación>
+   ALERT_TO=<dónde quieres recibirlos>
+   ```
+
+## 2. Señal de vida externa (healthchecks.io)
+
+1. Crea una cuenta gratuita en healthchecks.io y una comprobación llamada `inversion`.
+2. Horario: cron `30 7 * * 1-5`, zona `Europe/Madrid`, margen (grace) **2 horas**.
+3. Copia la URL de ping (`https://hc-ping.com/...`) y añádela a `.env`:
+   ```
+   HEALTHCHECK_URL=https://hc-ping.com/<tu-uuid>
+   ```
+4. Si un día no llega la señal (Mac apagado, sin red, Docker parado o un fallo), healthchecks.io te
+   avisa por email. Solo recibe un ping vacío.
+
+## 3. Disco externo para las copias
+
+1. Formatéalo como **APFS (cifrado)**: las copias contienen tu cartera y datos con licencia.
+2. Crea una carpeta, por ejemplo `inversion-copias`, y dentro el fichero marca:
+   ```
+   mkdir -p /Volumes/<disco>/inversion-copias
+   touch /Volumes/<disco>/inversion-copias/.inversion-backup
+   ```
+3. Añade a `.env`: `INVERSION_BACKUP_DIR=/Volumes/<disco>/inversion-copias`
+4. Espacio: unos 40-50 GB (14 copias diarias y 12 mensuales de una base de ≈ 7,6 GB comprimida, y
+   el raw con enlaces duros). Si el disco no está conectado, no se copia nada y llega un aviso.
+
+## 4. Aplicar los cambios
+
+```
+docker compose up -d --build dagster-webserver dagster-daemon
+```
+
+Los horarios de correo y de copias arrancan en pausa mientras falte su configuración; después de
+añadirla y reiniciar, se activan solos.
+
+## Puerta del 2.6
+
+Dos semanas de ejecución diaria sin intervención, **en paper** (con la cuenta de IBKR). La cuenta
+sombra sirve para llegar a ese momento con la operación ya probada.

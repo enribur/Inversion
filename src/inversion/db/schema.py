@@ -489,6 +489,18 @@ alert = sa.Table(
     sa.CheckConstraint("level IN ('info', 'aviso', 'urgente')", name="alert_level"),
 )
 
+# Avisos enviados (hito 2.6): solo altas. `key` identifica lo enviado («alerta:<id>»,
+# «diario:<fecha>», «mensual:<mes>», «copia:<fecha>»): repetir el envío no duplica.
+notification = sa.Table(
+    "notification",
+    metadata,
+    _id(),
+    sa.Column("key", sa.String(64), nullable=False, unique=True),
+    sa.Column("channel", sa.String(16), nullable=False),
+    sa.Column("detail", sa.Text, nullable=True),
+    sa.Column("at", TS, nullable=False),
+)
+
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
 # TRUNCATE (migración 0007): el contador de intentos no puede bajar.
 trial_ledger = sa.Table(

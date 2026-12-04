@@ -1,0 +1,51 @@
+"""Trabajos de Dagster del 2.6: se cargan, sus horarios y la pausa sin configuración."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import dagster as dg
+import pytest
+
+from inversion.orchestration import operacion as OP
+
+
+def _status(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> dict[str, Any]:
+    for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_TO", "INVERSION_BACKUP_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    return {s.name: s.default_status for s in OP.build_schedules(OP.build_jobs())}
+
+
+def test_every_job_has_a_madrid_schedule() -> None:
+    sch = OP.build_schedules(OP.build_jobs())
+    assert {s.name for s in sch} == {f"{n}_horario" for n in OP.JOBS}
+    assert all(s.execution_timezone == "Europe/Madrid" for s in sch)
+    by = {s.name: s.cron_schedule for s in sch}
+    # El envío, antes de la subasta de cierre (17:30) y después de la decisión de la mañana.
+    assert (
+        by["sombra_manana_horario"] == "30 7 * * 1-5"
+        and by["sombra_envio_horario"] == "0 11 * * 1-5"
+    )
+
+
+def test_mail_and_backup_schedules_wait_for_their_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    off = _status(monkeypatch, {})
+    stopped = {n for n, st in off.items() if st == dg.DefaultScheduleStatus.STOPPED}
+    assert stopped == {f"{n}_horario" for n in (*OP.MAIL, *OP.BACKUP)}
+    on = _status(monkeypatch, {"SMTP_HOST": "h", "SMTP_USER": "u", "SMTP_PASSWORD": "p",
+                               "ALERT_TO": "t", "INVERSION_BACKUP_DIR": "/backup"})  # fmt: skip
+    assert all(st == dg.DefaultScheduleStatus.RUNNING for st in on.values())
+
+
+def test_the_morning_job_runs_the_shadow_cycle_and_pings(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(OP.SH, "morning", lambda engine, now: calls.append("mañana") or "ok")
+    monkeypatch.setattr(OP.H, "ping", lambda status="ok": calls.append(f"ping:{status}") or "x")
+    monkeypatch.setattr(OP, "_engine", lambda context: None)
+    job = {j.name: j for j in OP.build_jobs()}["sombra_manana"]
+    assert job.execute_in_process().success
+    assert calls == ["mañana", "ping:ok"]

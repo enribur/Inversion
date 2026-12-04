@@ -1,0 +1,198 @@
+"""Operación diaria del 2.6: avisos por email, señal de vida y copias de seguridad (sin red, sin
+servidor de correo y sin pg_dump: dobles de prueba)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+
+from inversion.db.schema import alert, notification, order_plan, order_submission, portfolio_event
+from inversion.ops import backup as B
+from inversion.ops import heartbeat as H
+from inversion.ops import notify as N
+
+NOW = datetime(2027, 3, 2, 9, 0, tzinfo=UTC)
+
+
+class FakeMailer:
+    def __init__(self, fail: bool = False) -> None:
+        self.sent: list[tuple[str, str]] = []
+        self.fail = fail
+
+    def send(self, subject: str, body: str) -> None:
+        if self.fail:
+            raise OSError("SMTP caído")
+        self.sent.append((subject, body))
+
+
+def _db() -> sa.Engine:
+    eng = sa.create_engine("sqlite://")
+    for t in (alert, notification, order_plan, order_submission, portfolio_event):
+        t.create(eng)
+    return eng
+
+
+def _alert(db: sa.Engine, level: str, msg: str, at: datetime = NOW) -> None:
+    with db.begin() as conn:
+        conn.execute(alert.insert().values(account="sombra", level=level, kind="prueba",
+                                           message=msg, at=at))  # fmt: skip
+
+
+def test_urgent_alerts_go_out_once_and_a_failed_send_is_retried() -> None:
+    db = _db()
+    _alert(db, "urgente", "reconciliación fallida")
+    _alert(db, "aviso", "solo en el resumen")
+    down = FakeMailer(fail=True)
+    with pytest.raises(OSError):
+        N.dispatch_urgent(db, down, NOW)
+    m = FakeMailer()
+    assert N.dispatch_urgent(db, m, NOW) == 1  # no se perdió al fallar el correo
+    assert "URGENTE" in m.sent[0][0] and "reconciliación fallida" in m.sent[0][1]
+    assert "solo en el resumen" not in m.sent[0][1]
+    assert N.dispatch_urgent(db, m, NOW) == 0 and len(m.sent) == 1  # no se repite
+    _alert(db, "urgente", "otra")
+    assert N.dispatch_urgent(db, m, NOW) == 1 and "otra" in m.sent[1][1]
+
+
+def test_daily_and_monthly_digests_once_each_with_the_day_alerts() -> None:
+    db = _db()
+    _alert(db, "aviso", "dato atrasado", NOW)
+    _alert(db, "aviso", "de ayer", NOW - timedelta(days=1))
+    m = FakeMailer()
+    assert N.daily_digest(db, m, date(2027, 3, 2), NOW)
+    assert not N.daily_digest(db, m, date(2027, 3, 2), NOW)
+    body = m.sent[0][1]
+    assert "dato atrasado" in body and "de ayer" not in body and "Alertas (1)" in body
+    assert N.monthly_digest(db, m, date(2027, 3, 31), NOW)
+    assert "Alertas (2)" in m.sent[1][1] and not N.monthly_digest(db, m, date(2027, 3, 1), NOW)
+
+
+def test_mail_config_comes_only_from_the_environment_and_never_shows_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_TO"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(N.NotConfigured, match="SMTP_HOST"):
+        N.SmtpMailer.from_env()
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("SMTP_USER", "u@example.org")
+    monkeypatch.setenv("SMTP_PASSWORD", "secreto-de-prueba")
+    monkeypatch.setenv("ALERT_TO", "t@example.org")
+    m = N.SmtpMailer.from_env()
+    assert m.port == 587 and "secreto" not in repr(m) and "secreto" not in str(m)
+
+
+def test_heartbeat_sends_nothing_without_https_config_and_never_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+    assert H.ping() == "sin configurar"
+    assert H.ping(url="http://hc-ping.example/x") == "URL no https: no se envía"
+    seen: list[Any] = []
+
+    class Resp:
+        status = 200
+
+        def __enter__(self) -> Resp:
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            pass
+
+    def fake(req: Any, timeout: float) -> Resp:
+        seen.append(req)
+        return Resp()
+
+    monkeypatch.setattr(H.urllib.request, "urlopen", fake)
+    assert H.ping("fail", url="https://hc-ping.example/abc") == "enviado"
+    assert seen[0].full_url == "https://hc-ping.example/abc/fail" and seen[0].data == b""
+    assert seen[0].get_header("User-agent") == H.USER_AGENT
+
+    def down(req: Any, timeout: float) -> Resp:
+        raise OSError("sin red")
+
+    monkeypatch.setattr(H.urllib.request, "urlopen", down)
+    res = H.ping(url="https://hc-ping.example/abc")
+    assert res == "fallo: OSError" and "abc" not in res
+
+
+# --- copias -----------------------------------------------------------------------------------
+
+
+def _fake_pg(calls: list[list[str]], data: bool = True) -> Any:
+    def run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        assert "PGPASSWORD" in kw["env"] and not any("secreto" in c for c in cmd)
+        if cmd[0] == "pg_dump":
+            Path(cmd[cmd.index("--file") + 1]).write_bytes(b"PGDMP copia")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "; TABLE DATA public x\n" if data else "", "")
+
+    return run
+
+
+def _ledger_db() -> sa.Engine:
+    eng = sa.create_engine("sqlite://")
+    with eng.begin() as conn:
+        for t in B.COUNTED:
+            conn.execute(sa.text(f'CREATE TABLE "{t}" (id INTEGER)'))
+        conn.execute(sa.text('INSERT INTO "portfolio_event" VALUES (1), (2)'))
+    return eng
+
+
+URL = "postgresql+psycopg://inversion:secreto@localhost:5432/inversion"
+
+
+def test_no_marker_no_backup(tmp_path: Path) -> None:
+    with pytest.raises(B.TargetMissing):
+        B.backup(_ledger_db(), URL, date(2027, 3, 2), [], root=tmp_path, run=_fake_pg([]))
+    assert not any(tmp_path.iterdir())  # nada escrito: nunca al disco equivocado
+
+
+def test_backup_dumps_verifies_snapshots_and_records_a_manifest(tmp_path: Path) -> None:
+    (tmp_path / B.MARKER).write_text("")
+    raw = tmp_path.parent / f"{tmp_path.name}_raw"
+    (raw / "eodhd").mkdir(parents=True)
+    (raw / "eodhd" / "a.json").write_text("1")
+    (raw / "eodhd" / "b.json").write_text("2")
+    calls: list[list[str]] = []
+    r1 = B.backup(_ledger_db(), URL, date(2027, 3, 1), [("raw", raw)], tmp_path, _fake_pg(calls))
+    assert r1.dump.name == "inversion-2027-03-01.dump" and r1.counts["portfolio_event"] == 2
+    assert [c[0] for c in calls] == ["pg_dump", "pg_restore"]
+    man = json.loads((tmp_path / "db" / "inversion-2027-03-01.json").read_text())
+    assert man["sha256"] == r1.sha256 and man["counts"]["portfolio_event"] == 2
+    (raw / "eodhd" / "b.json").write_text("cambia")
+    os.utime(raw / "eodhd" / "b.json", (1, 1))
+    r2 = B.backup(_ledger_db(), URL, date(2027, 3, 2), [("raw", raw)], tmp_path, _fake_pg([]))
+    assert (r2.raw_files, r2.linked) == (2, 1)  # a.json, enlazado; b.json, copiado
+    a1, a2 = (tmp_path / "raw" / d / "eodhd" / "a.json" for d in ("2027-03-01", "2027-03-02"))
+    assert a1.stat().st_ino == a2.stat().st_ino
+    assert (tmp_path / "raw" / "2027-03-02" / "eodhd" / "b.json").read_text() == "cambia"
+
+
+def test_a_dump_without_table_data_is_discarded(tmp_path: Path) -> None:
+    (tmp_path / B.MARKER).write_text("")
+    with pytest.raises(RuntimeError, match="no contiene datos"):
+        B.backup(_ledger_db(), URL, date(2027, 3, 2), [], tmp_path, _fake_pg([], data=False))
+    assert not list((tmp_path / "db").glob("*.dump"))
+
+
+def test_retention_keeps_14_daily_and_the_first_of_each_month_for_a_year(tmp_path: Path) -> None:
+    (tmp_path / "db").mkdir()
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(500)]
+    for d in days:
+        (tmp_path / "db" / f"inversion-{d}.dump").write_text("x")
+        (tmp_path / "db" / f"inversion-{d}.json").write_text("{}")
+    B.prune(tmp_path, days[-1])
+    left = sorted(date.fromisoformat(p.stem[-10:]) for p in (tmp_path / "db").glob("*.dump"))
+    assert left[-14:] == days[-14:]
+    firsts = [d for d in left if d.day == 1]
+    assert len(firsts) in (12, 13) and min(firsts) >= days[-1] - timedelta(days=31 * 12)
+    assert len(left) <= 14 + 13

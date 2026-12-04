@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from inversion.core.config import data_dir
 from inversion.ingest.eodhd_job import run_eodhd
 from inversion.ingest.runner import ingest_dataset
+from inversion.orchestration import operacion as OP
 from inversion.providers.base import DatasetAdapter
 from inversion.providers.config import load_providers_config
 from inversion.providers.ecb import EcbAdapter
@@ -174,8 +175,11 @@ def build_schedules(assets: Sequence[dg.AssetsDefinition]) -> list[dg.ScheduleDe
 
 
 _assets = build_assets()
+_jobs = OP.build_jobs()
 defs = dg.Definitions(
     assets=_assets,
-    schedules=build_schedules(_assets),
+    jobs=_jobs,
+    schedules=[*build_schedules(_assets), *OP.build_schedules(_jobs)],
+    sensors=[OP.fallo_de_trabajo],
     resources={"ingest": IngestResources()},
 )

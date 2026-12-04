@@ -66,7 +66,7 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[Any], Context]:
 
 
 def test_the_shadow_cycle_makes_the_same_trades_as_the_validated_twin(setup: Any) -> None:
-    market, days, ctx = setup
+    _, days, ctx = setup
     shadow = _db()
     outs = []
     for d in days[1:]:  # la primera mañana cierra days[0]
@@ -80,7 +80,7 @@ def test_the_shadow_cycle_makes_the_same_trades_as_the_validated_twin(setup: Any
 
 
 def test_repeating_a_moment_duplicates_nothing(setup: Any) -> None:
-    market, days, ctx = setup
+    _, days, _ctx = setup
     db = _db()
     for d in days[1:60]:
         for _ in range(2):
