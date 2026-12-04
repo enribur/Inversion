@@ -432,3 +432,23 @@ no cuenta para el Deflated Sharpe.
   - Prueba diferencial motor ↔ simulador como test permanente (`tests/unit/test_engine_vs_simulator.py`).
   - `sistema_fase1.yaml` pasa a la versión 2.
 
+- **Cuarta ejecución de la puerta** (`docs/calidad/2026-12-04_puerta_fase2_ejecucion4.md`): fidelidad, control de la
+  regla y coste ✔; 2 violaciones del peso real con la medida B (3 con la original), todas por órdenes limitadas
+  (cierre ± 1 %, GTD 5 sesiones) que no se ejecutaron; el plan extra del 2.7c llegó tarde (2026-03, oro 22,7 %).
+- **Revisión independiente del 2026-12-04** (código del 2.7b-2.7c), arreglada:
+  - crítico: `order_plan.month` era `String(7)` y el plan extra «AAAA-MM+replan» abortaba `run_day` en PostgreSQL
+    (migración 0013 y test contra PostgreSQL);
+  - el plan extra solo salta el día en que caduca la última orden (no semanas después) y con los límites de
+    emergencia si la decisión lo es; primero las comprobaciones baratas;
+  - una orden ya ejecutada en el libro nunca se reenvía (tampoco tras un envío incierto);
+  - `durable()` antes de cada salida del envío; la medida B cuenta solo las ejecuciones del propio plan y no
+    valora a 0 una posición sin precio;
+  - simulacro de extremo a extremo del plan extra con el gemelo y el circuito de envío; un test que aceptaba dos
+    resultados ahora exige el real.
+  - Pendiente declarado (M1): la prueba diferencial motor ↔ simulador es con coste cero; la comisión y la compra
+    mínima solo se contrastan con los arranques de la puerta.
+- **Preregistro 2.7d** (`config/preregistro_2_7d.yaml`, antes de implementar; titular: «Subasta de cierre con
+  límite»): órdenes del día a la subasta de cierre (LOC), límite = último cierre ± 3 % (el collar del verificador;
+  `limite_precio` 0,01 → 0,03, redondeado hacia el cierre), reenvío diario con los mismos títulos hasta la quinta
+  sesión tras el plan; el plan extra queda de respaldo. Validez pendiente de que IBKR admita LOC en XETRA y Madrid
+  (hito 2.5). **Regla de parada:** la quinta ejecución es la última de la puerta de la Fase 2.

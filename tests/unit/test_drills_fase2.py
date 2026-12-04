@@ -305,20 +305,48 @@ def test_buys_are_sized_at_the_limit_price() -> None:
     assert out.adjusted == {"c": (5.0, 4.0)} and orders[0]["qty"] == 4.0
 
 
-def test_unfilled_orders_live_until_their_date_with_the_same_limit(s: Setup) -> None:
-    """Las órdenes son GTD: válidas hasta la quinta sesión tras el plan, con el límite fijo (como el
-    motor retiene las suyas). Si no se ejecutan, al día siguiente no se reenvían ni se recalculan,
-    y siguen contando para la caja sin bloquear el lote."""
+def test_unfilled_closing_auction_orders_are_resent_daily_until_the_window_ends(s: Setup) -> None:
+    """Preregistro 2.7d: orden del día a la subasta de cierre (LOC). Sin ejecutar, al día siguiente
+    se reenvía con los mismos títulos, el límite sobre el nuevo cierre y otra referencia de bróker;
+    el mismo día no se reenvía; pasada la quinta sesión tras el plan, caduca."""
     first = s.submit()
     assert first.sent
-    sent_orders = [r["order"] for r in s.rows(order_submission) if r["status"] == "enviada"]
-    assert all(o["good_till"] > str(s.today) for o in sent_orders)
+    rows = [r for r in s.rows(order_submission) if r["status"] == "enviada"]
+    assert all(r["order"]["tif"] == "LOC" and r["order"]["good_till"] == str(s.today)
+               for r in rows)  # fmt: skip
     calls = s.broker.calls
+    assert not s.submit().sent and s.broker.calls == calls  # mismo día: no se reenvía
     nxt = s.days[s.days.index(s.today) + 1]
     with s.db.begin() as conn:
         K.heartbeat(conn, A, s.now + timedelta(days=1))
     again = s.submit(day=nxt, prev=s.today, now=s.now + timedelta(days=1))
-    assert again.blocked is None and not again.sent and s.broker.calls == calls, again
+    assert set(again.sent) == set(first.sent), again
+    new = {r["order_ref"]: r["order"] for r in s.rows(order_submission)
+           if r["status"] == "enviada" and r["day"] == nxt}  # fmt: skip
+    old = {r["order_ref"]: r["order"] for r in rows}
+    for ref, o in new.items():
+        assert o["qty"] == old[ref]["qty"] and o["broker_ref"] != old[ref]["broker_ref"]
+        assert o["good_till"] == str(nxt)
+    late = s.days[s.days.index(s.plan_day) + CFG.retry_sessions + 1]
+    prev = s.days[s.days.index(late) - 1]
+    with s.db.begin() as conn:
+        K.heartbeat(conn, A, decision_as_of(prev))
+    assert (
+        s.submit(day=late, prev=prev, now=decision_as_of(prev) + timedelta(hours=10)).blocked
+        == "plan caducado"
+    )
+
+
+def test_limits_never_leave_the_verifier_collar_after_rounding() -> None:
+    """El límite se redondea hacia el cierre: con el collar del 3 % igual a `limite_precio`, un
+    redondeo hacia fuera vetaba la orden."""
+    import math
+
+    for last in (44.32, 99.99, 0.37, 1234.567, 7.005):
+        for side in (1, -1):
+            raw = last * (1 + CFG.limit_price * side) * 100
+            limit = (math.floor(raw + 1e-9) if side > 0 else math.ceil(raw - 1e-9)) / 100
+            assert abs(limit / last - 1) <= 0.03 + 1e-12, (last, side, limit)
 
 
 def _known_only(market: Market, upto: date) -> Market:
@@ -328,12 +356,12 @@ def _known_only(market: Market, upto: date) -> Market:
 
 
 def test_sending_works_with_only_the_prices_known_in_the_morning(s: Setup) -> None:
-    """Auditoría 2026-12-04, C1: sin barras de hoy ni futuras, el plan sale en su sesión y con un
-    plazo GTD futuro (calendario de las bolsas, no días con precio)."""
+    """Auditoría 2026-12-04, C1: sin barras de hoy ni futuras, el plan sale en su sesión (calendario
+    de las bolsas, no días con precio), como orden del día de hoy."""
     out = s.submit(market=_known_only(s.market, s.plan_day))
     assert out.sent and not out.blocked
     rows = [r for r in s.rows(order_submission) if r["status"] == "enviada"]
-    assert all(str(r["order"]["good_till"]) > str(s.today) for r in rows)
+    assert rows and all(str(r["order"]["good_till"]) == str(s.today) for r in rows)
 
 
 def test_a_timeout_mid_batch_does_not_duplicate_with_a_broker_that_accepts_repeated_refs(
@@ -390,11 +418,12 @@ def test_a_buy_paid_by_a_sale_waits_until_the_sale_is_filled(s: Setup) -> None:
         r for r in s.rows(order_submission) if r["order_ref"] == buy and r["status"] == "enviada"
     ]
     assert final.blocked is None, final.blocked
-    if sent:  # con la caja disponible, sin contar la venta pendiente
-        o = sent[-1]["order"]
-        assert o["qty"] * o["limit_eur"] <= s.broker.cash + 1e-6
-    else:  # no cabe ni un título sin la venta: no sale (antes salía y dejaba descubierto)
-        assert buy not in final.sent
+    # En la última sesión sale con la caja disponible (sin contar la venta pendiente): 2 títulos
+    # de monetario caben en los 345 € de caja; el plan pedía más con el producto de la venta.
+    assert buy in final.sent and sent
+    o = sent[-1]["order"]
+    planned = next(x["qty"] for x in plan if x["order_ref"] == buy)
+    assert 0 < o["qty"] < planned and o["qty"] * o["limit_eur"] <= s.broker.cash + 1e-6
 
 
 def test_dead_man_does_not_block_mondays_but_catches_a_missed_session(s: Setup) -> None:

@@ -27,6 +27,7 @@ Orden de las comprobaciones (cualquiera que falle deja el lote sin enviar y aler
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -140,9 +141,10 @@ def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent
         if status.get(o["ref"]) in ("enviando", "enviada", "rechazada") and (
             rec := _recorded(conn, account, o["ref"])
         ):
-            o["qty"] = float(rec["qty"])  # lo que se envió: títulos, límite y plazo
+            o["qty"] = float(rec["qty"])  # lo que se envió hoy: títulos, límite y plazo
             o["limit_eur"] = float(rec["limit_eur"])
             o["good_till"] = str(rec.get("good_till", o["good_till"]))
+            o["broker_ref"] = str(rec.get("broker_ref", o.get("broker_ref", o["ref"])))
     keep = tax_reserve(state, events, day, tax_cfg)
     avail = min(broker_cash, state.cash) - keep
     sells_open = any(o["side"] < 0 and (o["ref"] not in sent or o["ref"] in pending)
@@ -192,6 +194,7 @@ def submit_plan(
     def block(why: str, level: str = "aviso", kind: str = "sin_envio") -> SubmitOutcome:
         out.blocked = why
         K.raise_alert(conn, account, level, kind, why, now)
+        durable()  # la alerta y los estados registrados no dependen del commit de quien llama
         return out
 
     fz = K.freeze_state(conn, account)
@@ -224,6 +227,7 @@ def submit_plan(
         K.freeze(conn, account, "reconciliación fallida: " + "; ".join(diffs), now)
         out.blocked = "reconciliación fallida"
         out.reasons = diffs
+        durable()
         return out
     # Órdenes con precio límite sobre el último cierre conocido (el del plan).
     closes: dict[str, list[list[Any]]] = {}
@@ -234,17 +238,25 @@ def submit_plan(
                   if d <= prev_session and market.valid_bar(iid, d) is not None][-6:]  # fmt: skip
         closes[system.instruments[c]] = [[str(d), p] for d, p in series]
     status = _status(conn, account)
-    # Orden válida hasta la quinta sesión tras el plan (GTD), con el límite fijo: como el motor, que
-    # retiene la orden hasta 5 sesiones. Sin ejecutar en ese plazo, caduca.
-    good_till = nth_session_after(plan["day"], cfg.retry_sessions)
+    # Preregistro 2.7d: subasta de cierre con límite (LOC, orden del día) sobre el último cierre
+    # ± `limite_precio`, redondeado hacia el cierre (nunca fuera del collar del verificador). Si no
+    # se ejecuta, se reenvía en la sesión siguiente con el límite sobre el nuevo cierre, hasta la
+    # quinta sesión tras el plan (como el motor retiene sus órdenes); después caduca.
+    window_end = nth_session_after(plan["day"], cfg.retry_sessions)
     orders = []
     for o in plan["orders"]:
         sym = symbol[int(o["instrument_id"])]
         last = closes[sym][-1][1] if closes.get(sym) else 0.0
-        limit = round(last * (1 + cfg.limit_price * int(o["side"])), 2)
-        orders.append({"ref": o["order_ref"], "symbol": sym, "side": int(o["side"]),
-                       "qty": float(o["qty"]), "limit_eur": limit,
-                       "good_till": str(good_till)})  # fmt: skip
+        side = int(o["side"])
+        raw = last * (1 + cfg.limit_price * side) * 100
+        limit = (math.floor(raw + 1e-9) if side > 0 else math.ceil(raw - 1e-9)) / 100
+        orders.append({"ref": o["order_ref"], "symbol": sym, "side": side,
+                       "qty": float(o["qty"]), "limit_eur": limit, "tif": "LOC",
+                       "good_till": str(day), "broker_ref": f"{o['order_ref']}@{day}"})  # fmt: skip
+    # Ya ejecutadas (las ejecuciones entran en el libro con la referencia de la orden): nunca se
+    # reenvían, ni tras un envío incierto (revisión del 2026-12-04, I4).
+    filled = {e.ref for e in events}
+    orders = [o for o in orders if o["ref"] not in filled]
     if fz is not None:  # congelado sin riesgo nuevo: solo ventas y compras de liquidez
         liquid = {s for c, s in system.instruments.items()
                   if system.limit_class[c].value == "liquidez"}  # fmt: skip
@@ -264,26 +276,32 @@ def submit_plan(
     # antes de reenviar. Si no responde, no sale nada.
     for o in orders:
         if status.get(o["ref"]) in ("enviando", "no_enviada"):
+            rec = _recorded(conn, account, o["ref"]) or {}
             try:
-                found = broker.find(o["ref"])
+                found = broker.find(str(rec.get("broker_ref", o["ref"])))
             except BrokerDown as err:
                 return block(f"bróker caído al consultar {o['ref']}: {err}; reintento en la "
                              "siguiente ventana", "urgente", "broker_caido")  # fmt: skip
             if found is not None:
                 _record(conn, account, o["ref"], day, found.status, "recuperada del bróker tras "
-                        "un envío incierto", found.broker_id, o)  # fmt: skip
+                        "un envío incierto", found.broker_id, rec or o)  # fmt: skip
                 status[o["ref"]] = found.status
     durable()
-    sent = [r for r, st in status.items() if st in ("enviada", "rechazada")]
     unknown = [o["ref"] for o in orders if status.get(o["ref"]) in ("enviando", "no_enviada")]
-    if unknown:  # el bróker dice que no la tiene: se puede (re)enviar
-        for r in unknown:
-            status.pop(r)
-    filled = {e.ref for e in events}  # las ejecuciones entran en el libro con la referencia
-    live = str(day) <= str(good_till)  # todas las del plan comparten plazo
-    pending = [r for r in sent if status[r] == "enviada" and r not in filled and live]
+    for r in unknown:  # el bróker dice que no la tiene: se puede (re)enviar
+        status.pop(r)
+    # Una orden del día enviada en una sesión anterior y sin ejecutar ha caducado: se reenvía hoy
+    # con los mismos títulos y el límite sobre el último cierre.
+    for o in orders:
+        if status.get(o["ref"]) == "enviada":
+            rec = _recorded(conn, account, o["ref"]) or {}
+            if str(rec.get("good_till", day)) < str(day):
+                status.pop(o["ref"])
+                o["qty"] = float(rec.get("qty", o["qty"]))
+    sent = [r for r, st in status.items() if st in ("enviada", "rechazada")]
+    pending = [r for r in sent if status[r] == "enviada" and r not in filled]
     _size_to_limit(orders, status, sent, pending, conn, account, snap.cash, state, events,
-                   prev_session, tax_cfg, out, today=day, good_till=good_till)  # fmt: skip
+                   prev_session, tax_cfg, out, today=day, good_till=window_end)  # fmt: skip
     orders = [o for o in orders if o["qty"] > 0 or o["ref"] in sent]
     # Lo que vio el motor: el plan, si se envía en la sesión siguiente; en un reintento, el libro
     # valorado con los cierres de ayer (los precios del plan ya no son los de hoy).
@@ -380,10 +398,11 @@ class PaperBroker:
         self.calls += 1
         if self.reject:
             return Ack("rechazada", None, "rechazo simulado")
-        if self.unique_refs and order["ref"] in self.orders:
+        ref = str(order.get("broker_ref", order["ref"]))
+        if self.unique_refs and ref in self.orders:
             return Ack("rechazada", None, "referencia duplicada")
         bid = f"B{self.calls}"
-        key = order["ref"] if order["ref"] not in self.orders else f"{order['ref']}#{self.calls}"
+        key = ref if ref not in self.orders else f"{ref}#{self.calls}"
         self.orders[key] = {**order, "broker_id": bid}
         if self.timeout_on_call == self.calls:
             raise TimeoutError("sin respuesta del bróker (la orden sí llegó)")

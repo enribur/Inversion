@@ -14,21 +14,34 @@ OK = {"renta_variable": 0.30, "bonos_gobierno": 0.35, "oro": 0.15, "liquidez": 0
 LOW_RV = {"renta_variable": 0.222, "bonos_gobierno": 0.43, "oro": 0.15, "liquidez": 0.198}
 
 
-def test_an_expired_unfilled_order_out_of_band_triggers_a_replan() -> None:
-    # Plazo: quinta sesión tras el 1-12-2027 = 8-12-2027; el 9 ya ha caducado.
-    why = replan_due(SYS, PLAN, set(), date(2027, 12, 9), LOW_RV, 6727.0, 0.10, 5)
+EXPIRY = date(2027, 12, 8)  # quinta sesión tras el 1-12-2027: su cierre es el último intento
+
+
+def test_an_unfilled_order_out_of_band_triggers_a_replan_the_day_it_expires() -> None:
+    why = replan_due(SYS, PLAN, set(), EXPIRY, LOW_RV, 6727.0, 0.10, 5)
     assert why and "renta_variable 0.222" in why
 
 
-def test_no_replan_while_the_order_lives_if_filled_in_band_or_too_small() -> None:
-    assert replan_due(SYS, PLAN, set(), date(2027, 12, 8), LOW_RV, 6727.0, 0.10, 5) is None
-    assert replan_due(SYS, PLAN, {"a"}, date(2027, 12, 9), LOW_RV, 6727.0, 0.10, 5) is None
-    assert replan_due(SYS, PLAN, set(), date(2027, 12, 9), OK, 6727.0, 0.10, 5) is None
-    assert replan_due(SYS, PLAN, set(), date(2027, 12, 9), LOW_RV, 6000.0, 0.10, 5) is None
+def test_no_replan_before_or_after_expiry_if_filled_in_band_or_too_small() -> None:
+    assert replan_due(SYS, PLAN, set(), date(2027, 12, 7), LOW_RV, 6727.0, 0.10, 5) is None
+    # Solo el día en que caduca: no semanas después por una orden que nunca se ejecutará.
+    assert replan_due(SYS, PLAN, set(), date(2027, 12, 9), LOW_RV, 6727.0, 0.10, 5) is None
+    assert replan_due(SYS, PLAN, set(), date(2027, 12, 20), LOW_RV, 6727.0, 0.10, 5) is None
+    assert replan_due(SYS, PLAN, {"a"}, EXPIRY, LOW_RV, 6727.0, 0.10, 5) is None
+    assert replan_due(SYS, PLAN, set(), EXPIRY, OK, 6727.0, 0.10, 5) is None
+    assert replan_due(SYS, PLAN, set(), EXPIRY, LOW_RV, 6000.0, 0.10, 5) is None
+
+
+def test_in_an_emergency_the_emergency_limits_apply() -> None:
+    """Revisión del 2026-12-04: en emergencia la renta variable puede bajar a su mínimo de
+    emergencia; un 10 % no es estar fuera de banda."""
+    em = {"renta_variable": 0.10, "bonos_gobierno": 0.40, "oro": 0.15, "liquidez": 0.35}
+    assert replan_due(SYS, PLAN, set(), EXPIRY, em, 9000.0, 0.10, 5)
+    assert replan_due(SYS, PLAN, set(), EXPIRY, em, 9000.0, 0.10, 5, emergency=True) is None
 
 
 def test_spain_above_its_band_within_equity_also_counts() -> None:
-    assert replan_due(SYS, PLAN, set(), date(2027, 12, 9), OK, 9000.0, 0.23, 5)
+    assert replan_due(SYS, PLAN, set(), EXPIRY, OK, 9000.0, 0.23, 5)
 
 
 def test_class_weights_by_limit_class_and_no_price_means_no_valuation() -> None:

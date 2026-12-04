@@ -170,8 +170,10 @@ class Gate:
         spain_hi = float(self.limits["spain_band_within_equity"]["max"])
         st = replay([e for e in run["events"] if e.valid_from <= at], ctx.tax_cfg, until=at)
         inv_ids = {v: k for k, v in ctx.ids.items()}
-        vals = {inv_ids[iid]: q * (last_close_eur(ctx.market, iid, at) or 0.0)
-                for iid, q in st.positions().items()}  # fmt: skip
+        px = {iid: last_close_eur(ctx.market, iid, at) for iid in st.positions()}
+        if any(v is None for v in px.values()):  # sin precio no se valora a 0: no se mide
+            return 0.0, []
+        vals = {inv_ids[iid]: q * float(px[iid] or 0.0) for iid, q in st.positions().items()}
         nav = st.cash + sum(vals.values())
         if nav <= 0:
             return nav, []
@@ -238,13 +240,13 @@ class Gate:
             i = days.index(o.day)
             if i + 1 >= len(days):
                 continue
-            n_orders = len(o.plan.orders)
+            refs = {x.order_ref for x in o.plan.orders}  # solo las ejecuciones de ESTE plan
+            n_orders = len(refs)
             last = min(i + self.guard.retry_sessions, len(days) - 1) if n_orders else i + 1
             ex = days[last]
             for j in range(i + 1, last + 1):
-                fills = sum(1 for e in run["events"] if e.kind.value in ("compra", "venta")
-                            and o.day < e.valid_from <= days[j])  # fmt: skip
-                if fills >= n_orders:
+                done = {e.ref for e in run["events"] if e.ref in refs and e.valid_from <= days[j]}
+                if len(done) >= n_orders:
                     ex = days[j]
                     break
             # Preregistro 2.7c: se publican las dos medidas; la condición se evalúa con B.

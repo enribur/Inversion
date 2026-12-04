@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 from inversion.backtest.config import CostConfig, TaxConfig
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
-from inversion.calendar.exchanges import nth_session_after
+from inversion.calendar.exchanges import sessions_since
 from inversion.guard import killswitch as K
 from inversion.guard.killswitch import GuardConfig
 from inversion.pit.api import PitReader
@@ -119,7 +119,6 @@ def _daily_loss(events: list[Event], ctx: Context, day: date, cfg: GuardConfig) 
 
 
 REPLAN = "+replan"  # sufijo del mes de un plan extra (preregistro 2.7c)
-BAND = 0.075  # banda de reequilibrio validada (simulation.validate.BAND)
 
 
 def class_weights(system: System, positions: Mapping[int, float], cash: float,
@@ -145,26 +144,43 @@ def class_weights(system: System, positions: Mapping[int, float], cash: float,
     return w, nav, (vals.get(system.spain, 0.0) / eq if eq > 0 else 0.0)
 
 
-def replan_due(system: System, plan: Mapping[str, object], filled: set[str], day: date,
-               weights: Mapping[str, float], nav: float, spain_share: float,
-               retry_sessions: int) -> str | None:  # fmt: skip
-    """Preregistro 2.7c: motivo para un plan extra hoy, o None. Hace falta que alguna orden del
-    último plan haya caducado sin ejecutarse (pasado su plazo GTD) y que el peso real quede fuera
-    de [mínimo − banda, máximo + banda] de alguna clase (o España fuera de su banda dentro de la
-    renta variable + la banda), con patrimonio ≥ compra mínima / banda (≈ 6.667 €)."""
+def plan_expired_unfilled(plan: Mapping[str, object], filled: set[str], day: date,
+                          retry_sessions: int) -> list[str]:  # fmt: skip
+    """Órdenes del plan sin ejecutar si HOY es la sesión en que caduca su último intento (la
+    quinta tras el plan: a la hora de decidir ya se conoce su cierre); si no, ninguna. Solo ese día
+    (revisión del 2026-12-04: no semanas después, por una orden vetada que nunca se ejecutará)."""
     orders = plan.get("orders") or []
     assert isinstance(orders, list)
-    unfilled = [o["order_ref"] for o in orders if o["order_ref"] not in filled]
     plan_day = plan["day"]
     assert isinstance(plan_day, date)
-    if not unfilled or day <= nth_session_after(plan_day, retry_sessions):
+    if sessions_since(plan_day, day) != retry_sessions:
+        return []
+    return [str(o["order_ref"]) for o in orders if o["order_ref"] not in filled]
+
+
+def replan_due(system: System, plan: Mapping[str, object], filled: set[str], day: date,
+               weights: Mapping[str, float], nav: float, spain_share: float,
+               retry_sessions: int, emergency: bool = False) -> str | None:  # fmt: skip
+    """Preregistro 2.7c-2.7d: motivo para un plan extra hoy, o None. Hace falta que hoy caduque
+    alguna orden del último plan sin ejecutarse y que el peso real quede fuera de [mínimo − banda,
+    máximo + banda] de alguna clase (con los límites de emergencia si la decisión lo es) o España
+    fuera de su banda dentro de la renta variable + la banda, con patrimonio ≥ compra mínima / banda
+    (≈ 6.667 €)."""
+    from inversion.simulation.validate import BAND
+
+    unfilled = plan_expired_unfilled(plan, filled, day, retry_sessions)
+    if not unfilled or nav < system.min_order_eur / BAND:
         return None
-    if nav < system.min_order_eur / BAND:
-        return None
+    dd = system.limits.drawdown
     out = []
     for cls, band in system.limits.outer_limits.items():
+        lo, hi = band.min, band.max
+        if emergency and cls.value == "renta_variable":
+            lo = min(lo, dd.emergency_min_equity)
+        if emergency and cls.value == "liquidez":
+            hi = max(hi, dd.emergency_max_liquidity)
         x = weights.get(cls.value, 0.0)
-        if x < band.min - BAND - 1e-9 or x > band.max + BAND + 1e-9:
+        if x < lo - BAND - 1e-9 or x > hi + BAND + 1e-9:
             out.append(f"{cls.value} {x:.3f}")
     if spain_share > system.limits.spain_band_within_equity.max + BAND + 1e-9:
         out.append(f"España {spain_share:.3f} de la renta variable")
@@ -224,12 +240,15 @@ def run_day(
           and base_month == month and not str(ps.month).endswith(REPLAN)):  # fmt: skip
         # Preregistro 2.7c: una orden caducó sin ejecutarse y la cartera quedó fuera de banda →
         # un plan extra hoy, con la misma política, en vez de esperar al mes siguiente.
-        state = replay(events, ctx.tax_cfg, until=day)
-        prices = {i: last_close_eur(ctx.market, i, day) for i in state.positions()}
-        w, nav, spain = class_weights(system, state.positions(), state.cash, prices, ctx.ids)
         retry = ctx.guard.retry_sessions if ctx.guard is not None else 5
-        why = replan_due(system, ps.last, {e.ref for e in events if e.ref}, day, w, nav, spain,
-                         retry)  # fmt: skip
+        filled = {e.ref for e in events if e.ref}
+        why = None
+        if plan_expired_unfilled(ps.last, filled, day, retry):  # lo barato primero
+            state = replay(events, ctx.tax_cfg, until=day)
+            prices = {i: last_close_eur(ctx.market, i, day) for i in state.positions()}
+            w, nav, spain = class_weights(system, state.positions(), state.cash, prices, ctx.ids)
+            why = replan_due(system, ps.last, filled, day, w, nav, spain, retry,
+                             emergency=decision.emergency)  # fmt: skip
         if why:
             plan = plan_orders(system, decision, ps.targets, state, events, ctx.market,
                                ctx.reader, ctx.ids, ctx.costs, ctx.tax_cfg, account)  # fmt: skip

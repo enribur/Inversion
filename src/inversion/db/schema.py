@@ -405,7 +405,7 @@ order_plan = sa.Table(
     ),
     sa.Column("account", sa.String(32), nullable=False),
     sa.Column("day", sa.Date, nullable=False),
-    sa.Column("month", sa.String(7), nullable=False),
+    sa.Column("month", sa.String(16), nullable=False),  # «2027-12+replan» (2.7c)
     sa.Column("abstain", sa.Text, nullable=True),
     sa.Column("targets", sa.JSON, nullable=False),
     sa.Column("orders", sa.JSON, nullable=False),

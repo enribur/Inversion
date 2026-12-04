@@ -123,3 +123,19 @@ def test_guardrail_tables_are_append_only(engine: sa.Engine, table: str) -> None
     for stmt in (f"UPDATE {table} SET account = 'h'", f"DELETE FROM {table}", f"TRUNCATE {table}"):
         with pytest.raises(sa.exc.DBAPIError, match="solo admite altas"), engine.begin() as conn:
             conn.execute(sa.text(stmt))
+
+
+def test_an_extra_plan_month_fits_in_postgres(engine: sa.Engine) -> None:
+    """Revisión del 2026-12-04 (crítico): el plan extra del 2.7c se guarda como «<mes>+replan»;
+    con String(7) PostgreSQL abortaba el día. Uno por mes además del mensual."""
+    from inversion.portfolio.orders import OrderPlan, plan_state, save_plan
+    from inversion.runtime.daily import REPLAN
+
+    ok = OrderPlan(date(2027, 5, 3), (), None, (), (), 100.0, 100.0, 0.0, "sha")
+    with engine.begin() as conn:
+        save_plan(conn, "extra", "2027-05", ok, {"rv": 1.0})
+        save_plan(conn, "extra", "2027-05" + REPLAN, ok, {"rv": 1.0})
+    with engine.connect() as conn:
+        assert plan_state(conn, "extra").month == "2027-05" + REPLAN
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        save_plan(conn, "extra", "2027-05" + REPLAN, ok, {"rv": 1.0})

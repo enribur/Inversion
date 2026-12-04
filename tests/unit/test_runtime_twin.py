@@ -164,3 +164,56 @@ def test_twin_through_the_real_submission_path_is_never_vetoed() -> None:
     real = [s for s in subs if s.blocked not in (None, "plan caducado")]
     assert not real, [(s.day, s.blocked, s.reasons) for s in real]
     assert sum(len(s.sent) for s in subs) > 0
+
+
+def test_an_extra_plan_runs_end_to_end_once_when_orders_expire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revisión del 2026-12-04 (M4): con las órdenes del primer plan sin ejecutarse nunca, el día en
+    que caducan `run_day` guarda un plan extra «<mes>+replan» (uno solo), y sus órdenes salen por
+    el circuito real y se ejecutan. El motivo se fuerza (la condición de banda tiene sus tests en
+    test_replan.py); la caducidad, el guardado y el envío son los reales."""
+    import inversion.runtime.daily as D
+    import inversion.runtime.twin as T
+    from inversion.db.schema import alert, guard_event, order_submission
+    from inversion.guard.killswitch import load_guard_config
+
+    monkeypatch.setattr(D, "replan_due", lambda *a, **k: "forzado por el test")
+    blocked: set[str] = set()
+    real_execute = T.execute
+
+    def execute(conn: Any, account: str, system: Any, ctx: Any, day: date, prev: Any,
+                submitted: Any = None) -> Any:  # fmt: skip
+        if submitted is not None:
+            submitted = [o for o in submitted if o["order_ref"] not in blocked]
+        return real_execute(conn, account, system, ctx, day, prev, submitted=submitted)
+
+    monkeypatch.setattr(T, "execute", execute)
+
+    def on_submit(day: date, s: Any) -> None:
+        if s.sent and not blocked:
+            blocked.update(s.sent)  # el primer plan enviado nunca se ejecuta
+
+    market, rets = _market()
+    days = sorted(rets)[:160]
+    eng = sa.create_engine("sqlite://")
+    for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
+              guard_event, alert):  # fmt: skip
+        t.create(eng)
+    ctx = Context(market, pit_reader(market), IDS, COSTS, TAX,
+                  _tables(days, np.zeros(len(SYS.steps))))  # fmt: skip
+    run_twin(eng, "e", SYS, ctx, days, 100.0, 250.0, via_broker=load_guard_config(),
+             on_submit=on_submit)  # fmt: skip
+    assert blocked
+    with eng.connect() as conn:
+        plans = conn.execute(sa.select(order_plan.c.month, order_plan.c.orders)
+                             .order_by(order_plan.c.id)).all()  # fmt: skip
+        evs = load(conn, "e", E.decision_as_of(days[-1]))
+    extra = [p for p in plans if p.month.endswith(D.REPLAN)]
+    first_month = next(p.month for p in plans
+                       if {o["order_ref"] for o in p.orders} & blocked)  # fmt: skip
+    assert extra and extra[0].month == first_month + D.REPLAN
+    assert len({p.month for p in extra}) == len(extra)  # uno por mes como mucho
+    refs = {o["order_ref"] for o in extra[0].orders}
+    assert refs and refs & {e.ref for e in evs}  # el plan extra se ejecuta
+    assert not blocked & {e.ref for e in evs}
