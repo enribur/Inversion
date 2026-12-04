@@ -90,8 +90,9 @@ def make_orders(
         }
         # Grupos que pasan su límite: venden los miembros que están por encima de su objetivo.
         group_over: set[int] = set()
+        slack = cfg.rebalance_band if cfg.cap_sell_band else 0.0  # preregistro 2.7c
         for members, cap in cfg.group_caps:
-            if sum(weight.get(i, 0.0) for i in members) > cap + 1e-12:
+            if sum(weight.get(i, 0.0) for i in members) > cap + slack + 1e-12:
                 group_over |= {i for i in members if weight.get(i, 0.0) > targets.get(i, 0.0)}
         share_over = {i for i, members, cap in cfg.share_caps
                       if _share(i, members, values) > cap + cfg.rebalance_band + 1e-12}  # fmt: skip
@@ -100,7 +101,7 @@ def make_orders(
             excess = w - targets.get(iid, 0.0)
             over = (
                 excess > cfg.rebalance_band
-                or w > cfg.caps.get(iid, 1.0) + 1e-12
+                or w > cfg.caps.get(iid, 1.0) + slack + 1e-12
                 or iid in group_over
                 or iid in share_over
                 or iid in force_sell

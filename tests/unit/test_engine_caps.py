@@ -182,3 +182,11 @@ def test_a_buy_does_not_take_its_group_above_its_max() -> None:
     vals = {RV: 4300.0, ES: 300.0, BON: 2700.0}
     assert _buys(_cfg(), tg, vals, 2700.0) == {RV: pytest.approx(700.0)}
     assert _buys(_cfg(buy_caps_from=6667.0), tg, vals, 2700.0) == {RV: pytest.approx(400.0)}
+
+
+def test_limit_sales_trigger_above_max_plus_band_when_enabled() -> None:
+    """Preregistro 2.7c: con `cap_sell_band`, el oro al 16 % (objetivo = máximo = 15 %) no se vende;
+    al 23 % (> 15 % + 7,5) se vende hasta su objetivo."""
+    assert _sales(_cfg(cap_sell_band=True), {RV: 270, ES: 30, BON: 340, ORO: 160}, 200.0) == {}
+    s = _sales(_cfg(cap_sell_band=True), {RV: 270, ES: 30, BON: 270, ORO: 230}, 200.0)
+    assert set(s) == {ORO} and abs(s[ORO] - 80.0) < 1e-6

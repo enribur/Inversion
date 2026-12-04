@@ -52,6 +52,7 @@ class PolicySpec:
     share_caps: tuple[tuple[int, tuple[int, ...], float], ...] = ()
     # Preregistro 2.7b: desde este patrimonio, las compras no pasan `caps` ni `group_caps`.
     buy_caps_from: float | None = None
+    cap_sell_band: bool = False  # preregistro 2.7c: venta por límite por encima de máximo + banda
     min_liquidity: float = 0.05
     initial: float = 100.0
     monthly: float = 250.0
@@ -268,11 +269,12 @@ def simulate(
         # 3. Venta por banda o por límite exterior (y la del oro forzada por la regla de caída).
         total = v.sum(1) + cash
         w = np.divide(v, total[:, None], out=np.zeros_like(v), where=total[:, None] > 0)
-        over = (w > tg2 + spec.band + 1e-12) | (w > caps + 1e-12)
+        slack = spec.band if spec.cap_sell_band else 0.0
+        over = (w > tg2 + spec.band + 1e-12) | (w > caps + slack + 1e-12)
         over |= forced
         for members, cap in spec.group_caps:
             idx = list(members)
-            breach = w[:, idx].sum(1) > cap + 1e-12
+            breach = w[:, idx].sum(1) > cap + slack + 1e-12
             over[:, idx] |= breach[:, None] & (w[:, idx] > tg2[:, idx])
         share_sell = np.zeros_like(v)
         for j_s, members, cap in spec.share_caps:

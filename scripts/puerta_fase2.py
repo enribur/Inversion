@@ -161,9 +161,34 @@ class Gate:
 
     # --- Límites --------------------------------------------------------------------------------
 
+    def _real_weights(self, run: dict[str, Any], at: date, emergency: bool, bounds: Any,
+                      by_class: Any) -> tuple[float, list[tuple[str, float]]]:  # fmt: skip
+        """(patrimonio, clases fuera de [mín − banda, máx + banda]) al cierre de `at`."""
+        ctx: Context = run["ctx"]
+        band = V.BAND
+        spain_hi = float(self.limits["spain_band_within_equity"]["max"])
+        st = replay([e for e in run["events"] if e.valid_from <= at], ctx.tax_cfg, until=at)
+        inv_ids = {v: k for k, v in ctx.ids.items()}
+        vals = {inv_ids[iid]: q * (last_close_eur(ctx.market, iid, at) or 0.0)
+                for iid, q in st.positions().items()}  # fmt: skip
+        nav = st.cash + sum(vals.values())
+        if nav <= 0:
+            return nav, []
+        w = by_class({c: v / nav for c, v in vals.items()})
+        w["liquidez"] = w.get("liquidez", 0.0) + st.cash / nav
+        bad = []
+        for cls in self.limits["outer_limits"]:
+            lo, hi = bounds(cls, emergency)
+            x = w.get(cls, 0.0)
+            if not lo - band - 1e-9 <= x <= hi + band + 1e-9:
+                bad.append((cls, round(x, 3)))
+        eq_r = w.get("renta_variable", 0.0)
+        if eq_r > 0 and vals.get("es", 0.0) / nav / eq_r > spain_hi + band + 1e-9:
+            bad.append(("España", round(vals.get("es", 0.0) / nav / eq_r, 3)))
+        return nav, bad
+
     def check_limits(self, run: dict[str, Any]) -> dict[str, Any]:
         system: System = run["system"]
-        ctx: Context = run["ctx"]
         lim, band = self.limits, V.BAND
         outer = lim["outer_limits"]
         spain_hi = float(lim["spain_band_within_equity"]["max"])
@@ -186,6 +211,7 @@ class Gate:
             return out
 
         target_bad, real_bad, real_below, checked = [], [], [], 0
+        real_bad_orig: list[Any] = []
         days = run["days"]
         for o in run["outs"]:
             d = o.decision
@@ -220,32 +246,23 @@ class Gate:
                 if fills >= n_orders:
                     ex = days[j]
                     break
-            st = replay([e for e in run["events"] if e.valid_from <= ex], ctx.tax_cfg, until=ex)
-            inv_ids = {v: k for k, v in ctx.ids.items()}
-            vals = {inv_ids[iid]: q * (last_close_eur(ctx.market, iid, ex) or 0.0)
-                    for iid, q in st.positions().items()}  # fmt: skip
-            nav = st.cash + sum(vals.values())
-            if nav <= 0:
-                continue
-            w = by_class({c: v / nav for c, v in vals.items()})
-            w["liquidez"] = w.get("liquidez", 0.0) + st.cash / nav
-            bad = []
-            for cls in outer:
-                lo, hi = bounds(cls, o.decision.emergency)
-                x = w.get(cls, 0.0)
-                if not lo - band - 1e-9 <= x <= hi + band + 1e-9:
-                    bad.append((cls, round(x, 3)))
-            eq_r = w.get("renta_variable", 0.0)
-            if eq_r > 0 and vals.get("es", 0.0) / nav / eq_r > spain_hi + band + 1e-9:
-                bad.append(("España", round(vals.get("es", 0.0) / nav / eq_r, 3)))
-            if nav >= floor:
-                checked += 1
-                if bad:
-                    real_bad.append((ex, round(nav), bad))
-            elif bad:
-                real_below.append((ex, round(nav), bad))
+            # Preregistro 2.7c: se publican las dos medidas; la condición se evalúa con B.
+            for when, at in (("b", ex), ("original", days[i + 1])):
+                nav, bad = self._real_weights(run, at, o.decision.emergency, bounds, by_class)
+                if nav <= 0:
+                    continue
+                if when == "original":
+                    if nav >= floor and bad:
+                        real_bad_orig.append((at, round(nav), bad))
+                    continue
+                if nav >= floor:
+                    checked += 1
+                    if bad:
+                        real_bad.append((at, round(nav), bad))
+                elif bad:
+                    real_below.append((at, round(nav), bad))
         return {"objetivo_fuera": target_bad, "real_fuera": real_bad,
-                "real_bajo_umbral": real_below,
+                "real_fuera_original": real_bad_orig, "real_bajo_umbral": real_below,
                 "planes_comprobados": checked, "umbral": floor}  # fmt: skip
 
 
@@ -402,18 +419,23 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
     a(
         "Se comprueba cuando terminan las órdenes de cada plan mensual: ejecutadas todas o "
         "caducadas a las 5 sesiones (corrección de la medida declarada en "
-        "`config/preregistro_2_7b.yaml`)."
+        "`config/preregistro_2_7b.yaml`). Se publica también la medida original (cierre de la "
+        "sesión siguiente al plan), como exige `config/preregistro_2_7c.yaml`; la condición se "
+        "evalúa con la primera."
     )
     a("")
     a("| Caso | Objetivos fuera de límites | Planes con peso real comprobado | Peso real fuera | "
-      "Fuera por debajo del umbral (se publica) | Bloqueos del envío |")  # fmt: skip
-    a("|---|---|---|---|---|---|")
+      "Peso real fuera (medida original) | Fuera por debajo del umbral (se publica) | "
+      "Bloqueos del envío |")  # fmt: skip
+    a("|---|---|---|---|---|---|---|")
     a(f"| Backtest completo | {len(lc['objetivo_fuera'])} | {lc['planes_comprobados']} | "
-      f"{len(lc['real_fuera'])} | {len(lc['real_bajo_umbral'])} | "
+      f"{len(lc['real_fuera'])} | {len(lc['real_fuera_original'])} | "
+      f"{len(lc['real_bajo_umbral'])} | "
       f"{len(R['fidelidad']['2010-2026 (4GLD)']['pipeline']['bloqueos'])} |")  # fmt: skip
     a(
         f"| {len(st)} arranques escalonados | {sum(len(x['objetivo_fuera']) for x in st)} | "
         f"{sum(x['planes_comprobados'] for x in st)} | {sum(len(x['real_fuera']) for x in st)} | "
+        f"{sum(len(x['real_fuera_original']) for x in st)} | "
         f"{sum(len(x['real_bajo_umbral']) for x in st)} | {sum(len(x['bloqueos']) for x in st)} |"
     )
     a("")
@@ -422,6 +444,9 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
         a(f"- Arranque {w0}: {b}")
     if lc["real_fuera"]:
         a(f"- Completo: {lc['real_fuera'][:5]}")
+    orig = [(x["win"][0], x["real_fuera_original"][:2]) for x in st if x["real_fuera_original"]]
+    for w0, b in orig[:10]:
+        a(f"- (medida original) Arranque {w0}: {b}")
     if lc["objetivo_fuera"]:
         a(f"- Objetivos fuera (completo): {lc['objetivo_fuera'][:5]}")
     ok_lim = (not lc["objetivo_fuera"] and not lc["real_fuera"]

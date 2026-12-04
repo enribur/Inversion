@@ -15,7 +15,7 @@ Reglas de calendario, como el motor validado:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 import numpy as np
@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from inversion.backtest.config import CostConfig, TaxConfig
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
+from inversion.calendar.exchanges import nth_session_after
 from inversion.guard import killswitch as K
 from inversion.guard.killswitch import GuardConfig
 from inversion.pit.api import PitReader
@@ -117,6 +118,61 @@ def _daily_loss(events: list[Event], ctx: Context, day: date, cfg: GuardConfig) 
     return K.daily_loss(day_ret, weights, closes.astype(float).pct_change(), cfg)
 
 
+REPLAN = "+replan"  # sufijo del mes de un plan extra (preregistro 2.7c)
+BAND = 0.075  # banda de reequilibrio validada (simulation.validate.BAND)
+
+
+def class_weights(system: System, positions: Mapping[int, float], cash: float,
+                  prices: Mapping[int, float | None],
+                  ids: Mapping[str, int]) -> tuple[dict[str, float], float, float]:  # fmt: skip
+    """(peso real por clase de risk_limits.yaml, patrimonio, peso de España dentro de la renta
+    variable). Una posición sin precio hace la valoración imposible: patrimonio 0."""
+    cls_of = {i: c for c, i in ids.items()}
+    vals: dict[str, float] = {}
+    for i, q in positions.items():
+        px = prices.get(i)
+        if px is None:
+            return {}, 0.0, 0.0
+        vals[cls_of[i]] = vals.get(cls_of[i], 0.0) + q * px
+    nav = cash + sum(vals.values())
+    if nav <= 0:
+        return {}, 0.0, 0.0
+    w: dict[str, float] = {"liquidez": cash / nav}
+    for c, v in vals.items():
+        lc = system.limit_class[c].value
+        w[lc] = w.get(lc, 0.0) + v / nav
+    eq = sum(v for c, v in vals.items() if c in system.equity)
+    return w, nav, (vals.get(system.spain, 0.0) / eq if eq > 0 else 0.0)
+
+
+def replan_due(system: System, plan: Mapping[str, object], filled: set[str], day: date,
+               weights: Mapping[str, float], nav: float, spain_share: float,
+               retry_sessions: int) -> str | None:  # fmt: skip
+    """Preregistro 2.7c: motivo para un plan extra hoy, o None. Hace falta que alguna orden del
+    último plan haya caducado sin ejecutarse (pasado su plazo GTD) y que el peso real quede fuera
+    de [mínimo − banda, máximo + banda] de alguna clase (o España fuera de su banda dentro de la
+    renta variable + la banda), con patrimonio ≥ compra mínima / banda (≈ 6.667 €)."""
+    orders = plan.get("orders") or []
+    assert isinstance(orders, list)
+    unfilled = [o["order_ref"] for o in orders if o["order_ref"] not in filled]
+    plan_day = plan["day"]
+    assert isinstance(plan_day, date)
+    if not unfilled or day <= nth_session_after(plan_day, retry_sessions):
+        return None
+    if nav < system.min_order_eur / BAND:
+        return None
+    out = []
+    for cls, band in system.limits.outer_limits.items():
+        x = weights.get(cls.value, 0.0)
+        if x < band.min - BAND - 1e-9 or x > band.max + BAND + 1e-9:
+            out.append(f"{cls.value} {x:.3f}")
+    if spain_share > system.limits.spain_band_within_equity.max + BAND + 1e-9:
+        out.append(f"España {spain_share:.3f} de la renta variable")
+    if not out:
+        return None
+    return f"{len(unfilled)} órdenes caducadas sin ejecutar y fuera de banda: " + ", ".join(out)
+
+
 def run_day(
     conn: sa.Connection,
     account: str,
@@ -157,12 +213,28 @@ def run_day(
     save(conn, account, decision)
     plan = None
     ps = plan_state(conn, account)
+    base_month = (ps.month or "").split("+")[0] or None
     if (decision.abstain is None and decision.targets and risk.decided_month == month
-            and ps.month != month):  # fmt: skip
+            and base_month != month):  # fmt: skip
         state = replay(events, ctx.tax_cfg, until=day)
         plan = plan_orders(system, decision, ps.targets, state, events, ctx.market, ctx.reader,
                            ctx.ids, ctx.costs, ctx.tax_cfg, account)  # fmt: skip
         save_plan(conn, account, month, plan, decision.targets)
+    elif (decision.abstain is None and decision.targets and ps.last is not None
+          and base_month == month and not str(ps.month).endswith(REPLAN)):  # fmt: skip
+        # Preregistro 2.7c: una orden caducó sin ejecutarse y la cartera quedó fuera de banda →
+        # un plan extra hoy, con la misma política, en vez de esperar al mes siguiente.
+        state = replay(events, ctx.tax_cfg, until=day)
+        prices = {i: last_close_eur(ctx.market, i, day) for i in state.positions()}
+        w, nav, spain = class_weights(system, state.positions(), state.cash, prices, ctx.ids)
+        retry = ctx.guard.retry_sessions if ctx.guard is not None else 5
+        why = replan_due(system, ps.last, {e.ref for e in events if e.ref}, day, w, nav, spain,
+                         retry)  # fmt: skip
+        if why:
+            plan = plan_orders(system, decision, ps.targets, state, events, ctx.market,
+                               ctx.reader, ctx.ids, ctx.costs, ctx.tax_cfg, account)  # fmt: skip
+            plan = replace(plan, notes=(*plan.notes, f"plan extra (preregistro 2.7c): {why}"))
+            save_plan(conn, account, month + REPLAN, plan, decision.targets)
     if ctx.guard is not None:
         loss = _daily_loss(events, ctx, day, ctx.guard)
         if loss and not K.frozen(conn, account):

@@ -63,6 +63,9 @@ class BacktestConfig(FrozenModel):
     # Preregistro 2.7b: desde este patrimonio (EUR), las compras no pasan el máximo de su clase
     # (`caps`) ni de su grupo (`group_caps`); None = sin recorte.
     buy_caps_from: float | None = Field(default=None, ge=0)
+    # Preregistro 2.7c: la venta por límite exterior se dispara por encima del máximo + la banda
+    # (como dice risk_limits.yaml), no del máximo exacto.
+    cap_sell_band: bool = False
     costs: bool = True
     cost_multiplier: float = Field(default=1.0, ge=0)
     taxes: bool = True
