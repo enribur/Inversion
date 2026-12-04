@@ -1,0 +1,38 @@
+# Preregistro 2.7c (hito 2.7). Escrito ANTES de medir y de implementar (titular, 2026-12-04: «Replanificar al
+# caducar», «Preregistrar y medir» la venta del oro, «Publicar ambas» medidas de la puerta).
+version: 1
+motivo: >-
+  Tercera ejecución de la puerta (docs/calidad/2026-12-04_puerta_fase2_ejecucion3.md): 1 violación. En el arranque
+  2015-10 la compra limitada de renta variable del plan de 2017-12 no se ejecutó (el ETF subió un 2,3 % en 5
+  sesiones, por encima del límite cierre + 1 %), caducó, y la renta variable siguió al 22,2 % (mínimo 30 % − 7,5)
+  hasta el plan siguiente. Auditoría de las Fases 0-2 (2026-12-04): el motor y el simulador venden por límite
+  exterior en cuanto el peso real pasa el máximo exacto (oro: objetivo = máximo = 15 %), aunque
+  config/risk_limits.yaml dice que el peso real puede llegar al máximo + la banda; ventas pequeñas casi cada mes.
+cambios:
+  replanificar_al_caducar:
+    regla: >-
+      Si en una sesión ya ha caducado (pasado su good_till) alguna orden del último plan sin ejecutarse, y el peso
+      real de la cartera al último cierre queda fuera de [mínimo − banda, máximo + banda] de alguna clase de
+      risk_limits.yaml, o España fuera de su banda dentro de la renta variable + la banda, el sistema hace un plan
+      nuevo esa sesión con la misma política y los datos de ese día (desde 6.667 € de patrimonio, como el
+      verificador). Como mucho un plan extra por cada plan mensual.
+    donde: runtime (portfolio/runtime diario y gemelo); el motor no cambia (ejecuta siempre al cierre)
+    medida: "simulacro nuevo (orden que caduca fuera de banda → plan extra al día siguiente) y la puerta repetida"
+    parametros_nuevos: ninguno
+  venta_por_limite_con_banda:
+    regla: >-
+      La venta por límite exterior de una clase o grupo se dispara cuando su peso real pasa el máximo + la banda
+      (7,5 pp), no el máximo exacto; vende hasta su objetivo (sin cambios). Las compras siguen sin pasar el máximo
+      (2.7b).
+    donde: [motor (backtest.orders.make_orders), simulador (simulation.policy.simulate, paso 3)]
+    medida: "la del preregistro 2.7 (motor: periodo completo y 75 arranques; simulador), frente al sistema actual"
+    adopcion: "la del preregistro 2.7: coste ≤ 0,53 % en el motor y en el simulador y la peor probabilidad no sube
+      más de 0,1 pp; si no, decide el titular"
+  medida_de_la_puerta:
+    regla: >-
+      La comprobación del peso real se publica con las dos medidas: la original (cierre de la sesión siguiente al
+      plan) y la B (cuando terminan las órdenes del plan). La condición se evalúa con B (declarada en el 2.7b,
+      decidida tras ver la segunda ejecución) y el informe muestra qué daría la original.
+orden: "primero los arreglos del circuito de envío de la auditoría (no cambian la política), después la medida de
+  la venta con banda, y por último la cuarta ejecución de la puerta; se publican todas"
+dsr: "no aplica: correcciones, no selección; fase2_implementacion"
