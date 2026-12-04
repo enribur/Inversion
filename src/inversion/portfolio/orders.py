@@ -189,7 +189,7 @@ def plan_orders(
     cfg = owner_config(ids, system.classes, window=(day, day), fractional=False, limits=True,
                        tariff=_tariff(system), min_order=system.min_order_eur,
                        min_liquidity=_min_cash(system), spain_cap=system.spain_cap,
-                       class_cap=system.class_cap)  # fmt: skip
+                       class_cap=system.class_cap, cap_band=system.cap_band)  # fmt: skip
     orders = make_orders(cfg, day, inp.targets, inp.values, inp.qty, inp.prices, inp.cash,
                          inp.nav, inp.reserve, inp.buffer, frozenset(), inp.force_sell)  # fmt: skip
     approved, vetoed = risk_check(cfg, orders, inp.values, inp.prices, inp.cash, inp.nav)

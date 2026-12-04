@@ -2,7 +2,7 @@
 # No contiene parámetros nuevos: cada valor viene de una decisión ya tomada, citada con su informe. Un test
 # (tests/unit/test_sistema_fase1.py) comprueba que coincide con config/risk_limits.yaml y con los preregistros.
 # Cambiarlo exige volver al hito de origen; cuenta como ensayo en su familia.
-version: 1
+version: 2   # v2 (2026-12-04): correcciones adoptadas en el 2.7 (España en la RV, compras hasta el máximo, venta por límite con banda); auditoría, menor
 congelado: "2026-12-03"
 perfil: moderado                          # decisión 9 (provisional), plan_fase1 §8
 
@@ -25,6 +25,7 @@ operativa:                                # hito 1.4 rev. 2 (docs/calidad/2026-1
   umbral_compra_eur: 500
   liquidez_minima_efectivo: 0.0
   ventas_por_banda_y_limite: mensual
+  venta_limite_con_banda: true            # preregistro 2.7c, adoptada (docs/calidad/2026-12-04_banda_fase2.md)
   compras_hasta_maximo: true              # preregistro 2.7b, adoptada (docs/calidad/2026-12-03_maximos_fase2.md): desde 6.667 €
   espana_dentro_de_rv: true               # preregistro 2.7, adoptada (docs/calidad/2026-12-03_espana_fase2.md): banda de España en las compras
 

@@ -406,4 +406,29 @@ no cuenta para el Deflated Sharpe.
     comprada (deriva de precios entre ventas mensuales, o ejecución a otro precio): es descriptiva, no una
     violación. **Adoptada** y activa en `sistema_fase1.yaml` (`operativa.compras_hasta_maximo`).
   - Tercera ejecución de la puerta con el sistema corregido.
+- **Tercera ejecución de la puerta** (`docs/calidad/2026-12-04_puerta_fase2_ejecucion3.md`): 1 violación. En el
+  arranque 2015-10, la compra limitada de renta variable del plan de 2017-12 no se ejecutó (el ETF subió un 2,3 %,
+  por encima del límite cierre + 1 %) y caducó; la renta variable siguió al 22,2 % hasta el plan siguiente. Es un
+  riesgo de ejecución de las órdenes limitadas, no de la política (el motor ejecuta siempre al cierre).
+- **Auditoría de las Fases 0-2** (2026-12-04, cuatro revisiones independientes; informe en `docs/calidad/`). Bloqueaban
+  el cierre tres fallos críticos del circuito de envío, invisibles en los tests porque el gemelo usa un mercado con
+  barras futuras y un bróker que rechaza referencias repetidas. Arreglados (cacd6a3, 09ded4b):
+  - C1: calendario publicado de las bolsas (`calendar/exchanges.py`) para la espera y el plazo GTD;
+  - C2-C3, I5: commit por cambio de estado; consulta al bróker antes de reenviar tras cualquier fallo;
+  - I1: liquidez mínima también en las compras del verificador; I2: una compra pagada con una venta espera a que la
+    venta se ejecute; I3: hombre muerto por sesiones y con hora real; M2, M6.
+  - Simulacros nuevos: mercado conocido por la mañana, bróker que acepta referencias repetidas, timeout a mitad del
+    lote, bróker caído en la consulta, compra que espera a su venta, lunes sin falso hombre muerto. Los tres
+    primeros fallan con el código anterior.
+- **Preregistro 2.7c** (`config/preregistro_2_7c.yaml`, antes de medir; titular: «Replanificar al caducar»,
+  «Preregistrar y medir», «Publicar ambas»):
+  - plan extra cuando una orden caduca sin ejecutarse y la cartera queda fuera de banda (`runtime/daily.py`);
+  - venta por límite exterior por encima del máximo + la banda. **Medida** (`docs/calidad/2026-12-04_banda_fase2.md`,
+    registrada): Δ patrimonio en 75 arranques media +0,05 %, p10 −0,49 %, p90 +0,71 %; simulador +0,17 %;
+    probabilidad sin cambio; 125 → 105 operaciones en 2010-2026. **Adoptada** y activa
+    (`operativa.venta_limite_con_banda`). Ojo: con la banda, una clase puede pasar el máximo + 7,5 pp entre dos
+    revisiones mensuales (+7,6 % un día en 2010-2026);
+  - la puerta publica la medida original y la B; la condición se evalúa con B.
+  - Prueba diferencial motor ↔ simulador como test permanente (`tests/unit/test_engine_vs_simulator.py`).
+  - `sistema_fase1.yaml` pasa a la versión 2.
 

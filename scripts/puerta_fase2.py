@@ -128,7 +128,8 @@ class Gate:
                            window=win, strategy=strat,
                            min_liquidity=self.system.min_cash,
                            spain_cap=self.system.spain_cap,
-                           class_cap=self.system.class_cap)  # fmt: skip
+                           class_cap=self.system.class_cap,
+                           cap_band=self.system.cap_band)  # fmt: skip
         return res, strat
 
     # --- Pipeline (gemelo por el circuito real) -------------------------------------------------

@@ -146,14 +146,16 @@ def test_the_system_uses_the_adopted_spain_correction() -> None:
     from inversion.simulation.validate import owner_config
 
     sys_ = load_system()
-    assert sys_.spain_cap and sys_.class_cap
+    assert sys_.spain_cap and sys_.class_cap and sys_.cap_band
     ids = {c: i for i, c in enumerate(sys_.classes, start=1)}
     cfg = owner_config(ids, sys_.classes, window=(date(2027, 1, 4), date(2027, 1, 4)),
                        fractional=False, limits=True, tariff=sys_.tariff,
                        min_order=sys_.min_order_eur, min_liquidity=sys_.min_cash,
-                       spain_cap=sys_.spain_cap, class_cap=sys_.class_cap)  # fmt: skip
+                       spain_cap=sys_.spain_cap, class_cap=sys_.class_cap,
+                       cap_band=sys_.cap_band)  # fmt: skip
     assert cfg.share_caps == ((ids["es"], (ids["rv"], ids["es"]), 0.15),)
     assert cfg.buy_caps_from == pytest.approx(sys_.min_order_eur / 0.075)
+    assert cfg.cap_sell_band
 
 
 def _buys(cfg: BacktestConfig, tg: dict[int, float], values: dict[int, float], cash: float,
