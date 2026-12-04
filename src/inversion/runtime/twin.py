@@ -177,7 +177,8 @@ def _through_broker(conn: sa.Connection, account: str, system: System, ctx: Cont
     at = decision_as_of(prev) + timedelta(hours=10)
     K.heartbeat(conn, account, at)
     out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, day, prev, at, guard,
-                      ctx.tax_cfg, separate_process=False)  # fmt: skip
+                      ctx.tax_cfg, separate_process=False,
+                      durable=lambda: None)  # simulación: una transacción por día  # fmt: skip
     iid = {s: i for i, s in sym.items()}
     # Órdenes vivas: enviadas (último estado), sin ejecutar y dentro de su plazo (GTD). El bróker
     # las intenta cada sesión hasta que caducan, como el motor retiene las suyas.

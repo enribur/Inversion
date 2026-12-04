@@ -85,10 +85,13 @@ class Setup:
 
     def submit(self, market: Market | None = None, day: date | None = None,
                prev: date | None = None, now: datetime | None = None) -> Any:  # fmt: skip
-        with self.db.begin() as conn:
-            return submit_plan(conn, A, SYS, self.broker, market or self.market, IDS,
-                               day or self.today, prev or self.plan_day, now or self.now, CFG,
-                               TAX)  # fmt: skip
+        # Como en producción: conexión sin begin() exterior y un commit por cambio de estado.
+        with self.db.connect() as conn:
+            out = submit_plan(conn, A, SYS, self.broker, market or self.market, IDS,
+                              day or self.today, prev or self.plan_day, now or self.now, CFG,
+                              TAX, durable=conn.commit)  # fmt: skip
+            conn.commit()
+            return out
 
     def rows(self, table: sa.Table) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
@@ -311,3 +314,53 @@ def test_unfilled_orders_live_until_their_date_with_the_same_limit(s: Setup) -> 
         K.heartbeat(conn, A, s.now + timedelta(days=1))
     again = s.submit(day=nxt, prev=s.today, now=s.now + timedelta(days=1))
     assert again.blocked is None and not again.sent and s.broker.calls == calls, again
+
+
+def _known_only(market: Market, upto: date) -> Market:
+    """El mercado tal como se conoce por la mañana del envío: sin barras de hoy ni posteriores."""
+    return replace(market, bars={i: {d: b for d, b in bs.items() if d <= upto}
+                                 for i, bs in market.bars.items()})  # fmt: skip
+
+
+def test_sending_works_with_only_the_prices_known_in_the_morning(s: Setup) -> None:
+    """Auditoría 2026-12-04, C1: sin barras de hoy ni futuras, el plan sale en su sesión y con un
+    plazo GTD futuro (calendario de las bolsas, no días con precio)."""
+    out = s.submit(market=_known_only(s.market, s.plan_day))
+    assert out.sent and not out.blocked
+    rows = [r for r in s.rows(order_submission) if r["status"] == "enviada"]
+    assert all(str(r["order"]["good_till"]) > str(s.today) for r in rows)
+
+
+def test_a_timeout_mid_batch_does_not_duplicate_with_a_broker_that_accepts_repeated_refs(
+    s: Setup,
+) -> None:
+    """Auditoría, C2-C3: el bróker acepta la orden y no responde (timeout). El intento queda
+    registrado (commit antes de llamar), y el reintento pregunta al bróker en vez de reenviar,
+    aunque el bróker —como IBKR— acepte referencias repetidas."""
+    s.broker.unique_refs, s.broker.timeout_on_call = False, 1
+    first = s.submit()
+    assert first.blocked and "TimeoutError" in first.blocked
+    assert [r["status"] for r in s.rows(order_submission)][-1] == "enviando"
+    s.broker.timeout_on_call = None
+    s.submit()
+    refs = [k.split("#")[0] for k in s.broker.orders]
+    assert len(refs) == len(set(refs)), f"orden duplicada en el bróker: {sorted(s.broker.orders)}"
+    assert any((r["detail"] or "").startswith("recuperada") for r in s.rows(order_submission))
+
+
+def test_broker_down_while_sending_is_checked_before_resending(s: Setup) -> None:
+    """Auditoría, C3: tras un fallo al enviar, la orden no se reenvía sin preguntar; si el bróker no
+    responde ni a la consulta, no sale nada (sin excepción sin capturar, I5)."""
+    s.broker.unique_refs, s.broker.timeout_on_call = False, 1
+    s.submit()
+    from inversion.runtime.submit import BrokerDown
+
+    def no_answer(ref: str) -> Any:
+        raise BrokerDown("sin respuesta a la consulta")
+
+    s.broker.find = no_answer  # type: ignore[method-assign]
+    calls = s.broker.calls
+    out = s.submit()
+    assert s.broker.calls == calls  # no se reenvía nada
+    assert "bróker caído al consultar" in (out.blocked or "")
+    assert any(a["kind"] == "broker_caido" for a in s.rows(alert))

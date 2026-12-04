@@ -14,10 +14,14 @@ Orden de las comprobaciones (cualquiera que falle deja el lote sin enviar y aler
 6. **Títulos al precio límite:** el bróker comprueba la caja con el límite (cierre + 1 %), no con
    el cierre; cada compra se recorta a lo que cabe con la caja disponible (menos el IRPF reservado),
    como el motor recorta a lo que cabe al ejecutar. Un recorte queda en `adjusted`.
-7. **Envío idempotente:** se registra `enviando` antes de llamar al bróker; una orden que quedó en
-   `enviando` (reinicio a mitad) se busca en el bróker por su referencia antes de reenviarla.
-8. Bróker caído → `no_enviada`, alerta y reintento en la siguiente ventana. Demasiados rechazos →
-   congelar.
+7. **Envío idempotente** (auditoría 2026-12-04, C2-C3): cada cambio de estado se hace duradero
+   (`durable`, un commit) antes y después de llamar al bróker. Una orden en `enviando` (reinicio o
+   fallo a mitad, timeout incluido) o `no_enviada` se busca en el bróker por su referencia antes de
+   reenviarla: IBKR no exige referencias únicas, así que un reenvío a ciegas duplicaría la orden.
+8. Bróker caído o fallo al enviar → la orden queda en `enviando`, alerta y reintento en la
+   siguiente ventana (tras preguntar al bróker). Demasiados rechazos → congelar.
+9. **Calendario publicado** (C1): las sesiones de espera y el plazo GTD se cuentan con el calendario
+   de las bolsas, no con los días que ya tienen precio (por la mañana aún no hay barra de hoy).
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
@@ -34,6 +38,7 @@ import sqlalchemy as sa
 
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
+from inversion.calendar.exchanges import nth_session_after, sessions_between, sessions_since
 from inversion.db.schema import order_submission
 from inversion.guard import killswitch as K
 from inversion.guard.verifier import Verdict, cost_of, load_rules, verify
@@ -169,7 +174,11 @@ def submit_plan(
     cfg: K.GuardConfig,
     tax_cfg: Any,
     separate_process: bool = True,
+    *,
+    durable: Callable[[], None],
 ) -> SubmitOutcome:
+    """`durable`: hace duradero lo registrado hasta ese momento (en producción, `conn.commit` con
+    una conexión sin `begin()` exterior); en la simulación del gemelo, una función vacía."""
     out = SubmitOutcome(day)
 
     def block(why: str, level: str = "aviso", kind: str = "sin_envio") -> SubmitOutcome:
@@ -183,12 +192,12 @@ def submit_plan(
     if why := K.dead_man(conn, account, now, cfg.dead_man_hours):
         return block(why, "urgente", "hombre_muerto")
     ps = plan_state(conn, account)
-    sessions = market.sessions(date(1900, 1, 1), day)
-    if ps.last is None or not ps.last["orders"] or ps.last["day"] not in sessions:
+    known = market.sessions(date(1900, 1, 1), prev_session)  # con precio al cierre de ayer
+    if ps.last is None or not ps.last["orders"] or ps.last["day"] not in known:
         out.blocked = "sin plan que ejecutar hoy"
         return out
     plan = ps.last
-    waited = len(sessions) - 1 - sessions.index(plan["day"])  # sesiones desde el plan hasta hoy
+    waited = sessions_since(plan["day"], day)  # sesiones del calendario desde el plan hasta hoy
     if not 1 <= waited <= cfg.retry_sessions:
         out.blocked = "sin plan que ejecutar hoy" if waited < 1 else "plan caducado"
         return out
@@ -219,8 +228,7 @@ def submit_plan(
     status = _status(conn, account)
     # Orden válida hasta la quinta sesión tras el plan (GTD), con el límite fijo: como el motor, que
     # retiene la orden hasta 5 sesiones. Sin ejecutar en ese plazo, caduca.
-    ahead = market.sessions(plan["day"], plan["day"] + timedelta(days=30))
-    good_till = ahead[min(cfg.retry_sessions, len(ahead) - 1)]
+    good_till = nth_session_after(plan["day"], cfg.retry_sessions)
     orders = []
     for o in plan["orders"]:
         sym = symbol[int(o["instrument_id"])]
@@ -244,15 +252,25 @@ def submit_plan(
         if not orders:
             out.blocked = f"congelado sin riesgo nuevo: {fz[1]}"
             return out
-    # Órdenes que quedaron a medias tras un reinicio: se pregunta al bróker antes de reenviar.
+    # Órdenes que quedaron a medias (reinicio, timeout, bróker caído): se pregunta al bróker
+    # antes de reenviar. Si no responde, no sale nada.
     for o in orders:
-        if status.get(o["ref"]) == "enviando":
-            found = broker.find(o["ref"])
+        if status.get(o["ref"]) in ("enviando", "no_enviada"):
+            try:
+                found = broker.find(o["ref"])
+            except BrokerDown as err:
+                return block(f"bróker caído al consultar {o['ref']}: {err}; reintento en la "
+                             "siguiente ventana", "urgente", "broker_caido")  # fmt: skip
             if found is not None:
                 _record(conn, account, o["ref"], day, found.status, "recuperada del bróker tras "
-                        "un reinicio", found.broker_id, o)  # fmt: skip
+                        "un envío incierto", found.broker_id, o)  # fmt: skip
                 status[o["ref"]] = found.status
+    durable()
     sent = [r for r, st in status.items() if st in ("enviada", "rechazada")]
+    unknown = [o["ref"] for o in orders if status.get(o["ref"]) in ("enviando", "no_enviada")]
+    if unknown:  # el bróker dice que no la tiene: se puede (re)enviar
+        for r in unknown:
+            status.pop(r)
     filled = {e.ref for e in events}  # las ejecuciones entran en el libro con la referencia
     live = str(day) <= str(good_till)  # todas las del plan comparten plazo
     pending = [r for r in sent if status[r] == "enviada" and r not in filled and live]
@@ -287,18 +305,26 @@ def submit_plan(
     for ref in verdict.send:
         o = by_ref[ref]
         _record(conn, account, ref, day, "enviando", "", None, o)
+        durable()  # antes de llamar al bróker: un fallo a partir de aquí no borra el intento
         try:
             ack = broker.submit(o)
-        except BrokerDown as err:
-            _record(conn, account, ref, day, "no_enviada", str(err), None, o)
-            return block(f"bróker caído al enviar {ref}: {err}; reintento en la siguiente ventana",
-                         "urgente", "broker_caido")  # fmt: skip
+        except Exception as err:  # timeout incluido: la orden pudo llegar; queda en `enviando`
+            why = f"{type(err).__name__}: {err}"
+            out.blocked = (
+                f"fallo al enviar {ref} ({why}); se consultará al bróker antes de reenviar"
+            )
+            K.raise_alert(conn, account, "urgente", "broker_caido", out.blocked, now)
+            durable()
+            return out
         _record(conn, account, ref, day, ack.status, ack.detail, ack.broker_id, o)
+        durable()
         if ack.status == "enviada":
             out.sent.append(ref)
         else:
             out.reasons.append(f"{ref}: rechazada por el bróker: {ack.detail}")
-    since = market.sessions(date(1900, 1, 1), day)[-cfg.rejection_window :][0]
+    since = sessions_between(day - timedelta(days=3 * cfg.rejection_window), day)[
+        -cfg.rejection_window :
+    ][0]
     if why := K.rejections(conn, account, since, cfg):
         K.freeze(conn, account, why, now)
     return out
@@ -315,6 +341,9 @@ class PaperBroker:
     orders: dict[str, dict[str, Any]] = field(default_factory=dict)
     calls: int = 0
     late_cash: float = 0.0  # caja llegada después del cierre del extracto (aún no en él)
+    # Como IBKR, que no exige referencias únicas: False acepta una referencia repetida (duplica).
+    unique_refs: bool = True
+    timeout_on_call: int | None = None  # la llamada n.º k a submit acepta la orden y lanza timeout
 
     def deposit(self, amount: float) -> None:
         """Una transferencia que llega hoy: está en la foto actual, no en el extracto de ayer."""
@@ -343,8 +372,11 @@ class PaperBroker:
         self.calls += 1
         if self.reject:
             return Ack("rechazada", None, "rechazo simulado")
-        if order["ref"] in self.orders:  # el bróker también rechaza referencias repetidas
+        if self.unique_refs and order["ref"] in self.orders:
             return Ack("rechazada", None, "referencia duplicada")
-        bid = f"B{len(self.orders) + 1}"
-        self.orders[order["ref"]] = {**order, "broker_id": bid}
+        bid = f"B{self.calls}"
+        key = order["ref"] if order["ref"] not in self.orders else f"{order['ref']}#{self.calls}"
+        self.orders[key] = {**order, "broker_id": bid}
+        if self.timeout_on_call == self.calls:
+            raise TimeoutError("sin respuesta del bróker (la orden sí llegó)")
         return Ack("enviada", bid)
