@@ -194,8 +194,8 @@ def test_duplicate_after_a_restart_in_the_middle_of_sending(s: Setup) -> None:
         conn.execute(order_submission.insert().values(account=A, order_ref=o["order_ref"],
                                                       day=s.today, status="enviando"))  # fmt: skip
     s.broker.orders[o["order_ref"]] = {"broker_id": "B-previa"}
-    s.submit()
-    assert s.broker.calls == len(s.rows(order_plan)[-1]["orders"]) - 1
+    out = s.submit()
+    assert s.broker.calls == len(s.rows(order_plan)[-1]["orders"]) - 1 - len(out.deferred)
     assert any(r["detail"].startswith("recuperada") for r in s.rows(order_submission)
                if r["detail"])  # fmt: skip
 
@@ -234,7 +234,9 @@ def test_drill_perdida_diaria_mayor_4_sigma(s: Setup) -> None:
     liquid = {SYS.instruments[c] for c in SYS.classes if SYS.limit_class[c].value == "liquidez"}
     sym = {IDS[c]: SYS.instruments[c] for c in SYS.classes}
     allowed = {o["order_ref"] for o in plan if o["side"] < 0 or sym[o["instrument_id"]] in liquid}
-    assert set(out.sent) == allowed and allowed  # el plan del escenario tiene venta y compra de mon
+    # El plan del escenario tiene venta y compra de mon; la compra espera a que se ejecute la venta
+    # que la paga (auditoría, I2).
+    assert set(out.sent) | set(out.deferred) == allowed and allowed
     held = [r for r in s.rows(order_submission) if r["status"] == "vetada"]
     assert all("sin riesgo nuevo" in r["detail"] for r in held)
 
@@ -255,7 +257,10 @@ def test_drill_broker_caido(s: Setup) -> None:
 
 
 def test_drill_sin_senal_de_vida(s: Setup) -> None:
-    out = s.submit(now=s.now + timedelta(hours=CFG.dead_man_hours + 1))
+    """El proceso diario no corrió para la sesión anterior (última señal: el día del plan): al día
+    siguiente no se envía nada."""
+    nxt = s.days[s.days.index(s.today) + 1]
+    out = s.submit(day=nxt, prev=s.today, now=decision_as_of(s.today) + timedelta(hours=10))
     assert not out.sent and "hombre muerto" in (out.blocked or "") and s.broker.calls == 0
     assert any(a["kind"] == "hombre_muerto" for a in s.rows(alert))
 
@@ -364,3 +369,46 @@ def test_broker_down_while_sending_is_checked_before_resending(s: Setup) -> None
     assert s.broker.calls == calls  # no se reenvía nada
     assert "bróker caído al consultar" in (out.blocked or "")
     assert any(a["kind"] == "broker_caido" for a in s.rows(alert))
+
+
+def test_a_buy_paid_by_a_sale_waits_until_the_sale_is_filled(s: Setup) -> None:
+    """Auditoría, I2: el escenario vende renta variable y compra monetario con lo obtenido. La
+    venta limitada puede no ejecutarse: la compra no sale hasta que se ejecute la venta; si llega la
+    última sesión del plazo sin ejecutarse, sale con la caja que haya (sin descubierto)."""
+    plan = s.rows(order_plan)[-1]["orders"]
+    buy = next(o["order_ref"] for o in plan if o["side"] > 0)
+    out = s.submit()
+    assert buy in out.deferred and buy not in out.sent
+    assert all(o["order_ref"] in out.sent for o in plan if o["side"] < 0)
+    last = s.days[s.days.index(s.plan_day) + CFG.retry_sessions]
+    with s.db.begin() as conn:
+        K.heartbeat(conn, A, decision_as_of(last) - timedelta(hours=12))
+    prev = s.days[s.days.index(last) - 1]
+    final = s.submit(day=last, prev=prev, now=decision_as_of(prev) + timedelta(hours=10))
+    assert buy not in final.deferred
+    sent = [
+        r for r in s.rows(order_submission) if r["order_ref"] == buy and r["status"] == "enviada"
+    ]
+    assert final.blocked is None, final.blocked
+    if sent:  # con la caja disponible, sin contar la venta pendiente
+        o = sent[-1]["order"]
+        assert o["qty"] * o["limit_eur"] <= s.broker.cash + 1e-6
+    else:  # no cabe ni un título sin la venta: no sale (antes salía y dejaba descubierto)
+        assert buy not in final.sent
+
+
+def test_dead_man_does_not_block_mondays_but_catches_a_missed_session(s: Setup) -> None:
+    """Auditoría, I3: viernes 23:00 → lunes 07:00 son 56 h (> 36 h), pero no faltó ninguna sesión:
+    no bloquea. Si el proceso no corrió para la sesión anterior, bloquea aunque haya pocas horas."""
+    from datetime import UTC
+
+    with s.db.begin() as conn:
+        conn.execute(guard_event.delete().where(guard_event.c.kind == "vida"))
+        K.heartbeat(conn, A, datetime(2027, 6, 4, 23, 0, tzinfo=UTC))  # viernes
+    with s.db.connect() as conn:
+        monday = datetime(2027, 6, 7, 7, 0, tzinfo=UTC)
+        assert K.dead_man(conn, A, monday, CFG.dead_man_hours, date(2027, 6, 4)) is None
+        assert K.dead_man(conn, A, monday, CFG.dead_man_hours) is not None  # la regla antigua
+        tuesday = datetime(2027, 6, 8, 7, 0, tzinfo=UTC)
+        assert "no corrió" in (K.dead_man(conn, A, tuesday, CFG.dead_man_hours,
+                                          date(2027, 6, 7)) or "")  # fmt: skip

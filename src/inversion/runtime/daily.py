@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
@@ -105,6 +105,8 @@ def _daily_loss(events: list[Event], ctx: Context, day: date, cfg: GuardConfig) 
     prev = sessions[-2]
     st = replay([e for e in events if e.valid_from <= prev], ctx.tax_cfg, until=prev)
     px = {i: last_close_eur(ctx.market, i, prev) for i in st.positions()}
+    if any(v is None for v in px.values()):  # sin precio no se valora a 0 (auditoría, M6)
+        return None
     nav = st.cash + sum(q * (px[i] or 0.0) for i, q in st.positions().items())
     if nav <= 0:
         return None
@@ -116,8 +118,15 @@ def _daily_loss(events: list[Event], ctx: Context, day: date, cfg: GuardConfig) 
 
 
 def run_day(
-    conn: sa.Connection, account: str, system: System, ctx: Context, day: date
+    conn: sa.Connection,
+    account: str,
+    system: System,
+    ctx: Context,
+    day: date,
+    clock: datetime | None = None,
 ) -> DayOutcome:
+    """`clock`: hora real para la señal de vida (en producción, obligatoria: auditoría I3); sin
+    ella, la hora de decisión del día (simulación)."""
     risk = RiskEngine.restore(system, conn, account, ctx.max_age_sessions)
     events = load(conn, account, decision_as_of(day))
     dd = real_drawdown(events, ctx, day)
@@ -158,5 +167,5 @@ def run_day(
         loss = _daily_loss(events, ctx, day, ctx.guard)
         if loss and not K.frozen(conn, account):
             K.freeze(conn, account, loss, now, K.RISK)
-        K.heartbeat(conn, account, now)
+        K.heartbeat(conn, account, clock or now)
     return DayOutcome(day, dd, decision, plan)

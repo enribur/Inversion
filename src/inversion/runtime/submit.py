@@ -79,6 +79,7 @@ class SubmitOutcome:
     blocked: str | None = None
     reasons: list[str] = field(default_factory=list)
     adjusted: dict[str, tuple[float, float]] = field(default_factory=dict)  # ref → (plan, enviada)
+    deferred: list[str] = field(default_factory=list)  # compras que esperan a sus ventas (I2)
 
 
 def run_verifier(payload: dict[str, Any], separate_process: bool = True) -> Verdict:
@@ -122,12 +123,16 @@ def _recorded(conn: sa.Connection, account: str, ref: str) -> dict[str, Any] | N
 def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent: list[str],
                    pending: list[str], conn: sa.Connection, account: str, broker_cash: float,
                    state: Any, events: list[Any], day: date, tax_cfg: Any,
-                   out: SubmitOutcome) -> None:  # fmt: skip
+                   out: SubmitOutcome, today: date | None = None,
+                   good_till: date | None = None) -> None:  # fmt: skip
     """Recorta cada compra a los títulos que caben al precio límite. Caja: la menor entre la del
     bróker y la del libro (una aportación posterior al corte no se invierte hasta el plan
-    siguiente, como en el motor), menos el IRPF reservado, más las ventas al límite y menos las
-    compras ya enviadas y aún sin ejecutar. Una orden ya registrada conserva los títulos con que se
-    envió (la referencia es la misma); una vetada se recalcula."""
+    siguiente, como en el motor), menos el IRPF reservado y menos las compras ya enviadas y aún sin
+    ejecutar. El producto de las ventas NO cuenta hasta que se ejecutan (auditoría 2026-12-04, I2:
+    una venta limitada puede no ejecutarse y la compra sí, con descubierto): una compra que no cabe
+    sin él espera (`deferred`) mientras haya ventas del plan sin ejecutar y quede plazo; en la
+    última sesión se envía con lo que quepa. Una orden ya registrada conserva los títulos con que
+    se envió (la referencia es la misma); una vetada se recalcula."""
     rules = load_rules()
     for o in orders:
         # Solo las que salieron (o pudieron salir) al bróker conservan sus títulos; una vetada se
@@ -140,10 +145,9 @@ def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent
             o["good_till"] = str(rec.get("good_till", o["good_till"]))
     keep = tax_reserve(state, events, day, tax_cfg)
     avail = min(broker_cash, state.cash) - keep
-    for o in orders:
-        if o["side"] < 0 and (o["ref"] not in sent or o["ref"] in pending):
-            v = o["qty"] * o["limit_eur"]
-            avail += v - cost_of(v, rules)
+    sells_open = any(o["side"] < 0 and (o["ref"] not in sent or o["ref"] in pending)
+                     for o in orders)  # fmt: skip
+    can_wait = sells_open and today is not None and good_till is not None and today < good_till
     for o in orders:
         if o["side"] > 0 and o["ref"] in pending:
             v = o["qty"] * o["limit_eur"]
@@ -152,6 +156,10 @@ def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent
         if o["side"] < 0 or o["ref"] in sent:
             continue
         q, planned = float(o["qty"]), float(o["qty"])
+        if can_wait and q * o["limit_eur"] + cost_of(q * o["limit_eur"], rules) > avail + 1e-9:
+            out.deferred.append(o["ref"])  # espera a que se ejecuten las ventas del plan
+            o["qty"] = 0.0
+            continue
         while q > 0 and q * o["limit_eur"] + cost_of(q * o["limit_eur"], rules) > avail + 1e-9:
             q -= 1
         if q != planned:
@@ -189,7 +197,7 @@ def submit_plan(
     fz = K.freeze_state(conn, account)
     if fz is not None and fz[0] == K.TOTAL:
         return block(f"congelado: {fz[1]}", "urgente", "congelado")
-    if why := K.dead_man(conn, account, now, cfg.dead_man_hours):
+    if why := K.dead_man(conn, account, now, cfg.dead_man_hours, prev_session):
         return block(why, "urgente", "hombre_muerto")
     ps = plan_state(conn, account)
     known = market.sessions(date(1900, 1, 1), prev_session)  # con precio al cierre de ayer
@@ -275,7 +283,7 @@ def submit_plan(
     live = str(day) <= str(good_till)  # todas las del plan comparten plazo
     pending = [r for r in sent if status[r] == "enviada" and r not in filled and live]
     _size_to_limit(orders, status, sent, pending, conn, account, snap.cash, state, events,
-                   prev_session, tax_cfg, out)  # fmt: skip
+                   prev_session, tax_cfg, out, today=day, good_till=good_till)  # fmt: skip
     orders = [o for o in orders if o["qty"] > 0 or o["ref"] in sent]
     # Lo que vio el motor: el plan, si se envía en la sesión siguiente; en un reintento, el libro
     # valorado con los cierres de ayer (los precios del plan ya no son los de hoy).

@@ -154,8 +154,10 @@ def verify(payload: dict[str, Any], rules: Rules) -> Verdict:
         if sym not in rules.instruments:
             reasons.append(f"{tag}: fuera del universo permitido")
             continue
-        if acc.get("kinds", {}).get(sym, "etf") not in ("etf", "etc"):
-            reasons.append(f"{tag}: solo ETF/ETC (el ITF de acciones españolas no está previsto)")
+        kind = acc.get("kinds", {}).get(sym)  # sin tipo declarado, se rechaza (auditoría, M2)
+        if kind not in ("etf", "etc"):
+            reasons.append(f"{tag}: solo ETF/ETC (tipo {kind!r}; el ITF de acciones españolas no "
+                           "está previsto)")  # fmt: skip
         if side not in (1, -1) or qty <= 0 or qty != int(qty):
             reasons.append(f"{tag}: lado {side} o títulos {qty} no válidos (enteros > 0)")
             continue
@@ -217,7 +219,8 @@ def _weights(before: dict[str, float], after: dict[str, float], cash0: float, ca
     - ANTES de cada orden (siempre): no se compra una clase que ya está por encima de su máximo
       (ni España por encima del suyo), no se vende una que ya está por debajo de su mínimo;
     - DESPUÉS del lote: ninguna venta deja su clase por debajo del mínimo (en emergencia, el de
-      emergencia), ni la liquidez por debajo de la mínima; ninguna compra deja su clase por encima
+      emergencia), ni la liquidez por debajo de la mínima (tampoco una compra); ninguna compra deja
+      su clase por encima
       del máximo ni España por encima del suyo, pero solo desde que el patrimonio alcanza la compra
       mínima / tolerancia (≈ 6.667 €). Por debajo, una sola compra entera mueve el peso más que la
       tolerancia y el control posterior vetaba el sistema validado (7 de 43 planes reales); es la
@@ -256,6 +259,12 @@ def _weights(before: dict[str, float], after: dict[str, float], cash0: float, ca
             out.append(f"{o['ref']}: vende {lc}, que ya está en {cur:.3f} (mín {lo} − {tol})")
         if side < 0 and new < lo - tol - 1e-9:
             out.append(f"{o['ref']}: la venta deja {lc} en {new:.3f} (mín {lo} − {tol})")
+        # Liquidez mínima también en las compras (auditoría 2026-12-04, I1), desde el mismo
+        # patrimonio que el resto del control posterior.
+        if (side > 0 and lc != "liquidez" and steady
+                and w1.get("liquidez", 0.0) < rules.min_liquidity - 1e-9):  # fmt: skip
+            out.append(f"{o['ref']}: la compra deja la liquidez en {w1.get('liquidez', 0.0):.3f} "
+                       f"(mín {rules.min_liquidity})")  # fmt: skip
         if side < 0 and lc == "liquidez" and w1.get("liquidez", 0.0) < rules.min_liquidity - 1e-9:
             out.append(f"{o['ref']}: vende liquidez hasta {w1.get('liquidez', 0.0):.3f} "
                        f"(mín {rules.min_liquidity})")  # fmt: skip
@@ -264,9 +273,8 @@ def _weights(before: dict[str, float], after: dict[str, float], cash0: float, ca
 
 def main() -> None:
     payload = json.load(sys.stdin)
-    directory = Path(payload.pop("config_dir")) if "config_dir" in payload else CONFIG
-    try:
-        verdict = verify(payload, load_rules(directory))
+    try:  # siempre la configuración del repositorio, no una que traiga el payload (auditoría, M2)
+        verdict = verify(payload, load_rules(CONFIG))
     except Exception as err:  # cualquier fallo del verificador rechaza el lote
         verdict = Verdict(False, [], [], [f"error del verificador: {type(err).__name__}: {err}"])
     json.dump(asdict(verdict), sys.stdout)

@@ -26,7 +26,8 @@ def payload(orders: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
     cash = 600.0
     inv = sum(q * CLOSES[s][-1][1] for s, q in pos.items())
     base = {"day": DAY, "emergency": False, "plan": {"nav": cash + inv, "cash": cash},
-            "account": {"cash": cash, "positions": pos, "closes": copy.deepcopy(CLOSES)},
+            "account": {"cash": cash, "positions": pos, "closes": copy.deepcopy(CLOSES),
+                        "kinds": dict.fromkeys(CLOSES, "etf")},
             "orders": orders, "sent": []}  # fmt: skip
     return base | kw
 
@@ -159,3 +160,25 @@ def test_sell_cap_and_post_trade_weight_checks() -> None:
     p["plan"]["nav"] += 2000.0
     v = Vf.verify(p, RULES)
     assert not v.ok and any("la compra deja oro" in r for r in v.reasons), v.reasons
+
+
+def test_a_buy_cannot_leave_liquidity_below_its_minimum() -> None:
+    """Auditoría 2026-12-04, I1: 9.200 € sin monetario y 1.200 € de caja; comprar 10 EUNL deja la
+    liquidez en ≈ 2 % (< 5 %). Con monetario suficiente, la misma compra pasa."""
+    p = payload([buy(sym="EUNL.XETRA", qty=10, limit=101.0)])
+    p["account"]["positions"]["XEON.XETRA"] = 0.0
+    p["account"]["cash"] = p["plan"]["cash"] = 1200.0
+    p["plan"]["nav"] = 1200.0 + 2700 + 300 + 3500 + 1500
+    v = Vf.verify(p, RULES)
+    assert not v.ok and any("liquidez en" in r for r in v.reasons), v.reasons
+    p["account"]["positions"]["XEON.XETRA"] = 10.0
+    p["plan"]["nav"] += 1400.0
+    v = Vf.verify(p, RULES)
+    assert v.ok, v.reasons
+
+
+def test_an_instrument_without_a_declared_kind_is_rejected() -> None:
+    p = payload([buy()])
+    del p["account"]["kinds"]["SXRP.XETRA"]
+    v = Vf.verify(p, RULES)
+    assert not v.ok and any("solo ETF/ETC" in r for r in v.reasons), v.reasons

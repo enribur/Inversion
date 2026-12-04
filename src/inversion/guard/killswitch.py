@@ -20,7 +20,7 @@ from __future__ import annotations
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -126,12 +126,25 @@ def frozen(conn: sa.Connection, account: str) -> str | None:
     return None if st is None else st[1]
 
 
-def dead_man(conn: sa.Connection, account: str, now: datetime, hours: float) -> str | None:
+def dead_man(
+    conn: sa.Connection, account: str, now: datetime, hours: float, prev_session: date | None = None
+) -> str | None:
+    """Sin señal de vida reciente del proceso diario. Con `prev_session` (auditoría 2026-12-04,
+    I3): hace falta una señal desde el comienzo de la sesión anterior (el proceso corrió para ella),
+    y el plazo de `hours` se alarga con los días sin sesión entre medias (fin de semana, festivo),
+    para no bloquear cada lunes. Una hora sin zona se toma como UTC."""
     last = conn.execute(sa.select(sa.func.max(guard_event.c.at)).where(
         guard_event.c.account == account, guard_event.c.kind == "vida")).scalar()  # fmt: skip
     if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=now.tzinfo)
-    if last is None or now - last > timedelta(hours=hours):
+        last = last.replace(tzinfo=UTC)
+    allowed = timedelta(hours=hours)
+    if prev_session is not None:
+        gap = (now.astimezone(UTC).date() - prev_session).days - 1
+        allowed += timedelta(days=max(gap, 0))
+        start = datetime(prev_session.year, prev_session.month, prev_session.day, tzinfo=UTC)
+        if last is not None and last < start:
+            return f"hombre muerto: el proceso diario no corrió para la sesión {prev_session}"
+    if last is None or now - last > allowed:
         return f"hombre muerto: sin señal de vida del proceso diario desde {last}"
     return None
 
