@@ -196,11 +196,20 @@ def run_day(
     ctx: Context,
     day: date,
     clock: datetime | None = None,
+    known_by: datetime | None = None,
 ) -> DayOutcome:
     """`clock`: hora real para la señal de vida (en producción, obligatoria: auditoría I3); sin
-    ella, la hora de decisión del día (simulación)."""
+    ella, la hora de decisión del día (simulación).
+
+    `known_by`: hasta cuándo se lee el libro. Por defecto, la hora de decisión del día (el gemelo
+    y la sombra apuntan sus movimientos a esa hora). En la cuenta del bróker el extracto del día
+    llega a la mañana siguiente y se apunta con su hora real de llegada: se lee hasta `known_by`
+    (la hora real de la decisión) y solo lo que tiene fecha valor hasta `day` (nada de la sesión
+    siguiente)."""
     risk = RiskEngine.restore(system, conn, account, ctx.max_age_sessions)
-    events = load(conn, account, decision_as_of(day))
+    events = load(conn, account, known_by or decision_as_of(day))
+    if known_by is not None:
+        events = [e for e in events if e.valid_from <= day]
     dd = real_drawdown(events, ctx, day)
     month = month_key(day)
     if ctx.data_dates is not None:

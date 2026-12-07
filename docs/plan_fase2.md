@@ -479,3 +479,21 @@ no cuenta para el Deflated Sharpe.
   - en marcha desde el 2026-12-04 en la cuenta sombra (primer día: aportación de 100 €, escalón 0, plan sin
     órdenes por debajo de la orden mínima). Pendiente del titular: SMTP, healthchecks.io y disco externo en `.env`.
   - **Puerta del 2.6:** dos semanas sin intervención en paper, con la cuenta de IBKR.
+- **2.5, extracto Flex e importación diaria sin cuenta** (aprobado por el titular el 2026-12-07):
+  - `broker/flex.py`: descarga por Flex Web Service (token en `.env`, nunca en errores), archivo del XML por sesión
+    (permisos 600, fuera de git), lectura estricta (una cuenta paper, formato de fechas acordado, niveles de detalle
+    esperados; lo que no entiende lo rechaza) y paso al libro: ejecuciones agregadas por referencia de bróker (la
+    misma función que las de la API), aportaciones, dividendos netos de su retención y comisiones; retiradas,
+    intereses, otra divisa y operaciones ajenas → abstención y aviso para revisión manual;
+  - `IbkrBroker.statement` concilia con el extracto archivado; `runtime/ibkr_paper.py`: mañana (Flex → libro con la
+    hora REAL de llegada → decisión) y envío por IB Gateway; `run_day` y `submit_plan` aceptan `known_by` (leer el
+    libro hasta la hora real de la decisión, solo con fecha valor hasta la sesión decidida); por defecto, sin
+    cambios para el gemelo y la sombra;
+  - Dagster: `ibkr_manana` (cada media hora 07:00-10:30, porque IBKR genera el extracto de madrugada; alerta solo
+    en el último intento) e `ibkr_envio` (11:00), en pausa hasta que exista el token Flex; Docker llega a IB
+    Gateway por `host.docker.internal` (solo la propia máquina);
+  - tests con extractos sintéticos y un IBKR falso que ejecuta LOC al cierre y entrega el extracto cada noche:
+    durante 130 sesiones el libro cuadra al céntimo con el bróker, nada se congela y repetir un momento no
+    duplica nada. **Salvedad:** construido con la documentación pública de IBKR; el primer extracto real lo valida.
+  - sensor de fallos de Dagster verificado con una ejecución lanzada por el daemon (alerta urgente creada); arreglo:
+    con `INVERSION_BACKUP_DIR` vacío la copia buscaba la marca en la carpeta actual (ahora se abstiene).

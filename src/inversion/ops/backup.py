@@ -49,9 +49,13 @@ class BackupResult:
 
 
 def target(root: str | Path | None = None) -> Path:
-    base = Path(root if root is not None else os.environ.get("INVERSION_BACKUP_DIR", ""))
-    if not str(base) or not (base / MARKER).is_file():
-        raise TargetMissing(f"sin disco de copias: falta {MARKER} en {base or '(sin definir)'}")
+    raw = str(root) if root is not None else os.environ.get("INVERSION_BACKUP_DIR", "")
+    # Path("") es «.»: sin este control, una variable vacía buscaría la marca en la carpeta actual.
+    if not raw.strip():
+        raise TargetMissing("sin disco de copias: INVERSION_BACKUP_DIR sin definir")
+    base = Path(raw)
+    if not base.is_absolute() or not (base / MARKER).is_file():
+        raise TargetMissing(f"sin disco de copias: falta {MARKER} en {base}")
     return base
 
 

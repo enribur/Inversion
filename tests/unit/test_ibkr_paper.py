@@ -1,0 +1,269 @@
+"""Ciclo diario con la cuenta paper de IBKR (hito 2.5-2.6), de extremo a extremo, contra un IBKR
+FALSO: un mercado que ejecuta las órdenes LOC al cierre y entrega cada noche el extracto Flex.
+
+Lo que se comprueba es la fontanería real: extracto → libro (con la hora real de llegada) →
+decisión → conciliación con el extracto → verificador → envío por el adaptador → ejecución →
+extracto siguiente. Durante meses, con aportaciones, el libro cuadra al céntimo con el bróker cada
+día, nada se congela y repetir un momento no duplica nada. Mercado sintético
+(test_orders_runtime._market); conId = instrument_id e ISIN sintéticos de `etf()`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace as NS
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pytest
+import sqlalchemy as sa
+from test_ibkr_flex import cash_tx, statement_xml, trade
+from test_orders_runtime import IDS, _market
+from test_shadow import TABLES
+
+import inversion.runtime.ibkr_paper as IB
+from inversion.backtest.config import load_costs, load_tax
+from inversion.backtest.engine import first_session_of_month
+from inversion.backtest.synthetic import pit_reader
+from inversion.broker.flex import FlexArchive, parse
+from inversion.calendar.exchanges import is_session
+from inversion.db.schema import alert, guard_event, portfolio_event, risk_decision
+from inversion.guard import killswitch as K
+from inversion.guard.killswitch import load_guard_config
+from inversion.portfolio.ledger import load, replay
+from inversion.risk.risk_engine import month_key
+from inversion.risk.system import load_system
+from inversion.runtime.daily import Context
+from inversion.runtime.submit import SubmitOutcome
+
+SYS = load_system()
+MAD = ZoneInfo("Europe/Madrid")
+SYM = {SYS.instruments[c]: iid for c, iid in IDS.items()}  # símbolo → conId (= instrument_id)
+TICKS = [NS(lowEdge=0.0, increment=0.01)]
+FEE = 1.25
+
+
+@dataclass
+class FakeExchange:
+    """La cuenta paper: caja, posiciones, órdenes del día y el extracto de cada cierre."""
+
+    market: Any
+    cash: float = 0.0
+    pos: dict[int, float] = field(default_factory=dict)
+    placed: list[tuple[date, Any, Any]] = field(default_factory=list)
+    today: date | None = None
+    trades: list[str] = field(default_factory=list)
+    txs: list[str] = field(default_factory=list)
+    eod: dict[date, bytes] = field(default_factory=dict)
+    seq: int = 0
+
+    def open(self, day: date, deposit: float = 0.0) -> None:
+        self.today, self.trades, self.txs = day, [], []
+        if deposit:
+            self.seq += 1
+            self.cash += deposit
+            self.txs.append(cash_tx(f"D{self.seq}", "Deposits/Withdrawals", deposit,
+                                    day.strftime("%Y%m%d")))  # fmt: skip
+
+    def close(self) -> None:
+        day = self.today
+        assert day is not None
+        for d, contract, order in self.placed:
+            if d != day or order.orderType != "LOC":
+                continue
+            con, qty, side = contract.conId, float(order.totalQuantity), order.action
+            px = round(self.market.bars[con][day].close, 2)
+            value = round(qty * px, 2)
+            if side == "BUY" and px <= order.lmtPrice and self.cash >= value + FEE:
+                self.cash, self.pos[con] = self.cash - value - FEE, self.pos.get(con, 0) + qty
+            elif side == "SELL" and px >= order.lmtPrice and self.pos.get(con, 0) >= qty:
+                self.cash, self.pos[con] = self.cash + value - FEE, self.pos[con] - qty
+            else:
+                continue
+            self.seq += 1
+            self.trades.append(
+                trade(
+                    order.orderRef,
+                    con,
+                    side,
+                    qty,
+                    px,
+                    FEE,
+                    day.strftime("%Y%m%d") + ";113500",
+                    f"E{self.seq}",
+                )
+            )
+        self.eod[day] = statement_xml(day, {c: q for c, q in self.pos.items() if q},
+                                      {"EUR": round(self.cash, 2)}, self.trades, self.txs,
+                                      generated=day.strftime("%Y%m%d") + ";230000")  # fmt: skip
+
+
+@dataclass
+class FakeIB:
+    ex: FakeExchange
+    disconnected: int = 0
+
+    def isConnected(self) -> bool:
+        return True
+
+    def managedAccounts(self) -> list[str]:
+        return ["DU0000001"]
+
+    def _c(self, con: int) -> Any:
+        return NS(conId=con, exchange="IBIS", currency="EUR")
+
+    def positions(self, account: str = "") -> list[Any]:
+        return [NS(contract=self._c(c), position=q) for c, q in self.ex.pos.items() if q]
+
+    def accountValues(self, account: str = "") -> list[Any]:
+        return [NS(tag="CashBalance", value=str(round(self.ex.cash, 2)), currency="EUR")]
+
+    def qualifyContracts(self, *contracts: Any) -> list[Any]:
+        sym = next(s for s in SYM if s.rpartition(".")[0] == contracts[0].symbol)
+        return [self._c(SYM[sym])]
+
+    def reqContractDetails(self, contract: Any) -> list[Any]:
+        return [NS(marketRuleIds="1", validExchanges="IBIS")]
+
+    def reqMarketRule(self, marketRuleId: int) -> Any:
+        return TICKS
+
+    def placeOrder(self, contract: Any, order: Any) -> Any:
+        assert self.ex.today is not None
+        self.ex.placed.append((self.ex.today, contract, order))
+        order.permId = 7000 + len(self.ex.placed)
+        return NS(order=order, orderStatus=NS(status="PreSubmitted", filled=0), log=[])
+
+    def trades(self) -> list[Any]:
+        return [NS(order=o, orderStatus=NS(status="Submitted", filled=0))
+                for _, _, o in self.ex.placed]  # fmt: skip
+
+    def reqCompletedOrders(self, apiOnly: bool) -> list[Any]:
+        return []
+
+    def sleep(self, secs: float) -> None:
+        return None
+
+    def disconnect(self) -> None:
+        self.disconnected += 1
+
+
+def _db() -> sa.Engine:
+    eng = sa.create_engine("sqlite://")
+    for t in TABLES:
+        t.create(eng)
+    return eng
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    market, rets = _market()
+    days = [d for d in sorted(rets) if is_session(d)][:130]
+    tables = {month_key(d): np.zeros(len(SYS.steps)) for d in days}
+    ctx = Context(market, pit_reader(market), IDS, load_costs(), load_tax(), tables,
+                  guard=load_guard_config())  # fmt: skip
+    monkeypatch.setattr(IB, "build_context", lambda engine, today, now=None: (SYS, ctx))
+    return market, days, ctx, FlexArchive(tmp_path / "flex")
+
+
+def _run(db: sa.Engine, ex: FakeExchange, days: list[date], arch: FlexArchive,
+         repeat: int = 1) -> list[Any]:  # fmt: skip
+    ib, outs, prev = FakeIB(ex), list[Any](), None
+    for d in days:
+        first = prev is None
+        ex.open(d, (100.0 if first else 250.0) if first_session_of_month(d, prev) else 0.0)
+        if prev is not None:
+            statement = ex.eod[prev]
+            for _ in range(repeat):
+                outs.append(IB.morning(db, datetime.combine(d, time(7, 30), MAD),
+                                       fetch=partial(bytes, statement), archive=arch))  # fmt: skip
+                outs.append(IB.submit_window(db, datetime.combine(d, time(11, 0), MAD),
+                                             client=ib, archive=arch))  # fmt: skip
+        ex.close()
+        prev = d
+    return outs
+
+
+def test_the_ibkr_cycle_trades_and_the_ledger_matches_the_broker_every_day(world: Any) -> None:
+    market, days, ctx, arch = world
+    db, ex = _db(), FakeExchange(market)
+    outs = _run(db, ex, days, arch)
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+        assert not frozen, frozen
+        alerts = conn.execute(sa.select(alert.c.kind, alert.c.message)).all()
+        assert not alerts, alerts
+        events = load(conn, IB.ACCOUNT, datetime.combine(days[-1], time(23, 59), MAD))
+    buys = [e for e in events if e.kind.value == "compra"]
+    assert len(buys) >= 3  # aportaciones acumuladas hasta la orden mínima, y ejecutadas
+    assert all("@" in e.ref and e.note and e.note.startswith("IBKR") for e in buys)
+    # El libro (solo con lo que trajo el extracto) es la cuenta del bróker al penúltimo cierre.
+    state = replay([e for e in events if e.valid_from <= days[-2]], ctx.tax_cfg)
+    last = parse(ex.eod[days[-2]])
+    assert {p.con_id: p.qty for p in last.positions} == state.positions()
+    assert round(state.cash, 2) == last.cash["EUR"]
+    sub = [o for o in outs if isinstance(o, SubmitOutcome)]
+    assert sum(len(o.sent) for o in sub) >= len(buys)
+    assert not [o for o in sub if o.blocked == "reconciliación fallida"]
+
+
+def test_repeating_each_moment_duplicates_nothing(world: Any) -> None:
+    market, days, _ctx, arch = world
+    once, twice = _db(), _db()
+    _run(once, FakeExchange(market), days[:70], arch)
+    outs = _run(twice, FakeExchange(market), days[:70], FlexArchive(arch.root.parent / "b"),
+                repeat=2)  # fmt: skip
+    assert any(isinstance(o, IB.Waiting) and "ya importado" in o.reason for o in outs)
+    with once.connect() as a, twice.connect() as b:
+        for t in (portfolio_event, risk_decision):
+            n = a.execute(sa.select(sa.func.count()).select_from(t)).scalar()
+            m = b.execute(sa.select(sa.func.count()).select_from(t)).scalar()
+            assert n == m, t.name
+
+
+def test_a_late_statement_waits_and_only_the_last_try_alerts(world: Any) -> None:
+    market, days, _ctx, arch = world
+    db, ex = _db(), FakeExchange(market)
+    ex.open(days[0], 100.0)
+    ex.close()
+    ex.open(days[1])
+    ex.close()
+    now = datetime.combine(days[2], time(7, 30), MAD)
+    stale = IB.morning(db, now, fetch=lambda: ex.eod[days[0]], archive=arch)  # aún el de antes
+    assert isinstance(stale, IB.Waiting) and "no del" in stale.reason
+    with db.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(alert)).scalar() == 0
+    IB.morning(db, now, fetch=lambda: ex.eod[days[0]], archive=arch, last_try=True)
+    with db.connect() as conn:
+        assert conn.execute(sa.select(alert.c.kind)).scalars().all() == ["flex"]
+        assert conn.execute(sa.select(sa.func.count()).select_from(risk_decision)).scalar() == 0
+
+
+def test_without_a_statement_the_submission_abstains(world: Any) -> None:
+    market, days, _ctx, arch = world
+    db, ex = _db(), FakeExchange(market)
+    ex.open(days[0], 100.0)
+    ex.close()
+    ex.open(days[1])
+    out = IB.submit_window(db, datetime.combine(days[1], time(11, 0), MAD), client=FakeIB(ex),
+                           archive=arch)  # fmt: skip
+    assert isinstance(out, SubmitOutcome) and not out.sent
+
+
+def test_a_foreign_trade_in_the_statement_freezes_nothing_but_is_not_booked(world: Any) -> None:
+    market, days, _ctx, arch = world
+    db, ex = _db(), FakeExchange(market)
+    ex.open(days[0], 100.0)
+    ex.trades.append(trade("manual", 1, "BUY", 1, 10.0, 1.0, "20270104;113500", "X1"))
+    ex.close()
+    out = IB.morning(db, datetime.combine(days[1], time(7, 30), MAD),
+                     fetch=lambda: ex.eod[days[0]], archive=arch)  # fmt: skip
+    assert isinstance(out, IB.Waiting) and "revisión manual" in out.reason
+    with db.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(portfolio_event)).scalar() == 0
+        assert conn.execute(sa.select(alert.c.kind)).scalars().all() == ["flex"]

@@ -7,13 +7,14 @@
   ni se intenta saltar la autenticación: la sesión la inicia el titular en IB Gateway.
 - Las ejecuciones entran en el libro con `ref` = `orderRef` (contrato con el envío: el envío
   reconoce la orden por `ledger.order_ref_of`); las parciales de una misma subasta se agregan.
-- El extracto de cierre (Flex) está pendiente: `statement` se abstiene hasta implementarlo.
+- El extracto de cierre es el Flex archivado por la importación de la mañana (`broker.flex`).
 
 `IbClient` es la parte de `ib_async.IB` que se usa: los tests la sustituyen por un IBKR falso.
 """
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ from inversion.portfolio.ledger import Event, Kind
 from inversion.runtime.submit import Ack, BrokerDown, BrokerSnapshot
 
 MARKET_TZ = ZoneInfo("Europe/Madrid")  # XETRA y Madrid: la fecha de la sesión
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 DEAD = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
 
 
@@ -47,9 +49,12 @@ class IbkrConfig:
 
 def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
     raw = yaml.safe_load((path or config_dir() / "ibkr.yaml").read_text(encoding="utf-8"))
-    if raw["host"] not in ("127.0.0.1", "localhost", "::1"):
+    # Dentro de Docker, IB Gateway del Mac es `host.docker.internal` (IBKR_HOST en el compose):
+    # sigue siendo la propia máquina; cualquier otro anfitrión se rechaza.
+    host = os.environ.get("IBKR_HOST") or str(raw["host"])
+    if host not in LOCAL_HOSTS:
         raise ValueError("IBKR: solo se admite la API local")
-    return IbkrConfig(str(raw["host"]), int(raw["port"]), int(raw["client_id"]),
+    return IbkrConfig(host, int(raw["port"]), int(raw["client_id"]),
                       float(raw["timeout_s"]), float(raw["espera_estado_s"]),
                       tuple(str(p) for p in raw["cuentas_permitidas"]), str(raw["divisa"]),
                       {str(k): str(v) for k, v in raw["bolsas"].items()})  # fmt: skip
@@ -98,6 +103,7 @@ class IbkrBroker:
     _contracts: dict[str, Any] = field(default_factory=dict)
     _ticks: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     _account: str | None = None
+    archive: Any = None  # FlexArchive; por defecto, el de INVERSION_DATA_DIR
 
     # --- sesión -------------------------------------------------------------------------------
     def _ready(self) -> str:
@@ -161,8 +167,17 @@ class IbkrBroker:
         return BrokerSnapshot(pos, cash[self.cfg.currency])
 
     def statement(self, day: date) -> BrokerSnapshot:
-        raise BrokerDown("extracto Flex de IBKR pendiente (2.5, con la cuenta): sin conciliación "
-                         "no se envía")  # fmt: skip
+        """El extracto Flex de `day`, archivado por la importación de la mañana (no se vuelve a
+        pedir): la conciliación compara el libro y el bróker con la misma hora de corte."""
+        from inversion.broker.flex import default_archive, snapshot
+
+        acct = self._ready()
+        archive = self.archive if self.archive is not None else default_archive()
+        st = archive.load(day, self.cfg.allowed_prefixes)
+        if st.account != acct:
+            raise BrokerDown("el extracto Flex es de otra cuenta que la de IB Gateway")
+        by_con = {self._contract(s).conId: s for s in self.symbols}
+        return snapshot(st, day, lambda c: by_con.get(c, f"IB:{c}"), self.cfg.currency)
 
     def find(self, order_ref: str) -> Ack | None:
         self._ready()
@@ -204,36 +219,53 @@ class IbkrBroker:
         return Ack("enviada", bid, f"LOC límite {limit}")
 
 
-def fills_to_events(fills: Iterable[Any], account: str, iid_of: Mapping[int, int],
+@dataclass(frozen=True)
+class Fill:
+    """Una ejecución, venga de la API (`reqExecutions`) o del extracto Flex: la misma forma para
+    que las dos fuentes entren en el libro igual. `commission` en positivo."""
+
+    exec_id: str
+    order_ref: str
+    con_id: int
+    side: int  # +1 compra, -1 venta
+    shares: float
+    price: float
+    commission: float
+    currency: str
+    commission_currency: str
+    at: datetime
+    isin: str = ""
+
+
+def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, int],
                     known_at: datetime, currency: str = "EUR") -> list[Event]:  # fmt: skip
-    """Ejecuciones de IBKR → movimientos del libro: una por `orderRef` (subasta de un día), con las
-    parciales agregadas, títulos, importe neto y comisión reales. `iid_of`: conId → instrument_id.
-    Una ejecución sin `orderRef` del sistema, de un contrato ajeno o en otra divisa se rechaza (la
-    conciliación no debe tapar nada)."""
-    groups: dict[str, list[Any]] = defaultdict(list)
+    """Ejecuciones → movimientos del libro: uno por referencia de bróker (subasta de un día), con
+    las parciales agregadas, títulos, importe neto y comisión reales. `iid_of`: conId →
+    instrument_id. Una ejecución sin referencia del sistema, de un contrato ajeno o en otra divisa
+    se rechaza (la conciliación no debe tapar nada)."""
+    groups: dict[str, list[Fill]] = defaultdict(list)
     for f in fills:
-        ref = str(f.execution.orderRef or "")
-        if "@" not in ref:
-            raise ValueError(f"ejecución {f.execution.execId} sin referencia del sistema")
-        groups[ref].append(f)
+        if "@" not in f.order_ref:
+            raise ValueError(f"ejecución {f.exec_id} sin referencia del sistema")
+        groups[f.order_ref].append(f)
     out = []
     for ref, fs in sorted(groups.items()):
-        sides = {f.execution.side for f in fs}
-        cons = {f.contract.conId for f in fs}
+        sides = {f.side for f in fs}
+        cons = {f.con_id for f in fs}
         if len(sides) != 1 or len(cons) != 1:
             raise ValueError(f"{ref}: ejecuciones incoherentes")
         con = cons.pop()
         if con not in iid_of:
             raise ValueError(f"{ref}: contrato {con} ajeno al sistema")
-        if any(f.contract.currency != currency or
-               (f.commissionReport.currency or currency) != currency for f in fs):  # fmt: skip
+        if any(f.currency != currency or (f.commission_currency or currency) != currency
+               for f in fs):  # fmt: skip
             raise ValueError(f"{ref}: ejecución o comisión fuera de {currency}")
-        qty = sum(float(f.execution.shares) for f in fs)
-        gross = sum(float(f.execution.shares) * float(f.execution.price) for f in fs)
-        fee = sum(float(f.commissionReport.commission or 0.0) for f in fs)
-        at = max(f.execution.time for f in fs)
-        at = at if at.tzinfo else at.replace(tzinfo=UTC)
-        buy = sides.pop() == "BOT"
+        qty = sum(f.shares for f in fs)
+        gross = sum(f.shares * f.price for f in fs)
+        fee = sum(f.commission for f in fs)
+        at = max(f.at for f in fs)
+        at = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC)  # se guarda en UTC
+        buy = sides.pop() > 0
         out.append(
             Event(
                 account,
@@ -246,10 +278,22 @@ def fills_to_events(fills: Iterable[Any], account: str, iid_of: Mapping[int, int
                 qty,
                 fee_eur=round(fee, 2),
                 executed_at=at,
-                note="IBKR " + ",".join(sorted(str(f.execution.execId) for f in fs)),
+                note="IBKR " + ",".join(sorted(f.exec_id for f in fs)),
             )
         )
     return out
+
+
+def fills_to_events(fills: Iterable[Any], account: str, iid_of: Mapping[int, int],
+                    known_at: datetime, currency: str = "EUR") -> list[Event]:  # fmt: skip
+    """Ejecuciones de la API de IBKR (`ib_async` Fill) → movimientos del libro."""
+    return aggregate_fills(
+        [Fill(str(f.execution.execId), str(f.execution.orderRef or ""), int(f.contract.conId),
+              1 if f.execution.side == "BOT" else -1, float(f.execution.shares),
+              float(f.execution.price), abs(float(f.commissionReport.commission or 0.0)),
+              str(f.contract.currency), str(f.commissionReport.currency or ""),
+              f.execution.time) for f in fills],
+        account, iid_of, known_at, currency)  # fmt: skip
 
 
 def connect(cfg: IbkrConfig, readonly: bool = False) -> Any:

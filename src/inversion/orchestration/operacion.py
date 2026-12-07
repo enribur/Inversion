@@ -3,6 +3,8 @@
 - sombra_manana (07:30 L-V): cierra la sesión anterior (ejecuciones, aportaciones) y decide el
   plan; señal de vida.
 - sombra_envio (11:00 L-V): envía el plan por el circuito real (antes de la subasta de cierre).
+- ibkr_manana (cada media hora de 07:00 a 10:30 L-V) e ibkr_envio (11:00 L-V): lo mismo con la
+  cuenta paper de IBKR (extracto Flex e IB Gateway); en pausa hasta que el titular configure Flex.
 - avisos_urgentes (cada 10 min): email de las alertas urgentes nuevas.
 - resumen_diario (21:00 L-V) y resumen_mensual (día 1, 08:00): emails.
 - copia_seguridad (03:30): base de datos, raw y MLflow al disco externo.
@@ -23,6 +25,7 @@ from inversion.guard import killswitch as K
 from inversion.ops import heartbeat as H
 from inversion.ops import notify as N
 from inversion.ops.backup import backup, restore_test
+from inversion.runtime import ibkr_paper as IB
 from inversion.runtime import shadow as SH
 
 TZ = "Europe/Madrid"
@@ -45,6 +48,20 @@ def op_sombra_manana(context: dg.OpExecutionContext) -> None:
 def op_sombra_envio(context: dg.OpExecutionContext) -> None:
     out = SH.submit_window(_engine(context), datetime.now(UTC))
     context.log.info(f"envío: {out}")
+
+
+@dg.op
+def op_ibkr_manana(context: dg.OpExecutionContext) -> None:
+    now = datetime.now(UTC)
+    local = now.astimezone(N.MAD)
+    out = IB.morning(_engine(context), now, last_try=(local.hour, local.minute) >= (10, 30))
+    context.log.info(f"IBKR mañana: {out}")
+
+
+@dg.op
+def op_ibkr_envio(context: dg.OpExecutionContext) -> None:
+    out = IB.submit_window(_engine(context), datetime.now(UTC))
+    context.log.info(f"IBKR envío: {out}")
 
 
 @dg.op
@@ -88,6 +105,9 @@ def op_prueba_restauracion(context: dg.OpExecutionContext) -> None:
 JOBS = {
     "sombra_manana": (op_sombra_manana, "30 7 * * 1-5"),
     "sombra_envio": (op_sombra_envio, "0 11 * * 1-5"),
+    # IBKR genera el extracto Flex de madrugada: se intenta cada media hora hasta las 10:30.
+    "ibkr_manana": (op_ibkr_manana, "*/30 7-10 * * 1-5"),
+    "ibkr_envio": (op_ibkr_envio, "0 11 * * 1-5"),
     "avisos_urgentes": (op_avisos_urgentes, "*/10 * * * *"),
     "resumen_diario": (op_resumen_diario, "0 21 * * 1-5"),
     "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),
@@ -110,6 +130,7 @@ def build_jobs() -> list[dg.JobDefinition]:
 
 MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual")
 BACKUP = ("copia_seguridad", "prueba_restauracion")
+IBKR = ("ibkr_manana", "ibkr_envio")
 
 
 def paused() -> set[str]:
@@ -122,6 +143,8 @@ def paused() -> set[str]:
         out |= set(MAIL)
     if not os.environ.get("INVERSION_BACKUP_DIR"):
         out |= set(BACKUP)
+    if not (os.environ.get("IBKR_FLEX_TOKEN") and os.environ.get("IBKR_FLEX_QUERY")):
+        out |= set(IBKR)
     return out
 
 

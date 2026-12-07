@@ -19,15 +19,47 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
    - Read-Only API: actívalo para la primera comprobación; desactívalo después solo si el titular
      autoriza la semana de órdenes de prueba en paper;
    - Master API client ID: vacío.
-5. Avisa a Claude: ejecutará `uv run python scripts/ibkr_comprobar.py`, que **no envía nada** y
+5. **Reinicio diario de IB Gateway:** Configure → Settings → Lock and Exit → «Auto restart» a una
+   hora fuera de mercado (p. ej., 05:00). Así la sesión dura la semana sin volver a meter el 2FA
+   cada día (IBKR pide confirmarlo de nuevo una vez por semana, normalmente el domingo).
+6. **Extracto Flex** (Portal del cliente con el usuario **paper** → Rendimiento e informes → Flex
+   Queries):
+   - crea una **Activity Flex Query** con estas secciones y opciones:
+     - Open Positions: nivel **Summary**;
+     - Trades: nivel **Execution** (campos por defecto, incluido Order Reference e ISIN);
+     - Cash Report;
+     - Cash Transactions (con ISIN y Action ID);
+   - Format **XML**; Period **Last Business Day**; Date Format **yyyyMMdd**; Time Format
+     **HHmmss**; Date/Time Separator **; (semicolon)**; incluir los encabezados por defecto;
+   - anota el **Query ID**;
+   - en «Flex Web Service Configuration» activa el servicio y genera un **token** (caduca: pon
+     la duración máxima y apunta cuándo caduca).
+7. Pon en `.env` (nunca en el chat):
+   ```
+   IBKR_FLEX_TOKEN=<token>
+   IBKR_FLEX_QUERY=<query id>
+   ```
+   y reinicia Dagster: `docker compose up -d dagster-webserver dagster-daemon`. Los horarios
+   `ibkr_manana` e `ibkr_envio` salen de la pausa solos.
+8. Avisa a Claude: ejecutará `uv run python scripts/ibkr_comprobar.py`, que **no envía nada** y
    comprueba la cuenta paper, los contratos de los cinco ETF, que XETRA y Madrid admiten la subasta
    de cierre con límite (LOC) y las tablas de ticks.
 
 ## Qué hace el sistema y qué no
 
-- Solo se conecta a `127.0.0.1:4002` (`config/ibkr.yaml`); cualquier cuenta que no sea paper → se
-  abstiene. La cuenta real está prohibida hasta la Fase 5.
+- Solo se conecta a la propia máquina, puerto 4002 (`config/ibkr.yaml`; desde Docker,
+  `host.docker.internal`, que también es el Mac); cualquier cuenta que no sea paper → se abstiene.
+  La cuenta real está prohibida hasta la Fase 5. Si IB Gateway rechaza la conexión desde Docker
+  con «localhost only» activado, se revisa entonces (no se abre la API a la red).
+- Cada mañana (07:00-10:30, cada media hora hasta que IBKR tenga el extracto) descarga el Flex de
+  la sesión anterior, lo archiva en `INVERSION_DATA_DIR/raw/ibkr_flex/` (permisos 600, fuera de
+  git), apunta en el libro ejecuciones, aportaciones, dividendos y comisiones con la hora real de
+  llegada y decide. A las 11:00 concilia el libro con ese extracto al céntimo y, si cuadra, envía.
+- Lo que no sabe apuntar (retiradas, intereses, otra divisa, operaciones manuales o de otros
+  contratos) no lo supone: avisa y espera la revisión del titular. Un split hace que la
+  conciliación no cuadre y congela el envío hasta revisarlo.
 - Si IB Gateway está cerrado o la sesión no está confirmada: se abstiene y avisa; no reintenta en bucle
   ni intenta iniciar sesión.
-- Pendiente con la cuenta: extracto Flex (conciliación al céntimo), importación diaria de ejecuciones y
-  la semana de órdenes de prueba (puerta del 2.5).
+- **Construido sin la cuenta** (2026-12-07), con extractos sintéticos según la documentación de
+  IBKR: el primer extracto real valida el lector (o se corrige) antes de la semana de órdenes de
+  prueba en paper, que es la puerta del 2.5.

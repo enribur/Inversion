@@ -11,7 +11,8 @@ from inversion.orchestration import operacion as OP
 
 
 def _status(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> dict[str, Any]:
-    for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_TO", "INVERSION_BACKUP_DIR"):
+    for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_TO", "INVERSION_BACKUP_DIR",
+              "IBKR_FLEX_TOKEN", "IBKR_FLEX_QUERY"):  # fmt: skip
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
@@ -30,14 +31,15 @@ def test_every_job_has_a_madrid_schedule() -> None:
     )
 
 
-def test_mail_and_backup_schedules_wait_for_their_configuration(
+def test_mail_backup_and_ibkr_schedules_wait_for_their_configuration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     off = _status(monkeypatch, {})
     stopped = {n for n, st in off.items() if st == dg.DefaultScheduleStatus.STOPPED}
-    assert stopped == {f"{n}_horario" for n in (*OP.MAIL, *OP.BACKUP)}
+    assert stopped == {f"{n}_horario" for n in (*OP.MAIL, *OP.BACKUP, *OP.IBKR)}
     on = _status(monkeypatch, {"SMTP_HOST": "h", "SMTP_USER": "u", "SMTP_PASSWORD": "p",
-                               "ALERT_TO": "t", "INVERSION_BACKUP_DIR": "/backup"})  # fmt: skip
+                               "ALERT_TO": "t", "INVERSION_BACKUP_DIR": "/backup",
+                               "IBKR_FLEX_TOKEN": "x", "IBKR_FLEX_QUERY": "1"})  # fmt: skip
     assert all(st == dg.DefaultScheduleStatus.RUNNING for st in on.values())
 
 
@@ -49,3 +51,9 @@ def test_the_morning_job_runs_the_shadow_cycle_and_pings(monkeypatch: pytest.Mon
     job = {j.name: j for j in OP.build_jobs()}["sombra_manana"]
     assert job.execute_in_process().success
     assert calls == ["mañana", "ping:ok"]
+
+
+def test_the_ibkr_morning_alerts_only_on_its_last_try() -> None:
+    by = {s.name: s.cron_schedule for s in OP.build_schedules(OP.build_jobs())}
+    assert by["ibkr_manana_horario"] == "*/30 7-10 * * 1-5"  # último intento: 10:30
+    assert by["ibkr_envio_horario"] == "0 11 * * 1-5"

@@ -150,6 +150,17 @@ def _ledger_db() -> sa.Engine:
 URL = "postgresql+psycopg://inversion:secreto@localhost:5432/inversion"
 
 
+def test_an_empty_or_relative_backup_dir_is_no_disk(monkeypatch: pytest.MonkeyPatch,
+                                                    tmp_path: Path) -> None:  # fmt: skip
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / B.MARKER).write_text("")  # una marca en la carpeta actual no vale
+    monkeypatch.setenv("INVERSION_BACKUP_DIR", "")
+    with pytest.raises(B.TargetMissing, match="sin definir"):
+        B.target()
+    with pytest.raises(B.TargetMissing):
+        B.target(".")
+
+
 def test_no_marker_no_backup(tmp_path: Path) -> None:
     with pytest.raises(B.TargetMissing):
         B.backup(_ledger_db(), URL, date(2027, 3, 2), [], root=tmp_path, run=_fake_pg([]))

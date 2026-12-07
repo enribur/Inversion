@@ -186,6 +186,7 @@ def submit_plan(
     separate_process: bool = True,
     *,
     durable: Callable[[], None],
+    known_by: datetime | None = None,
 ) -> SubmitOutcome:
     """`durable`: hace duradero lo registrado hasta ese momento (en producción, `conn.commit` con
     una conexión sin `begin()` exterior); en la simulación del gemelo, una función vacía."""
@@ -219,7 +220,11 @@ def submit_plan(
     except BrokerDown as err:
         return block(f"bróker caído: {err}; reintento en la siguiente ventana", "urgente",
                      "broker_caido")  # fmt: skip
-    events = load(conn, account, decision_as_of(prev_session))  # libro al cierre de ayer
+    # Libro al cierre de ayer: lo apuntado hasta la hora de decisión (gemelo y sombra) o, en la
+    # cuenta del bróker, lo llegado hasta ahora con fecha valor hasta ayer (`known_by`, run_day).
+    events = load(conn, account, known_by or decision_as_of(prev_session))
+    if known_by is not None:
+        events = [e for e in events if e.valid_from <= prev_session]
     state = replay(events, tax_cfg)
     ledger_pos = {symbol[i]: q for i, q in state.positions().items()}
     diffs = K.reconcile(ledger_pos, state.cash, eod.positions, eod.cash, cfg)

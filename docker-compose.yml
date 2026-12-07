@@ -59,11 +59,19 @@ services:
       # Ruta del Mac (p. ej. /Volumes/<disco>/inversion-copias): /Volumes se monta con la misma ruta,
       # así que vale igual dentro y fuera. Con el disco desconectado, falta la marca y se avisa.
       INVERSION_BACKUP_DIR: ${INVERSION_BACKUP_DIR:-}
+      # IBKR paper (2.5): IB Gateway corre en el Mac; desde el contenedor es host.docker.internal
+      # (la propia máquina). El token Flex lo pone el titular en .env; sin él, los horarios de
+      # IBKR quedan en pausa.
+      IBKR_HOST: host.docker.internal
+      IBKR_FLEX_TOKEN: ${IBKR_FLEX_TOKEN:-}
+      IBKR_FLEX_QUERY: ${IBKR_FLEX_QUERY:-}
     volumes:
       - ./config:/app/config:ro
       - ${INVERSION_DATA_DIR:-./data}/raw:/data/raw
       - ${INVERSION_DATA_DIR:-./data}/mlflow:/data/mlflow:ro
       - /Volumes:/Volumes
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3000:3000"   # solo accesible desde la propia máquina
     depends_on:
