@@ -1,7 +1,12 @@
 """Carga del `Market` desde PostgreSQL (hito 0.6).
 
 Toma la ÚLTIMA versión de cada dato (para ejecutar y valorar) y excluye las sesiones bloqueadas
-por los controles de calidad. Las decisiones no usan esto: usan `SqlPitReader` con su fecha.
+por los controles de calidad. Las estrategias del motor deciden con `SqlPitReader` y su fecha, pero
+el runtime (y con él el gemelo y la puerta del 2.7) también lee de aquí la fecha del último precio,
+los cierres de los guardarraíles y los precios del plan. En producción coincide con lo conocido
+(se carga cada día); en el backtest no: medido el 2026-12-08, 7 de ~23.000 cierres de los ETF del
+sistema se revisaron después de la decisión (auditoría 2026-12-08, D1; test en
+tests/lookahead/test_decision_inputs.py). Los bloqueos de calidad no tienen `known_at` (D4).
 El tipo de instrumento (acción o ETF) sale de `instrument.instrument_type`.
 """
 

@@ -20,6 +20,7 @@ import polars as pl
 from inversion.core.timeutil import ensure_utc
 from inversion.features.registry import FeatureDef, compute
 from inversion.pit.api import FramePitReader, make_view
+from inversion.pit.specs import TABLE_SPECS, get_spec
 
 POISON_VALUE = 9.99e11
 
@@ -34,7 +35,9 @@ def poison(tables: Mapping[str, pl.DataFrame], as_of: datetime) -> dict[str, pl.
     out: dict[str, pl.DataFrame] = {}
     for name, df in tables.items():
         future = pl.col("known_at") > pl.lit(as_of)
-        numeric = [c for c, t in df.schema.items() if t.is_numeric() and not c.endswith("_id")]
+        keys = set(get_spec(name).entity_keys) if name in TABLE_SPECS else set()
+        numeric = [c for c, t in df.schema.items()
+                   if t.is_numeric() and not c.endswith("_id") and c not in keys]  # fmt: skip
         out[name] = df.with_columns(
             [
                 pl.when(future).then(pl.lit(POISON_VALUE)).otherwise(pl.col(c)).alias(c)

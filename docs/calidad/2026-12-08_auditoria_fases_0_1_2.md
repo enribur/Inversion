@@ -121,3 +121,33 @@ apuntar; desviaciones declaradas con honestidad. Lo que falla es tratar «declar
 - Comentarios de la subasta de cierre corregidos en `config/operacion.yaml` y `config/costes.yaml`.
 - O4 (liquidez mínima por debajo de 6.667 €) pasa a la tanda B: el gemelo de la puerta usa el mismo
   verificador, así que cambiarla altera un comportamiento validado y hay que medirlo antes.
+
+## Tanda B, pasos 1 y 2 (2026-12-08, aprobados por el titular)
+
+Revisión crítica del plan antes de empezar: el arreglo de D2 propuesto («recortar a ≤ día») habría
+hecho abstenerse al backtest en los festivos locales; la apertura no sirve como aproximación de las
+11:00 para SXRP (apertura = cierre en 1.087 de 4.278 sesiones; XEON 325, EUNL 237, 4GLD 81); la
+decisión de O4 tiene que ir antes de la sexta ejecución de la puerta.
+
+- **D3** (`tests/lookahead/test_decision_inputs.py`): dos arneses con su control de fuga.
+  - Tablas PIT (recortar y envenenar, con revisiones tardías de valores pasados): `index_returns`,
+    `usd_per_eur`, `cash_return`, `pit_prices_eur` y la parte de lector de `daily_sources`.
+  - Mercado y libro (alterar todo lo posterior): `_etf`, `daily_sources` + `build_shapes`,
+    `real_drawdown`, `data_anomalies` y el filtro `known_by` del runtime (una aportación llegada
+    tarde o con fecha valor posterior no cambia el plan; llegada a tiempo, sí).
+  - `load_history` (base real): toda su lectura de datos pasa por el lector PIT con la fecha de la
+    decisión; fuera del lector solo el mapa de instrumentos y las sesiones bloqueadas (D4, declarado).
+  - Hallazgo: `_etf` aplica también los splits POSTERIORES a la fecha y reescala los niveles pasados
+    por una constante. Las formas (relativas) no cambian; test `xfail` estricto, pendiente de
+    aprobación del arreglo (ignorar los splits posteriores).
+  - El envenenamiento ya no altera las columnas clave numéricas (`tenor_months`).
+- **D2**: la frescura usa el calendario publicado de cada bolsa (`calendar.exchange_sessions`; XETRA
+  cierra además el 24 y el 31 de diciembre, comprobado en la base), no los días con precio. Tests:
+  el 24-12 nadie se abstiene con o sin barras futuras; un hueco de datos se abstiene en el backtest
+  igual que en producción (los dos fallan con el código anterior). Efecto en producción: el código
+  anterior se habría abstenido en falso el 24 y el 31 de diciembre en las clases de XETRA.
+- **D1**: medido en la base, 7 de ~23.000 cierres de los ETF del sistema difieren entre la última
+  versión y lo conocido a las 23:00 UTC de su sesión. No se rehace el `Market`: un test de
+  integración fija el efecto (≤ 0,1 %) y el docstring de `backtest/data.py` deja de decir que las
+  decisiones no usan el `Market`.
+- **Sin desplegar en Dagster** hasta «simulacro_fin»; conviene desplegarlo antes del 24-12.

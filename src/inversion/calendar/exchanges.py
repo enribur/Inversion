@@ -40,6 +40,24 @@ def sessions_between(start: date, end: date) -> list[date]:
     return out
 
 
+# XETRA cierra además el 24 y el 31 de diciembre, en los que Madrid abre media sesión. Contrastado
+# en la base (2026-12-08): ningún ETF de XETRA del sistema tiene precio esos días en 2010-2026;
+# LYXIB (Madrid), sí.
+XETRA_EXTRA_CLOSED = frozenset({(12, 24), (12, 31)})
+EXCHANGES = ("XETRA", "MC")
+
+
+def exchange_sessions(exchange: str, start: date, end: date) -> list[date]:
+    """Sesiones de una bolsa en [start, end], según su calendario publicado (conocido de antemano:
+    se puede usar en una decisión sin mirar al futuro, a diferencia de los días con precio)."""
+    if exchange not in EXCHANGES:
+        raise ValueError(f"bolsa sin calendario: {exchange}")
+    days = sessions_between(start, end)
+    if exchange == "XETRA":
+        days = [d for d in days if (d.month, d.day) not in XETRA_EXTRA_CLOSED]
+    return days
+
+
 def nth_session_after(day: date, n: int) -> date:
     """La n-ésima sesión estrictamente posterior a `day` (n ≥ 1)."""
     if n < 1:

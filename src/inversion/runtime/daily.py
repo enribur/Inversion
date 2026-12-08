@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 from inversion.backtest.config import CostConfig, TaxConfig
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
-from inversion.calendar.exchanges import sessions_since
+from inversion.calendar.exchanges import exchange_sessions, sessions_since
 from inversion.guard import killswitch as K
 from inversion.guard.killswitch import GuardConfig
 from inversion.pit.api import PitReader
@@ -118,6 +118,7 @@ def _daily_loss(events: list[Event], ctx: Context, day: date, cfg: GuardConfig) 
     return K.daily_loss(day_ret, weights, closes.astype(float).pct_change(), cfg)
 
 
+CALENDAR_AHEAD = timedelta(days=15)  # sesiones futuras del calendario que ve la frescura
 REPLAN = "+replan"  # sufijo del mes de un plan extra (preregistro 2.7c)
 
 
@@ -232,8 +233,12 @@ def run_day(
                 if any(b.startswith(f"{c}:") for b in bad):
                     dates.pop(c, None)
             K.raise_alert(conn, account, "urgente", "datos_corruptos", "; ".join(bad), now)
-    # Calendario publicado de cada bolsa (incluye sesiones futuras conocidas).
-    sessions = {c: sorted(ctx.market.bars.get(i, {})) for c, i in ctx.ids.items()}
+    # Calendario publicado de cada bolsa, con las sesiones futuras conocidas (así un festivo local
+    # no parece un calendario desactualizado). No sale de los días con precio: en el backtest
+    # incluirían barras futuras y un hueco de datos pasaría por festivo (auditoría 2026-12-08, D2).
+    first = min(dates.values(), default=day)
+    sessions = {c: exchange_sessions(ctx.market.info[i].exchange, first, day + CALENDAR_AHEAD)
+                for c, i in ctx.ids.items()}  # fmt: skip
     decision = risk.decide(day, dd, ctx.s_tables.get(month), dates, sessions)
     save(conn, account, decision)
     plan = None
