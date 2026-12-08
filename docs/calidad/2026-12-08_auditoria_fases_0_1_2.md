@@ -151,3 +151,26 @@ decisión de O4 tiene que ir antes de la sexta ejecución de la puerta.
   integración fija el efecto (≤ 0,1 %) y el docstring de `backtest/data.py` deja de decir que las
   decisiones no usan el `Market`.
 - **Sin desplegar en Dagster** hasta «simulacro_fin»; conviene desplegarlo antes del 24-12.
+
+## O4 medido (2026-12-08, `scripts/diagnosticos/liquidez_minima.py`, MLflow `fase2_implementacion`)
+
+Gemelo por el circuito real, 100 € + 250 €/mes, 36 meses desde 7 inicios (2010-10 a 2022-01), con
+el verificador actual y con la liquidez mínima (caja + XEON ≥ 5 %) comprobada siempre:
+
+| | Actual | Siempre |
+|---|---|---|
+| Meses con veto | 0 | 20-24 (0 desde 2022-01) |
+| Racha máxima de meses seguidos vetados | 0 | 13-23 |
+| Patrimonio en el último veto | — | ≈ 6.600 € |
+| Caja media del primer año | 26-31 % | 70-78 % |
+| Operaciones en 36 meses | 21-24 | 11-12 (21 desde 2022-01) |
+| Fines de mes con liquidez real < 5 % | 0-1 | 0 |
+
+- Comprobarla siempre, tal cual, **bloquea al sistema unos dos años**. El plan compra cada mes la
+  clase más atrasada con toda la caja; el veto impide esa compra, la clase sigue atrasada y el mes
+  siguiente se repite. Se desbloquea al acercarse a 6.667 €, cuando el plan ya compra varias clases.
+- El riesgo real que evitaría es mínimo: con el sistema actual, la liquidez real queda por debajo
+  del 5 % a fin de mes solo en uno de los primeros meses (p. ej., mayo de 2014: 2,1 % con 1.120 €,
+  unos 33 € por debajo). Desde que compra XEON (el objetivo es el 20 %), está entre el 17 y el 52 %.
+- Observación aparte: por debajo de 6.667 € el sistema validado vende a veces 1 título (≈ 120 €)
+  para reequilibrar, con la comisión mínima de 3 € (≈ 2,5 % de esa venta).
