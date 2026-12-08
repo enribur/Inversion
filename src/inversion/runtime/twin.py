@@ -29,12 +29,17 @@ import sqlalchemy as sa
 
 from inversion.backtest.config import Tariff
 from inversion.backtest.costs import trade_costs
-from inversion.backtest.engine import affordable_qty, decision_as_of, first_session_of_month
+from inversion.backtest.engine import (
+    affordable_qty,
+    decision_as_of,
+    first_session_of_month,
+    liquidity_shortfall,
+)
 from inversion.backtest.market import normalize_currency
 from inversion.portfolio.ledger import Event, Kind, append, load, order_ref_of, replay
-from inversion.portfolio.orders import plan_state, tax_parts, tax_reserve
+from inversion.portfolio.orders import owner_floor, plan_state, tax_parts, tax_reserve
 from inversion.risk.system import System
-from inversion.runtime.daily import Context, DayOutcome, run_day
+from inversion.runtime.daily import Context, DayOutcome, last_close_eur, run_day
 
 # Hora de las ejecuciones simuladas (solo ordena el día en el libro): las ventas un segundo antes
 # que las compras, como el motor; en la cuenta real manda la hora de ejecución del bróker.
@@ -60,6 +65,12 @@ def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day
     m, tariff = ctx.market, Tariff(system.tariff)
     events = load(conn, account, decision_as_of(day))
     state = replay(events, ctx.tax_cfg, until=day)
+    floor = owner_floor(system, ctx.ids)
+    nav_ref = state.cash
+    if floor.liquidity_floor > 0 and prev is not None:  # patrimonio al cierre anterior (motor)
+        before = replay([e for e in events if e.valid_from <= prev], ctx.tax_cfg, until=prev)
+        nav_ref = before.cash + sum(q * (last_close_eur(m, i, prev) or 0.0)
+                                    for i, q in before.positions().items())  # fmt: skip
     fills: list[Event] = []
     base = submitted if submitted is not None else (ps.last or {}).get("orders", [])
     orders = sorted(base, key=lambda o: o["side"])  # ventas primero
@@ -85,8 +96,12 @@ def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day
                        value - c.explicit, iid, q, fee_eur=c.explicit,
                        executed_at=_at(day, SELL_TIME))  # fmt: skip
         else:
-            # Lo que no se invierte: el IRPF reservado, con el estado tras las ventas del día.
+            # Lo que no se invierte: el IRPF reservado, con el estado tras las ventas del día, y la
+            # caja que falte para la liquidez mínima (O4), con la fórmula del motor.
             keep = tax_reserve(state, [*events, *fills], day, ctx.tax_cfg)
+            if floor.liquidity_floor > 0 and iid not in floor.liquidity_ids:
+                held = {i: state.tax.qty(i) for i in floor.liquidity_ids}
+                keep += liquidity_shortfall(m, floor.liquidity_floor, held, nav_ref, day)
 
             def cost(q: float, iid: int = iid, ccy: str = ccy, ref: float = bar.close) -> float:
                 c = trade_costs(ctx.costs, m, tariff, iid, day, +1, q, ref)

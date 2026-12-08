@@ -50,6 +50,11 @@ class BacktestConfig(FrozenModel):
     rebalance_band: float = Field(default=0.05, ge=0)  # "completo" y "aportaciones_con_banda"
     fractional: bool = False  # IBKR no admite fracciones por API: solo como opción manual
     min_liquidity: float = Field(default=0.0, ge=0, lt=1)
+    # Auditoría 2026-12-08, O4 (liquidez mínima siempre): una compra de lo que no es liquidez deja
+    # caja (menos el IRPF reservado) + monetario (`liquidity_ids`) ≥ este peso del patrimonio.
+    # 0 = sin control (lo validado en la Fase 1).
+    liquidity_floor: float = Field(default=0.0, ge=0, lt=1)
+    liquidity_ids: tuple[int, ...] = ()
     max_weight_per_instrument: float = Field(default=1.0, gt=0, le=1)
     # Límites exteriores sobre el peso REAL (plan de la Fase 1, rev. 4; hito 1.4): con las políticas
     # con banda, lo que pasa su límite se vende hasta su objetivo, igual que en el simulador

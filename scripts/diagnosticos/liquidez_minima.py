@@ -1,10 +1,12 @@
 """Diagnóstico O4 (auditoría 2026-12-08): ¿qué pasaría si el verificador comprobase la liquidez
 mínima (5 %, caja + XEON) también por debajo de 6.667 €?
 
-Hoy esa comprobación de las compras solo rige desde que el patrimonio alcanza la compra mínima /
-tolerancia (`guard/verifier.py`, `steady`). Este script pasa el gemelo de la puerta del 2.7 por el
-circuito de envío real con 100 € + 250 €/mes, tal cual y con la comprobación siempre activa (solo
-esa: el resto del verificador no cambia), y mide:
+Sin `operativa.liquidez_minima_siempre`, esa comprobación de las compras solo rige desde que el
+patrimonio alcanza la compra mínima / tolerancia (`guard/verifier.py`, `steady`). Este script pasa
+el gemelo de la puerta del 2.7 por el circuito de envío real con 100 € + 250 €/mes en tres
+variantes: «actual»; «siempre» (solo el verificador la comprueba siempre); «reserva» (el arreglo
+completo: el plan y el motor reservan esa liquidez, el envío recorta el margen del límite y el
+verificador la comprueba siempre). Mide:
 
 - cuántos lotes vetaría, en qué meses y con qué patrimonio, y la racha más larga de meses seguidos
   con veto (un bloqueo permanente: el sistema no invertiría nunca);
@@ -13,7 +15,7 @@ esa: el resto del verificador no cambia), y mide:
   regla evitaría);
 - TWR y caída de cada versión.
 
-No cambia nada del sistema: el verificador modificado vive solo en este proceso. Registro en
+No cambia la configuración: las variantes viven solo en este proceso. Registro en
 `fase2_implementacion` (comprueba; no elige nada), con el código commiteado.
 
 Uso: uv run python scripts/diagnosticos/liquidez_minima.py [--smoke]
@@ -22,11 +24,10 @@ Uso: uv run python scripts/diagnosticos/liquidez_minima.py [--smoke]
 from __future__ import annotations
 
 import contextlib
-import inspect
 import itertools
 import sys
-import textwrap
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -38,32 +39,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import puerta_fase2 as P
 
 import inversion.guard.verifier as VF
+import inversion.runtime.submit as SUB
 from inversion.backtest.results import require_clean_tree
 from inversion.portfolio.ledger import replay
 from inversion.runtime.daily import last_close_eur
 
-GUARD = 'lc != "liquidez" and steady'
 STARTS = [date(y, m, 1) for y, m in ((2010, 10), (2012, 1), (2014, 1), (2016, 1), (2018, 1),
                                       (2020, 1), (2022, 1))]  # fmt: skip
+VARIANTS = ("actual", "siempre", "reserva")  # reserva: liquidez_minima_siempre (O4) completa
 MONTHS = 36  # el efecto está en los primeros años (hasta ≈ 6.667 €)
 LIQ_REASON = "deja la liquidez"
 
 
 @contextlib.contextmanager
 def always_on() -> Iterator[None]:
-    """El verificador con la comprobación de liquidez mínima de las compras siempre activa."""
-    src = textwrap.dedent(inspect.getsource(VF._weights))
-    if src.count(GUARD) != 1:
-        raise RuntimeError("el verificador cambió: revisar el diagnóstico")
-    ns: dict[str, Any] = {}
-    exec(compile(src.replace(GUARD, 'lc != "liquidez"'), "verificador_siempre", "exec"),
-         VF.__dict__, ns)  # fmt: skip
-    orig = VF._weights
-    VF._weights = ns["_weights"]
+    """El verificador del circuito de envío con la liquidez mínima de las compras siempre activa
+    (`liquidity_always`), sin tocar la configuración."""
+    rules = replace(VF.load_rules(), liquidity_always=True)
+    orig = SUB.load_rules
+    SUB.load_rules = lambda *a, **k: rules  # type: ignore[assignment]
     try:
         yield
     finally:
-        VF._weights = orig
+        SUB.load_rules = orig
 
 
 def month_ends(days: list[date]) -> list[date]:
@@ -123,15 +121,17 @@ def main(smoke: bool) -> None:
     if not smoke:
         require_clean_tree()
     gate = P.Gate(smoke)
+    floored = replace(gate.system, liquidity_floor=gate.system.limits.min_liquidity)
     starts = STARTS[:1] if smoke else STARTS
     months = 4 if smoke else MONTHS
     rows = []
     for start in starts:
         win = (start, start + relativedelta(months=months) - relativedelta(days=1))
-        for variant in ("actual", "siempre"):
-            ctx = always_on() if variant == "siempre" else contextlib.nullcontext()
+        for variant in VARIANTS:
+            ctx = always_on() if variant != "actual" else contextlib.nullcontext()
+            system = floored if variant == "reserva" else gate.system
             with ctx:
-                run = gate.pipeline(win, gate.ids4, gate.s_by_month)
+                run = gate.pipeline(win, gate.ids4, gate.s_by_month, system)
             m = measure(gate, run)
             rows.append({"inicio": start, "variante": variant, **m})
             print(start, variant, m, flush=True)
@@ -139,7 +139,8 @@ def main(smoke: bool) -> None:
             gate.tracker.record_series(
                 configuracion=f"diagnostico_O4:{start}", variante=variant,
                 params={"inicio": str(start), "meses": months, "capital": 100.0,
-                        "aportacion": 250.0, "liquidez_minima_siempre": variant == "siempre"},
+                        "aportacion": 250.0, "liquidez_minima_siempre": variant != "actual",
+                        "reserva_en_el_plan": variant == "reserva"},
                 metrics={k: float(v) for k, v in m.items()
                          if isinstance(v, int | float) and v is not None},
                 returns=idx.pct_change().dropna(),

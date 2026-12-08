@@ -46,6 +46,9 @@ class Rules:
     discrepancy: float
     max_close_age_days: int
     min_order: float  # compra mínima: con tolerancia, umbral del peso real tras la compra
+    # operativa.liquidez_minima_siempre (auditoría 2026-12-08, O4): la liquidez mínima de las
+    # compras se comprueba también por debajo de la compra mínima / tolerancia
+    liquidity_always: bool = False
 
 
 def load_rules(directory: Path = CONFIG) -> Rules:
@@ -70,6 +73,7 @@ def load_rules(directory: Path = CONFIG) -> Rules:
         discrepancy=float(op["discrepancia_maxima"]),
         max_close_age_days=int(op["antiguedad_maxima_cierre_dias"]),
         min_order=float(sis["operativa"]["umbral_compra_eur"]),
+        liquidity_always=bool(sis["operativa"].get("liquidez_minima_siempre", False)),
     )
 
 
@@ -261,7 +265,7 @@ def _weights(before: dict[str, float], after: dict[str, float], cash0: float, ca
             out.append(f"{o['ref']}: la venta deja {lc} en {new:.3f} (mín {lo} − {tol})")
         # Liquidez mínima también en las compras (auditoría 2026-12-04, I1), desde el mismo
         # patrimonio que el resto del control posterior.
-        if (side > 0 and lc != "liquidez" and steady
+        if (side > 0 and lc != "liquidez" and (steady or rules.liquidity_always)
                 and w1.get("liquidez", 0.0) < rules.min_liquidity - 1e-9):  # fmt: skip
             out.append(f"{o['ref']}: la compra deja la liquidez en {w1.get('liquidez', 0.0):.3f} "
                        f"(mín {rules.min_liquidity})")  # fmt: skip

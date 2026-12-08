@@ -189,7 +189,8 @@ def plan_orders(
     cfg = owner_config(ids, system.classes, window=(day, day), fractional=False, limits=True,
                        tariff=_tariff(system), min_order=system.min_order_eur,
                        min_liquidity=_min_cash(system), spain_cap=system.spain_cap,
-                       class_cap=system.class_cap, cap_band=system.cap_band)  # fmt: skip
+                       class_cap=system.class_cap, cap_band=system.cap_band,
+                       **asdict(owner_floor(system, ids)))  # fmt: skip
     orders = make_orders(cfg, day, inp.targets, inp.values, inp.qty, inp.prices, inp.cash,
                          inp.nav, inp.reserve, inp.buffer, frozenset(), inp.force_sell)  # fmt: skip
     approved, vetoed = risk_check(cfg, orders, inp.values, inp.prices, inp.cash, inp.nav)
@@ -221,6 +222,9 @@ def plan_orders(
             notes.append(f"{p.asset_class}: la compra difiere hasta {losses:.2f} € de pérdidas de "
                          "ventas de los dos meses anteriores")  # fmt: skip
         keep = cfg.min_liquidity * inp.nav + inp.reserve
+        if cfg.liquidity_floor > 0 and o.iid not in cfg.liquidity_ids:
+            liq = sum(inp.values.get(i, 0.0) for i in cfg.liquidity_ids)
+            keep += max(0.0, cfg.liquidity_floor * inp.nav - liq)
         afford = affordable_qty(o.qty, cash_after - keep,
                                 partial(_buy_total, o.iid, inp=inp, market=market, costs=costs,
                                         tariff=cfg.tariff, day=day), False)  # fmt: skip
@@ -265,6 +269,23 @@ def plan_state(conn: sa.Connection, account: str) -> PlanState:
 
 def _tariff(system: System) -> str:
     return system.tariff
+
+
+@dataclass(frozen=True)
+class LiquidityFloor:
+    """Liquidez mínima siempre (auditoría 2026-12-08, O4): suelo de caja + monetario e
+    instrumentos que cuentan como liquidez. Vacío si el sistema no lo activa."""
+
+    liquidity_floor: float
+    liquidity_ids: tuple[int, ...]
+
+
+def owner_floor(system: System, ids: Mapping[str, int]) -> LiquidityFloor:
+    if system.liquidity_floor <= 0:
+        return LiquidityFloor(0.0, ())
+    liq = tuple(sorted(ids[c] for c in system.classes
+                       if c in ids and system.limit_class[c].value == "liquidez"))  # fmt: skip
+    return LiquidityFloor(system.liquidity_floor, liq)
 
 
 def _min_cash(system: System) -> float:

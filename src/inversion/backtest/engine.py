@@ -47,6 +47,20 @@ DECISION_TIME = time(23, 0)
 FORCED = "venta forzosa (liquidez negativa)"
 
 
+def liquidity_shortfall(market: Market, floor: float, held: dict[int, float], nav_ref: float,
+                        day: date) -> float:  # fmt: skip
+    """Caja que una compra de lo que no es liquidez no puede usar para que caja (sin el IRPF
+    reservado) + monetario queden ≥ `floor` del patrimonio de referencia (auditoría
+    2026-12-08, O4). El monetario se valora a su último cierre ≤ `day`. Lo usan el motor y el
+    gemelo del runtime: la misma fórmula."""
+    liq = 0.0
+    for iid, q in held.items():
+        lv = market.last_valid(iid, day) if q > 0 else None
+        if lv is not None:
+            liq += q * market.to_eur(lv[1], market.info[iid].currency, day)
+    return max(0.0, floor * nav_ref - liq)
+
+
 def decision_as_of(day: date) -> datetime:
     return datetime.combine(day, DECISION_TIME, UTC)
 
@@ -421,8 +435,12 @@ def run_backtest(
             if keep_today is None:
                 nav_ref = records[-1].nav if records else st.cash
                 keep_today = cfg.min_liquidity * nav_ref + reserve_now(day)
+            keep = keep_today
+            if cfg.liquidity_floor > 0 and o.iid not in cfg.liquidity_ids:
+                held_liq = {i: book.qty(i) for i in cfg.liquidity_ids}
+                keep += liquidity_shortfall(market, cfg.liquidity_floor, held_liq, nav_ref, day)
             q = affordable_qty(
-                o.qty, st.cash - keep_today, partial(buy_cost, o.iid, day, ref, ccy), cfg.fractional
+                o.qty, st.cash - keep, partial(buy_cost, o.iid, day, ref, ccy), cfg.fractional
             )
             if q <= 0:
                 warnings.append(f"{day}: compra cancelada por liquidez insuficiente: {o}")

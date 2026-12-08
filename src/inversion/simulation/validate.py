@@ -89,6 +89,8 @@ def owner_config(
     spain_cap: bool = False,
     class_cap: bool = False,
     cap_band: bool = False,
+    liquidity_floor: float = 0.0,
+    liquidity_ids: tuple[int, ...] = (),
 ) -> BacktestConfig:
     """Configuración del motor con la política del titular. La usan la validación (`engine_run`) y
     el runtime (`portfolio.orders`, hito 2.3): una sola definición, así el sistema que opera es el
@@ -123,6 +125,8 @@ def owner_config(
         max_orders_per_rebalance=1,
         fractional=fractional,
         min_liquidity=min_liquidity,
+        liquidity_floor=liquidity_floor,
+        liquidity_ids=liquidity_ids,
         tariff=Tariff(tariff),
         min_order_eur=min_order,
         **lim,

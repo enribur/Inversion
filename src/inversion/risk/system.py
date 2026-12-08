@@ -41,6 +41,9 @@ class System:
     spain_cap: bool  # operativa.espana_dentro_de_rv (preregistro 2.7)
     class_cap: bool  # operativa.compras_hasta_maximo (preregistro 2.7b)
     cap_band: bool  # operativa.venta_limite_con_banda (preregistro 2.7c)
+    # operativa.liquidez_minima_siempre (auditoría 2026-12-08, O4): las compras dejan caja +
+    # monetario ≥ min_liquidity de risk_limits.yaml también por debajo de 6.667 €; 0 = sin control
+    liquidity_floor: float
     limits: RiskLimits
     config_sha: str  # sha256 de sistema_fase1.yaml + risk_limits.yaml
 
@@ -77,5 +80,7 @@ def load_system(directory: Path | None = None) -> System:
         spain_cap=bool(doc["operativa"].get("espana_dentro_de_rv", False)),
         class_cap=bool(doc["operativa"].get("compras_hasta_maximo", False)),
         cap_band=bool(doc["operativa"].get("venta_limite_con_banda", False)),
+        liquidity_floor=(limits.min_liquidity
+                         if doc["operativa"].get("liquidez_minima_siempre", False) else 0.0),
         limits=limits, config_sha=hashlib.sha256(raw).hexdigest(),
     )  # fmt: skip

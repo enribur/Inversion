@@ -171,6 +171,32 @@ def _size_to_limit(orders: list[dict[str, Any]], status: Mapping[str, str], sent
             avail -= q * o["limit_eur"] + cost_of(q * o["limit_eur"], rules)
 
 
+LIQUIDITY_REASON = "la compra deja la liquidez en"
+
+
+def _trim_to_liquidity(payload: dict[str, Any], out: SubmitOutcome) -> None:
+    """Liquidez mínima siempre (auditoría 2026-12-08, O4): quita títulos, de uno en uno, a las
+    compras nuevas de lo que no es liquidez (la última primero) hasta que el lote deja la liquidez
+    mínima. Lo mide el propio verificador, con sus precios límite y sus costes: el plan ya reserva
+    esa liquidez al precio de cierre y esto solo cubre el margen del límite. Solo recorta (menos
+    riesgo); el verificador en su proceso aparte lo comprueba después igual."""
+    rules = load_rules()
+    liquid = {s for s, c in rules.instruments.items() if rules.limit_class[c] == "liquidez"}
+    sent = set(payload["sent"])
+    while True:
+        verdict = verify(payload, rules)
+        if not any(LIQUIDITY_REASON in r for r in verdict.reasons):
+            return
+        cands = [o for o in payload["orders"] if o["side"] > 0 and o["ref"] not in sent
+                 and o["symbol"] not in liquid and o["qty"] > 0]  # fmt: skip
+        if not cands:
+            return
+        o = cands[-1]
+        planned = out.adjusted.get(o["ref"], (float(o["qty"]), 0.0))[0]
+        o["qty"] = float(o["qty"]) - 1
+        out.adjusted[o["ref"]] = (planned, o["qty"])
+
+
 def submit_plan(
     conn: sa.Connection,
     account: str,
@@ -340,6 +366,12 @@ def submit_plan(
                     "kinds": {s: market.info[ids[c]].kind for c, s in system.instruments.items()},
                     "closes": closes},
         "orders": orders, "sent": sent, "pending": pending}  # fmt: skip
+    if system.liquidity_floor > 0:  # liquidez mínima siempre (O4)
+        _trim_to_liquidity(payload, out)
+        orders[:] = [o for o in orders if o["qty"] > 0 or o["ref"] in sent]
+        if not any(o["ref"] not in sent for o in orders):
+            out.skipped = [o["ref"] for o in orders]
+            return out
     verdict = run_verifier(payload, separate_process)
     out.skipped = verdict.skipped
     if not verdict.ok:

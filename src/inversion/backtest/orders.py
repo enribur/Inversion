@@ -129,6 +129,7 @@ def make_orders(
         reverse=True,
     )
     buys = 0
+    liq_bought = 0.0  # monetario comprado en este reequilibrio (cuenta como liquidez)
     for deficit, iid in deficits:
         if buys >= cfg.max_orders_per_rebalance or investable <= 0:
             break
@@ -154,12 +155,18 @@ def make_orders(
                 if iid in members:
                     used = sum(after.get(m, 0.0) for m in members)
                     amount = min(amount, cap * nav - used + cost_buffer)
+        # Liquidez mínima siempre (O4): lo que no es liquidez deja caja + monetario ≥ el suelo.
+        if cfg.liquidity_floor > 0 and iid not in cfg.liquidity_ids:
+            liq = sum(after.get(i, 0.0) for i in cfg.liquidity_ids) + liq_bought
+            amount = min(amount, investable + keep_share * nav + liq - cfg.liquidity_floor * nav)
         amount -= cost_buffer
         if amount < cfg.min_order_eur or amount <= 0:
             continue
         q = _units(amount, prices_eur[iid], cfg.fractional)
         if q <= 0:
             continue
+        if iid in cfg.liquidity_ids:
+            liq_bought += q * prices_eur[iid]
         orders.append(Order(iid, +1, q, day))
         investable -= q * prices_eur[iid] + cost_buffer
         buys += 1
@@ -178,17 +185,25 @@ def risk_check(
     approved: list[Order] = []
     vetoes: list[Veto] = []
     cash_after = cash + sum(o.qty * prices_eur[o.iid] for o in orders if o.side < 0)
+    sold = {o.iid: o.qty * prices_eur[o.iid] for o in orders if o.side < 0}
+    liq = sum(values.get(i, 0.0) - sold.get(i, 0.0) for i in cfg.liquidity_ids)
     for o in orders:
         if o.side < 0:
             approved.append(o)
             continue
         cost = o.qty * prices_eur[o.iid]
         weight = (values.get(o.iid, 0.0) + cost) / nav if nav > 0 else 1.0
+        floor_hit = (cfg.liquidity_floor > 0 and o.iid not in cfg.liquidity_ids
+                     and cash_after - cost + liq < cfg.liquidity_floor * nav - 1e-9)  # fmt: skip
         if cash_after - cost < cfg.min_liquidity * nav - 1e-9:
             vetoes.append(Veto(o, "liquidez mínima"))
+        elif floor_hit:
+            vetoes.append(Veto(o, "liquidez mínima (caja + monetario)"))
         elif weight > cfg.max_weight_per_instrument + 1e-9:
             vetoes.append(Veto(o, "peso máximo por instrumento"))
         else:
             approved.append(o)
             cash_after -= cost
+            if o.iid in cfg.liquidity_ids:
+                liq += cost
     return approved, vetoes
