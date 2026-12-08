@@ -521,5 +521,9 @@ no cuenta para el Deflated Sharpe.
   - tras los arreglos, la comprobación pasa entera (5 contratos por ISIN, LMT admitida, caja leída); tests: 130
     sesiones con la subcuenta virtual cuadran sin congelar, una desviación de 1,01 € congela, un ingreso real no se
     apunta. Suite: 605 tests.
-  - Pendiente: validar el primer extracto Flex real; ajustes de IB Gateway (solo localhost, reinicio automático);
-    reiniciar Dagster; semana de órdenes de prueba (quitar «Read-Only API» solo con autorización del titular).
+  - IB Gateway: API de solo lectura, puerto 4002, solo localhost (IP de confianza 127.0.0.1) y reinicio automático
+    a las 05:00 (titular). Comprobado: Docker conecta (`host.docker.internal`) y una conexión desde la red local se
+    rechaza. Dagster reiniciado: `ibkr_manana` e `ibkr_envio` en marcha desde el 2026-12-09.
+  - Pendiente: validar el primer extracto Flex real (el del 2026-12-08, que puede traer el saldo ficticio inicial
+    como ingreso: no se apunta y avisa); semana de órdenes de prueba (quitar «Read-Only API» solo con autorización
+    del titular; con 100 € no habrá órdenes hasta el umbral de 500 €, así que la semana necesita una decisión).
