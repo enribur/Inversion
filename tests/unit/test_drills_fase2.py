@@ -128,6 +128,14 @@ def _scaled(market: Market, day: date, cls: str, factor: float) -> Market:
     return replace(market, bars=bars)
 
 
+def _alive(conn: sa.Connection, day: date, at: datetime) -> None:
+    """El proceso diario corrió para `day`: señal de vida y decisión del Risk Engine."""
+    K.heartbeat(conn, A, at)
+    conn.execute(risk_decision.insert().values(
+        account=A, day=day, month=None, step=0, targets={}, emergency=False, abstain=None,
+        vetoes=[], changed=False, reason="simulacro", config_sha="0" * 64))  # fmt: skip
+
+
 def test_every_preregistered_drill_has_a_test() -> None:
     names = {n.removeprefix("test_drill_") for n in globals() if n.startswith("test_drill_")}
     assert names == DRILLS
@@ -251,7 +259,7 @@ def test_drill_broker_caido(s: Setup) -> None:
     s.broker.down = False
     nxt = s.days[s.days.index(s.today) + 1]
     with s.db.begin() as conn:
-        K.heartbeat(conn, A, s.now + timedelta(days=1))
+        _alive(conn, s.today, s.now + timedelta(days=1))
     retry = s.submit(day=nxt, prev=s.today, now=s.now + timedelta(days=1))
     assert retry.sent
 
@@ -263,6 +271,17 @@ def test_drill_sin_senal_de_vida(s: Setup) -> None:
     out = s.submit(day=nxt, prev=s.today, now=decision_as_of(s.today) + timedelta(hours=10))
     assert not out.sent and "hombre muerto" in (out.blocked or "") and s.broker.calls == 0
     assert any(a["kind"] == "hombre_muerto" for a in s.rows(alert))
+
+
+def test_a_fresh_heartbeat_without_yesterdays_decision_blocks(s: Setup) -> None:
+    """Auditoría 2026-12-08, O1: en la cuenta del bróker se decide la mañana siguiente; si hoy
+    falla la importación, la señal de vida de ayer sigue dentro del plazo. Sin la decisión de la
+    sesión anterior no se envía."""
+    nxt = s.days[s.days.index(s.today) + 1]
+    with s.db.begin() as conn:
+        K.heartbeat(conn, A, decision_as_of(s.today) - timedelta(hours=12))  # mañana de ayer
+    out = s.submit(day=nxt, prev=s.today, now=decision_as_of(s.today) + timedelta(hours=12))
+    assert not out.sent and "sin decisión" in (out.blocked or "") and s.broker.calls == 0
 
 
 def test_drill_tasa_de_rechazos(s: Setup) -> None:
@@ -318,7 +337,7 @@ def test_unfilled_day_limit_orders_are_resent_daily_until_the_window_ends(s: Set
     assert not s.submit().sent and s.broker.calls == calls  # mismo día: no se reenvía
     nxt = s.days[s.days.index(s.today) + 1]
     with s.db.begin() as conn:
-        K.heartbeat(conn, A, s.now + timedelta(days=1))
+        _alive(conn, s.today, s.now + timedelta(days=1))
     again = s.submit(day=nxt, prev=s.today, now=s.now + timedelta(days=1))
     assert set(again.sent) == set(first.sent), again
     new = {r["order_ref"]: r["order"] for r in s.rows(order_submission)
@@ -330,7 +349,7 @@ def test_unfilled_day_limit_orders_are_resent_daily_until_the_window_ends(s: Set
     late = s.days[s.days.index(s.plan_day) + CFG.retry_sessions + 1]
     prev = s.days[s.days.index(late) - 1]
     with s.db.begin() as conn:
-        K.heartbeat(conn, A, decision_as_of(prev))
+        _alive(conn, prev, decision_as_of(prev))
     assert (
         s.submit(day=late, prev=prev, now=decision_as_of(prev) + timedelta(hours=10)).blocked
         == "plan caducado"
@@ -409,9 +428,9 @@ def test_a_buy_paid_by_a_sale_waits_until_the_sale_is_filled(s: Setup) -> None:
     assert buy in out.deferred and buy not in out.sent
     assert all(o["order_ref"] in out.sent for o in plan if o["side"] < 0)
     last = s.days[s.days.index(s.plan_day) + CFG.retry_sessions]
-    with s.db.begin() as conn:
-        K.heartbeat(conn, A, decision_as_of(last) - timedelta(hours=12))
     prev = s.days[s.days.index(last) - 1]
+    with s.db.begin() as conn:
+        _alive(conn, prev, decision_as_of(last) - timedelta(hours=12))
     final = s.submit(day=last, prev=prev, now=decision_as_of(prev) + timedelta(hours=10))
     assert buy not in final.deferred
     sent = [

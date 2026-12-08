@@ -63,6 +63,7 @@ def test_the_drill_runs_five_steps_reconciles_daily_and_closes_flat(drill: Any) 
         kinds = conn.execute(sa.select(alert.c.kind, alert.c.message)).all()
         assert [k for k, _ in kinds] == [D.DONE], (kinds, outs)
         assert "completado" in kinds[0][1] and "comisiones" in kinds[0][1]
+        assert "mayor diferencia de caja +0.00 €" in kinds[0][1]  # el IBKR falso cuadra al céntimo
         assert len(D._sent_days(conn)) == D.STEPS
         events = load(conn, D.ACCOUNT, datetime.combine(days[8], time(23, 0), MAD))
         # la subcuenta del sistema no apunta nada durante el simulacro: arranca al terminar
@@ -133,3 +134,21 @@ def test_a_broken_reconciliation_freezes_the_drill(drill: Any) -> None:
     with db.connect() as conn:
         assert K.freeze_state(conn, D.ACCOUNT) is not None
         assert any("no cuadra" in m for m in conn.execute(sa.select(alert.c.message)).scalars())
+
+
+def test_an_uncertain_send_is_never_resent_blindly(drill: Any) -> None:
+    """Un fallo que no es «bróker caído» en mitad del envío deja la orden «enviando»: el siguiente
+    intento no la reenvía, congela el simulacro y avisa."""
+    (market, days, _ctx, arch), _cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+
+    class Flaky(FakeIB):
+        def placeOrder(self, contract: Any, order: Any) -> Any:
+            raise RuntimeError("se cortó a mitad")
+
+    _cycle(db, ex, days[:2], arch, ib=Flaky(ex))
+    _cycle(db, ex, days[1:3], arch)
+    with db.connect() as conn:
+        assert "incierto" in (K.freeze_state(conn, D.ACCOUNT) or ("", ""))[1]
+        assert D._sent_days(conn) == []
+    assert not ex.pos or all(q == 0 for q in ex.pos.values())

@@ -40,6 +40,10 @@ from inversion.runtime.submit import Ack, BrokerDown, BrokerSnapshot
 MARKET_TZ = ZoneInfo("Europe/Madrid")  # XETRA y Madrid: la fecha de la sesión
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 DEAD = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+# Solo cuenta paper hasta la Fase 5 (CLAUDE.md), fijado en el código y no en la configuración
+# (auditoría 2026-12-08, O3): editar config/ibkr.yaml no basta para operar en real.
+PAPER_PREFIXES = ("DU",)
+LIVE_PORTS = frozenset({4001, 7496})  # IB Gateway y TWS de la cuenta real
 
 
 @dataclass(frozen=True)
@@ -63,11 +67,17 @@ def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
     host = os.environ.get("IBKR_HOST") or str(raw["host"])
     if host not in LOCAL_HOSTS:
         raise ValueError("IBKR: solo se admite la API local")
+    port = int(raw["port"])
+    if port in LIVE_PORTS:
+        raise ValueError("IBKR: puerto de la cuenta real; solo cuenta paper hasta la Fase 5")
+    prefixes = tuple(str(p) for p in raw["cuentas_permitidas"])
+    if not prefixes or any(not p.startswith(PAPER_PREFIXES) for p in prefixes):
+        raise ValueError("IBKR: solo cuentas paper (DU…) hasta la Fase 5")
     virtual = raw.get("subcuenta_virtual") or {}
     drill = raw.get("simulacro") or {}
-    return IbkrConfig(host, int(raw["port"]), int(raw["client_id"]),
+    return IbkrConfig(host, port, int(raw["client_id"]),
                       float(raw["timeout_s"]), float(raw["espera_estado_s"]),
-                      tuple(str(p) for p in raw["cuentas_permitidas"]), str(raw["divisa"]),
+                      prefixes, str(raw["divisa"]),
                       {str(k): str(v) for k, v in raw["bolsas"].items()},
                       bool(virtual.get("activa", False)),
                       bool(drill.get("activo", False)))  # fmt: skip
@@ -131,7 +141,8 @@ class IbkrBroker:
         accts = list(self.client.managedAccounts())
         if not accts:
             raise BrokerDown("IB Gateway sin cuenta: sesión sin confirmar")
-        bad = [a for a in accts if not a.startswith(self.cfg.allowed_prefixes)]
+        bad = [a for a in accts if not (a.startswith(self.cfg.allowed_prefixes)
+                                        and a.startswith(PAPER_PREFIXES))]  # fmt: skip
         if bad or len(accts) != 1:
             raise BrokerDown("cuenta no permitida o ambigua: solo una cuenta paper hasta la Fase 5")
         self._account = accts[0]

@@ -117,7 +117,15 @@ JOBS = {
 
 
 def _job_of(name: str, op: dg.OpDefinition) -> dg.JobDefinition:
-    @dg.job(name=name, tags={"inversion/operacion": "2.6"})
+    # Los trabajos de un mismo bróker, de uno en uno (límite por etiqueta en dagster.yaml; además,
+    # bloqueo en la base de datos: runtime.ibkr_paper.exclusive). Auditoría 2026-12-08, O2.
+    tags = {"inversion/operacion": "2.6"}
+    if name.startswith("ibkr_"):
+        tags["inversion/broker"] = "ibkr"
+    elif name.startswith("sombra_"):
+        tags["inversion/broker"] = "sombra"
+
+    @dg.job(name=name, tags=tags)
     def _job() -> None:
         op()
 

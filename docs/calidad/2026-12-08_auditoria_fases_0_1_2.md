@@ -106,3 +106,18 @@ completo (mínimo de 3 €, spread por tramo, impacto, ITF); orden de las compro
 enviar (congelación, hombre muerto, conciliación, verificador en proceso aparte, registro duradero
 antes del envío, consulta antes de reenviar); libro solo de altas; abstención ante lo que no sabe
 apuntar; desviaciones declaradas con honestidad. Lo que falla es tratar «declarado» como «superado».
+
+## Tanda A aplicada (2026-12-08, aprobada por el titular)
+
+- O1: el envío exige la decisión del Risk Engine de la sesión anterior (`runtime/submit.py`); test
+  con una señal de vida reciente sin decisión.
+- O2: bloqueo consultivo de PostgreSQL para la cuenta paper (`runtime/ibkr_paper.exclusive`, test de
+  integración con dos conexiones) y un solo trabajo por bróker en Dagster (`tag_concurrency_limits`).
+- O3: prefijo `DU` fijo en el código (adaptador y Flex) y puertos de la cuenta real (4001/7496)
+  rechazados; tests que editan `config/ibkr.yaml` y no consiguen habilitar la cuenta real.
+- O5: el token Flex solo va a `*.interactivebrokers.com`; tests con dominios parecidos.
+- Simulacro: una orden de estado incierto no se reenvía (congela y avisa); el resumen publica la
+  mayor diferencia de caja de todas las conciliaciones (G4).
+- Comentarios de la subasta de cierre corregidos en `config/operacion.yaml` y `config/costes.yaml`.
+- O4 (liquidez mínima por debajo de 6.667 €) pasa a la tanda B: el gemelo de la puerta usa el mismo
+  verificador, así que cambiarla altera un comportamiento validado y hay que medirlo antes.

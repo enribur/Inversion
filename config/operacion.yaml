@@ -6,7 +6,7 @@ datos:
 
 # Verificador previo a cada orden (hito 2.4, docs/plan_fase2.md §2.4 rediseñado). Solo puede impedir órdenes.
 verificador:
-  limite_precio: 0.03               # subasta de cierre con límite (LOC): último cierre × (1 ± 3 %), el collar del verificador (preregistro 2.7d)
+  limite_precio: 0.03               # limitada del día en sesión (11:00; IBKR no admite LOC por la API): último cierre × (1 ± 3 %), el collar del verificador (preregistro 2.7d, decisión del titular 2026-12-08)
   collar: 0.03                      # el verificador rechaza un límite a más de un 3 % del último cierre
   salto_maximo_cierre: 0.20         # cierre a más de un 20 % de la mediana de las 5 sesiones anteriores: precio anómalo
   orden_maxima_eur: 1500            # tope por orden de VENTA: el mayor entre esto y la fracción del patrimonio

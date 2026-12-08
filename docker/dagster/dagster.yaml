@@ -15,6 +15,10 @@ run_coordinator:
   class: QueuedRunCoordinator
   config:
     max_concurrent_runs: 2
+    tag_concurrency_limits:       # un solo trabajo a la vez por bróker (auditoría 2026-12-08, O2)
+      - key: inversion/broker
+        value: {applyLimitPerUniqueValue: true}
+        limit: 1
 
 telemetry:
   enabled: false

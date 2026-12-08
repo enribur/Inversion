@@ -40,7 +40,7 @@ import sqlalchemy as sa
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
 from inversion.calendar.exchanges import nth_session_after, sessions_between, sessions_since
-from inversion.db.schema import order_submission
+from inversion.db.schema import order_submission, risk_decision
 from inversion.guard import killswitch as K
 from inversion.guard.verifier import Verdict, cost_of, load_rules, verify
 from inversion.portfolio.ledger import load, order_ref_of, replay
@@ -203,6 +203,16 @@ def submit_plan(
         return block(f"congelado: {fz[1]}", "urgente", "congelado")
     if why := K.dead_man(conn, account, now, cfg.dead_man_hours, prev_session):
         return block(why, "urgente", "hombre_muerto")
+    # La señal de vida la escribe la decisión; en la cuenta del bróker se decide la mañana
+    # siguiente, así que la de ayer cubriría un fallo de hoy (auditoría 2026-12-08, O1): hace falta
+    # la decisión de la sesión anterior.
+    decided = conn.execute(
+        sa.select(sa.func.count()).select_from(risk_decision).where(
+            risk_decision.c.account == account, risk_decision.c.day == prev_session)
+    ).scalar()  # fmt: skip
+    if not decided:
+        return block(f"hombre muerto: sin decisión para la sesión {prev_session}", "urgente",
+                     "hombre_muerto")  # fmt: skip
     ps = plan_state(conn, account)
     known = market.sessions(date(1900, 1, 1), prev_session)  # con precio al cierre de ayer
     if ps.last is None or not ps.last["orders"] or ps.last["day"] not in known:

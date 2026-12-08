@@ -95,6 +95,30 @@ def test_config_is_paper_and_local_only() -> None:
     assert CFG.port == 4002 and CFG.host == "127.0.0.1" and CFG.allowed_prefixes == ("DU",)
 
 
+LIVE_CHANGES = [
+    ("port: 4002", "port: 4001"),
+    ("port: 4002", "port: 7496"),
+    ("cuentas_permitidas: [DU]", "cuentas_permitidas: [DU, U]"),
+    ("cuentas_permitidas: [DU]", "cuentas_permitidas: []"),
+]
+
+
+@pytest.mark.parametrize("change", LIVE_CHANGES)
+def test_the_live_account_cannot_be_enabled_from_the_config(change: tuple[str, str],
+                                                            tmp_path: Any) -> None:  # fmt: skip
+    """Auditoría 2026-12-08, O3: la prohibición de operar en real hasta la Fase 5 está en el
+    código; editar config/ibkr.yaml no la levanta."""
+    from inversion.broker.ibkr import load_ibkr_config
+    from inversion.core.config import config_dir
+
+    text = (config_dir() / "ibkr.yaml").read_text(encoding="utf-8")
+    assert change[0] in text
+    path = tmp_path / "ibkr.yaml"
+    path.write_text(text.replace(change[0], change[1]), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"real|paper"):
+        load_ibkr_config(path)
+
+
 def test_limits_round_to_the_tick_towards_the_close() -> None:
     inc = [(0.0, 0.001), (10.0, 0.005)]
     assert round_to_tick(101.2377, +1, inc) == pytest.approx(101.235)  # compra: abajo

@@ -89,9 +89,14 @@ IID = {101: 1, 102: 2}  # conId → instrument_id (sintéticos)
 # --- Descarga -----------------------------------------------------------------------------------
 
 
+IBKR_URL = (
+    "https://gdcdyn.interactivebrokers.com/Universal/servlet/FlexStatementService.GetStatement"
+)
+
+
 class FakeFlex:
     def __init__(self, statement: bytes, pending: int = 1, send_error: str | None = None,
-                 url: str = "https://flex.example/GetStatement") -> None:  # fmt: skip
+                 url: str = IBKR_URL) -> None:  # fmt: skip
         self.statement, self.pending, self.send_error, self.url = (
             statement,
             pending,
@@ -128,7 +133,9 @@ def test_fetch_waits_while_ibkr_generates_the_statement() -> None:
     assert slept == [5, 5]
     first, last = parse_qs(urlparse(http.calls[0]).query), parse_qs(urlparse(http.calls[-1]).query)
     assert first == {"t": ["SECRETO"], "q": ["123"], "v": ["3"]}
-    assert last["q"] == ["REF42"] and http.calls[-1].startswith("https://flex.example/")
+    assert last["q"] == ["REF42"] and http.calls[-1].startswith(
+        "https://gdcdyn.interactivebrokers.com/"
+    )
 
 
 def test_fetch_errors_never_show_the_token() -> None:
@@ -155,6 +162,24 @@ def test_fetch_needs_configuration_and_https(monkeypatch: pytest.MonkeyPatch) ->
         F.fetch(http=FakeFlex(b""))
     with pytest.raises(F.FlexError, match="https"):
         F.fetch("T", "1", http=FakeFlex(b"", url="http://flex.example/x"), sleep=lambda s: None)
+
+
+@pytest.mark.parametrize("url", ["https://flex.example/GetStatement",
+                                 "https://interactivebrokers.com.evil.example/x",
+                                 "https://evilinteractivebrokers.com/x"])  # fmt: skip
+def test_the_token_only_goes_to_ibkr(url: str) -> None:
+    """Auditoría 2026-12-08, O5: el token viaja en la URL que devuelve la respuesta; si no es de
+    IBKR, no se pide nada más."""
+    http = FakeFlex(statement_xml(DAY), url=url)
+    with pytest.raises(F.FlexError, match="fuera de IBKR"):
+        F.fetch("SECRETO", "1", http=http, sleep=lambda s: None)
+    assert len(http.calls) == 1  # solo la primera petición, a la dirección fija de IBKR
+
+
+def test_a_live_account_statement_is_refused_even_if_configured() -> None:
+    xml = statement_xml(DAY, account="U1234567")
+    with pytest.raises(F.FlexUnsupported, match="paper"):
+        F.parse(xml, allowed_prefixes=("DU", "U"))
 
 
 # --- Lectura ------------------------------------------------------------------------------------

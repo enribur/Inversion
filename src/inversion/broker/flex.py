@@ -45,6 +45,8 @@ from inversion.portfolio.ledger import Event, Kind
 from inversion.runtime.submit import BrokerDown, BrokerSnapshot
 
 BASE_URL = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService"
+IBKR_DOMAIN = "interactivebrokers.com"
+PAPER_PREFIXES = ("DU",)  # como broker.ibkr: solo extractos de cuenta paper hasta la Fase 5
 USER_AGENT = "inversion-data-client/0.1"
 IN_PROGRESS = "1019"  # «Statement generation in progress. Please try again shortly.»
 IB_TZ = ZoneInfo("America/New_York")  # horas de los extractos Flex: hora del Este
@@ -101,8 +103,12 @@ def fetch(token: str | None = None, query_id: str | None = None, http: Http = _h
                         f"({root.findtext('ErrorMessage')})")  # fmt: skip
     ref = root.findtext("ReferenceCode") or ""
     url = (root.findtext("Url") or f"{base_url}/GetStatement").strip()
-    if not ref or not url.startswith("https://"):
-        raise FlexError("Flex: respuesta sin código de referencia o con una URL no https")
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if not ref or not url.startswith("https://") or not (
+            host == IBKR_DOMAIN or host.endswith("." + IBKR_DOMAIN)):  # fmt: skip
+        # El token va en la URL que devuelve la respuesta: solo a IBKR (auditoría 2026-12-08, O5)
+        raise FlexError("Flex: respuesta sin código de referencia o con una URL no https o "
+                        "fuera de IBKR")  # fmt: skip
     q2 = urllib.parse.urlencode({"t": token, "q": ref, "v": "3"})
     waited = 0.0
     while True:
@@ -191,7 +197,7 @@ def parse(data: bytes, allowed_prefixes: Iterable[str] = ("DU",)) -> Statement:
         raise FlexUnsupported(f"{len(sts)} extractos: se espera uno (una cuenta)")
     st = sts[0]
     acct = st.get("accountId", "")
-    if not acct.startswith(tuple(allowed_prefixes)):
+    if not (acct.startswith(tuple(allowed_prefixes)) and acct.startswith(PAPER_PREFIXES)):
         raise FlexUnsupported("cuenta no permitida: solo una cuenta paper hasta la Fase 5")
     gen = _datetime(st.get("whenGenerated"), "whenGenerated")
 

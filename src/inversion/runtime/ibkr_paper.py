@@ -25,7 +25,8 @@ Diferencias con la sombra, declaradas:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -143,9 +144,39 @@ def flex_events(engine: sa.Engine, now: datetime, account: str, day: Any, st: F.
     return events
 
 
+LOCK_KEY = 25_000_001  # bloqueo consultivo de PostgreSQL de la cuenta paper de IBKR
+
+
+@contextmanager
+def exclusive(engine: sa.Engine) -> Iterator[bool]:
+    """Un solo proceso a la vez con la cuenta paper (mañana, envío, simulacro), aunque Dagster
+    lance dos (un relanzamiento manual, una mañana lenta que llega a las 11:00): auditoría
+    2026-12-08, O2. En PostgreSQL, bloqueo consultivo de sesión; sin él (SQLite de los tests),
+    sin bloqueo."""
+    if engine.dialect.name != "postgresql":
+        yield True
+        return
+    with engine.connect() as conn:
+        got = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY})
+                   .scalar())  # fmt: skip
+        try:
+            yield got
+        finally:
+            if got:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
+
+
 def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
             fetch: Callable[[], bytes] = F.fetch, archive: F.FlexArchive | None = None,
             last_try: bool = False) -> Any:  # fmt: skip
+    with exclusive(engine) as mine:
+        if not mine:
+            return Waiting("otro proceso con la cuenta paper en curso; se reintenta después")
+        return _morning(engine, now, account, fetch, archive, last_try)
+
+
+def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[], bytes],
+             archive: F.FlexArchive | None, last_try: bool) -> Any:  # fmt: skip
     today = now.astimezone(UTC).date()
     if not is_session(today):
         return Waiting(f"{today}: sin sesión")
@@ -188,6 +219,18 @@ def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
 
 def submit_window(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
                   client: Any = None, archive: F.FlexArchive | None = None) -> Any:  # fmt: skip
+    with exclusive(engine) as mine:
+        if not mine:
+            with engine.begin() as conn:
+                K.raise_alert(conn, account, "urgente", "envio_simultaneo",
+                              "otro proceso con la cuenta paper en curso a las 11:00: este "
+                              "envío no sale", now)  # fmt: skip
+            return Waiting("otro proceso con la cuenta paper en curso")
+        return _submit_window(engine, now, account, client, archive)
+
+
+def _submit_window(engine: sa.Engine, now: datetime, account: str, client: Any,
+                   archive: F.FlexArchive | None) -> Any:  # fmt: skip
     today = now.astimezone(UTC).date()
     if not is_session(today):
         return Waiting(f"{today}: sin sesión")
