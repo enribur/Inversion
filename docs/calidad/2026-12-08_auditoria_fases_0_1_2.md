@@ -187,6 +187,6 @@ el verificador actual y con la liquidez mínima (caja + XEON ≥ 5 %) comprobada
 Tests: fidelidad exacta gemelo = motor con el suelo activo; sin vetos y nunca por debajo del 5 % por
 el circuito real; control (verificador siempre activo sin la reserva → vetos). Diagnóstico repetido
 con la variante completa («reserva»): 0 vetos y 0 fines de mes por debajo del 5 % en los 7 inicios;
-operaciones 21-24 (actual 21-24); TWR anual de −0,7 a +0,3 pp frente al actual; caja media del
+operaciones 21-24 (actual 21-24); TWR anual de −0,07 a +0,26 pp frente al actual; caja media del
 primer año 27-32 % (actual 26-31 %). Borrador de la sexta ejecución:
 `docs/calidad/2026-12-08_preregistro_2_7e_borrador.md`.

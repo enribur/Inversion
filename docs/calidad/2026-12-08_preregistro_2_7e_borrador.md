@@ -12,8 +12,8 @@ commit, antes de implementar las variantes y de medir.
 - **Cambios desde la quinta ejecución** que afectan a lo que mide la puerta:
   - D2: la frescura de los precios usa el calendario publicado de cada bolsa (commit `efe01a9`);
   - O4: liquidez mínima siempre (commit `0acdda6`, `operativa.liquidez_minima_siempre`). Medido en
-    36 meses desde 7 inicios: 0 vetos, 0 fines de mes por debajo del 5 %, TWR anual entre −0,7 y
-    +0,3 pp frente al actual.
+    36 meses desde 7 inicios: 0 vetos, 0 fines de mes por debajo del 5 %, TWR anual entre −0,07 y
+    +0,26 pp frente al actual.
 
 ## Cambios declarados (no son de política de asignación)
 
