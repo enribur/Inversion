@@ -1,5 +1,6 @@
 """Ciclo diario con la cuenta paper de IBKR (hito 2.5-2.6), de extremo a extremo, contra un IBKR
-FALSO: un mercado que ejecuta las órdenes LOC al cierre y entrega cada noche el extracto Flex.
+FALSO: un mercado que ejecuta las limitadas del día (al cierre, como aproximación del precio en
+sesión) y entrega cada noche el extracto Flex.
 
 Lo que se comprueba es la fontanería real: extracto → libro (con la hora real de llegada) →
 decisión → conciliación con el extracto → verificador → envío por el adaptador → ejecución →
@@ -10,7 +11,7 @@ día, nada se congela y repetir un momento no duplica nada. Mercado sintético
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from functools import partial
 from pathlib import Path
@@ -30,6 +31,7 @@ from inversion.backtest.config import load_costs, load_tax
 from inversion.backtest.engine import first_session_of_month
 from inversion.backtest.synthetic import pit_reader
 from inversion.broker.flex import FlexArchive, parse
+from inversion.broker.ibkr import load_ibkr_config
 from inversion.calendar.exchanges import is_session
 from inversion.db.schema import alert, guard_event, portfolio_event, risk_decision
 from inversion.guard import killswitch as K
@@ -73,7 +75,7 @@ class FakeExchange:
         day = self.today
         assert day is not None
         for d, contract, order in self.placed:
-            if d != day or order.orderType != "LOC":
+            if d != day or order.orderType != "LMT":
                 continue
             con, qty, side = contract.conId, float(order.totalQuantity), order.action
             px = round(self.market.bars[con][day].close, 2)
@@ -123,7 +125,12 @@ class FakeIB:
         return [NS(tag="CashBalance", value=str(round(self.ex.cash, 2)), currency="EUR")]
 
     def qualifyContracts(self, *contracts: Any) -> list[Any]:
-        sym = next(s for s in SYM if s.rpartition(".")[0] == contracts[0].symbol)
+        c = contracts[0]
+        if getattr(c, "secId", ""):  # por ISIN (el adaptador real)
+            day = self.ex.today
+            return [self._c(next(i for i in SYM.values()
+                                 if self.ex.market.info[i].isin_on(day) == c.secId))]  # fmt: skip
+        sym = next(s for s in SYM if s.rpartition(".")[0] == c.symbol)
         return [self._c(SYM[sym])]
 
     def reqContractDetails(self, contract: Any) -> list[Any]:
@@ -167,15 +174,29 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     ctx = Context(market, pit_reader(market), IDS, load_costs(), load_tax(), tables,
                   guard=load_guard_config())  # fmt: skip
     monkeypatch.setattr(IB, "build_context", lambda engine, today, now=None: (SYS, ctx))
+    real = replace(load_ibkr_config(), virtual_cushion=0.0)  # aportaciones reales por Flex
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: real)
     return market, days, ctx, FlexArchive(tmp_path / "flex")
 
 
+CUSHION = 1_000_000.0
+
+
+@pytest.fixture
+def virtual(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """La cuenta paper real: nace con 1.000.000 EUR ficticios y el sistema opera una subcuenta."""
+    cfg = replace(load_ibkr_config(), virtual_cushion=CUSHION)
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
+    return world
+
+
 def _run(db: sa.Engine, ex: FakeExchange, days: list[date], arch: FlexArchive,
-         repeat: int = 1) -> list[Any]:  # fmt: skip
+         repeat: int = 1, deposits: bool = True) -> list[Any]:  # fmt: skip
     ib, outs, prev = FakeIB(ex), list[Any](), None
     for d in days:
         first = prev is None
-        ex.open(d, (100.0 if first else 250.0) if first_session_of_month(d, prev) else 0.0)
+        due = (100.0 if first else 250.0) if first_session_of_month(d, prev) else 0.0
+        ex.open(d, due if deposits else 0.0)
         if prev is not None:
             statement = ex.eod[prev]
             for _ in range(repeat):
@@ -260,6 +281,62 @@ def test_a_foreign_trade_in_the_statement_freezes_nothing_but_is_not_booked(worl
     db, ex = _db(), FakeExchange(market)
     ex.open(days[0], 100.0)
     ex.trades.append(trade("manual", 1, "BUY", 1, 10.0, 1.0, "20270104;113500", "X1"))
+    ex.close()
+    out = IB.morning(db, datetime.combine(days[1], time(7, 30), MAD),
+                     fetch=lambda: ex.eod[days[0]], archive=arch)  # fmt: skip
+    assert isinstance(out, IB.Waiting) and "revisión manual" in out.reason
+    with db.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(portfolio_event)).scalar() == 0
+        assert conn.execute(sa.select(alert.c.kind)).scalars().all() == ["flex"]
+
+
+def test_the_virtual_subaccount_trades_and_reconciles_inside_a_big_paper_account(
+        virtual: Any) -> None:  # fmt: skip
+    """La cuenta paper nace con 1.000.000 EUR: el sistema opera 100 € + 250 €/mes (flujos
+    virtuales del libro) y concilia restando el colchón; nada se congela."""
+    market, days, ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    outs = _run(db, ex, days, arch, deposits=False)
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+        assert not frozen, frozen
+        assert not conn.execute(sa.select(alert.c.kind, alert.c.message)).all()
+        events = load(conn, IB.ACCOUNT, datetime.combine(days[-1], time(23, 59), MAD))
+    assert len([e for e in events if e.kind.value == "compra"]) >= 3
+    flows = [e for e in events if IB.is_virtual(e)]
+    assert flows and flows[0].cash_eur == 100.0 and all(e.cash_eur == 250.0 for e in flows[1:])
+    state = replay([e for e in events if e.valid_from <= days[-2]], ctx.tax_cfg)
+    last = parse(ex.eod[days[-2]])
+    assert {p.con_id: p.qty for p in last.positions} == state.positions()
+    offset = IB.virtual_offset(events, CUSHION)(days[-2])
+    assert round(last.cash["EUR"] - offset, 2) == round(state.cash, 2)
+    sub = [o for o in outs if isinstance(o, SubmitOutcome)]
+    assert not [o for o in sub if o.blocked == "reconciliación fallida"]
+    assert sum(len(o.sent) for o in sub) >= 3
+
+
+def test_a_gap_beyond_the_tolerance_in_the_virtual_subaccount_freezes(virtual: Any) -> None:
+    """Tolerancia de la conciliación: 1 € (config/operacion.yaml); 1,01 € de más congela."""
+    market, days, _ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _run(db, ex, days[:40], arch, deposits=False)
+    ex.cash -= 1.01  # el bróker se desvía del libro + colchón más que la tolerancia
+    ex.open(days[40])
+    ex.close()
+    IB.morning(db, datetime.combine(days[41], time(7, 30), MAD),
+               fetch=partial(bytes, ex.eod[days[40]]), archive=arch)  # fmt: skip
+    out = IB.submit_window(db, datetime.combine(days[41], time(11, 0), MAD), client=FakeIB(ex),
+                           archive=arch)  # fmt: skip
+    assert isinstance(out, SubmitOutcome) and out.blocked == "reconciliación fallida"
+
+
+def test_a_real_deposit_in_the_virtual_subaccount_is_not_booked(virtual: Any) -> None:
+    """Un ingreso en el extracto (p. ej., el saldo ficticio inicial) es del colchón: no se apunta
+    (el sistema lo invertiría) y se avisa."""
+    market, days, _ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=0.0)
+    ex.open(days[0], CUSHION)
     ex.close()
     out = IB.morning(db, datetime.combine(days[1], time(7, 30), MAD),
                      fetch=lambda: ex.eod[days[0]], archive=arch)  # fmt: skip

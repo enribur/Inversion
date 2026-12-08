@@ -305,14 +305,14 @@ def test_buys_are_sized_at_the_limit_price() -> None:
     assert out.adjusted == {"c": (5.0, 4.0)} and orders[0]["qty"] == 4.0
 
 
-def test_unfilled_closing_auction_orders_are_resent_daily_until_the_window_ends(s: Setup) -> None:
-    """Preregistro 2.7d: orden del día a la subasta de cierre (LOC). Sin ejecutar, al día siguiente
-    se reenvía con los mismos títulos, el límite sobre el nuevo cierre y otra referencia de bróker;
-    el mismo día no se reenvía; pasada la quinta sesión tras el plan, caduca."""
+def test_unfilled_day_limit_orders_are_resent_daily_until_the_window_ends(s: Setup) -> None:
+    """Preregistro 2.7d: limitada del día (en sesión: IBKR no admite LOC). Sin ejecutar, al día
+    siguiente se reenvía con los mismos títulos, el límite sobre el nuevo cierre y otra referencia
+    de bróker; el mismo día no se reenvía; pasada la quinta sesión tras el plan, caduca."""
     first = s.submit()
     assert first.sent
     rows = [r for r in s.rows(order_submission) if r["status"] == "enviada"]
-    assert all(r["order"]["tif"] == "LOC" and r["order"]["good_till"] == str(s.today)
+    assert all(r["order"]["tif"] == "DAY" and r["order"]["good_till"] == str(s.today)
                for r in rows)  # fmt: skip
     calls = s.broker.calls
     assert not s.submit().sent and s.broker.calls == calls  # mismo día: no se reenvía
@@ -461,8 +461,8 @@ def _ibkr(s: Setup, flex: bool) -> Any:
                    make_contract=lambda x: type("C", (), {"symbol": x})())  # fmt: skip
 
 
-def test_a_plan_goes_out_through_the_ibkr_adapter_as_closing_auction_orders(s: Setup) -> None:
-    """Hito 2.5: el circuito real de envío con el adaptador de IBKR: órdenes LOC del día, títulos
+def test_a_plan_goes_out_through_the_ibkr_adapter_as_day_limit_orders(s: Setup) -> None:
+    """Hito 2.5: el circuito real de envío con el adaptador de IBKR: limitadas del día, títulos
     enteros, `orderRef` = referencia de bróker del sistema y límite dentro del collar."""
     ib, s.broker = _ibkr(s, flex=True)
     out = s.submit()
@@ -471,7 +471,7 @@ def test_a_plan_goes_out_through_the_ibkr_adapter_as_closing_auction_orders(s: S
     rows = {r["order"]["broker_ref"]: r["order"] for r in s.rows(order_submission)
             if r["status"] == "enviada"}  # fmt: skip
     for _, o in ib.placed:
-        assert o.orderType == "LOC" and o.tif == "DAY" and o.totalQuantity == int(o.totalQuantity)
+        assert o.orderType == "LMT" and o.tif == "DAY" and o.totalQuantity == int(o.totalQuantity)
         mine = rows[o.orderRef]
         assert abs(o.lmtPrice / mine["limit_eur"] - 1) < 0.001  # solo el redondeo al tick
         assert (o.action == "BUY") == (mine["side"] > 0)

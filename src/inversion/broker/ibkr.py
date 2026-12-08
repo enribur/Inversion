@@ -1,7 +1,14 @@
 """Adaptador de IBKR (hito 2.5): la interfaz `Broker` del envío sobre la API de IB Gateway.
 
-- Órdenes a la subasta de cierre con límite (LOC, del día), con `orderRef` = referencia de bróker
-  del sistema («<order_ref>@<día>»), el límite redondeado al tick de la bolsa hacia el cierre.
+- Órdenes limitadas del día en sesión (LMT, DAY), con `orderRef` = referencia de bróker del sistema
+  («<order_ref>@<día>»), el límite redondeado al tick de la bolsa hacia el cierre. IBKR no admite
+  por la API la subasta de cierre (LOC) ni en XETRA ni en Madrid (comprobado en la cuenta paper el
+  2026-12-08); el titular eligió la limitada en sesión con el mismo collar (preregistro 2.7d).
+- Contratos identificados por ISIN en la bolsa del sistema (XETRA = `IBIS2` para ETF; Madrid =
+  `BM`): IBKR registra algunos ETF con otro símbolo principal (p. ej., EUNL como IWDA).
+- Subcuenta virtual (`subcuenta_virtual`): la cuenta paper nace con un saldo ficticio grande; la
+  caja del bróker se reduce a la del sistema restándole un desfase conocido por fecha
+  (`cash_offset`), con la misma tolerancia de conciliación.
 - Solo cuentas paper (`cuentas_permitidas`); cualquier otra, sin conexión o sin sesión iniciada
   (2FA sin confirmar): `BrokerDown` y el envío se abstiene con alerta. Nunca se reintenta en bucle
   ni se intenta saltar la autenticación: la sesión la inicia el titular en IB Gateway.
@@ -45,6 +52,7 @@ class IbkrConfig:
     allowed_prefixes: tuple[str, ...]
     currency: str
     exchanges: dict[str, str]
+    virtual_cushion: float = 0.0  # saldo ficticio inicial de la cuenta paper (0: sin subcuenta)
 
 
 def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
@@ -54,10 +62,12 @@ def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
     host = os.environ.get("IBKR_HOST") or str(raw["host"])
     if host not in LOCAL_HOSTS:
         raise ValueError("IBKR: solo se admite la API local")
+    virtual = raw.get("subcuenta_virtual") or {}
     return IbkrConfig(host, int(raw["port"]), int(raw["client_id"]),
                       float(raw["timeout_s"]), float(raw["espera_estado_s"]),
                       tuple(str(p) for p in raw["cuentas_permitidas"]), str(raw["divisa"]),
-                      {str(k): str(v) for k, v in raw["bolsas"].items()})  # fmt: skip
+                      {str(k): str(v) for k, v in raw["bolsas"].items()},
+                      float(virtual.get("colchon_eur", 0.0)))  # fmt: skip
 
 
 class IbClient(Protocol):
@@ -85,12 +95,15 @@ def round_to_tick(price: float, side: int, increments: Sequence[tuple[float, flo
     return float(q * inc)
 
 
-def _stock(symbol: str, exchanges: Mapping[str, str], currency: str) -> Any:
-    from ib_async import Stock
+def _stock(symbol: str, exchanges: Mapping[str, str], currency: str, isin: str = "") -> Any:
+    from ib_async import Contract, Stock
 
     ticker, _, suffix = symbol.rpartition(".")
     if suffix not in exchanges:
         raise ValueError(f"{symbol}: bolsa sin correspondencia en IBKR")
+    if isin:  # por ISIN en la bolsa del sistema: el símbolo de IBKR puede no ser el de la bolsa
+        return Contract(secType="STK", secIdType="ISIN", secId=isin, exchange=exchanges[suffix],
+                        currency=currency)  # fmt: skip
     return Stock(ticker, exchanges[suffix], currency)
 
 
@@ -104,6 +117,9 @@ class IbkrBroker:
     _ticks: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     _account: str | None = None
     archive: Any = None  # FlexArchive; por defecto, el de INVERSION_DATA_DIR
+    isins: Mapping[str, str] = field(default_factory=dict)  # símbolo → ISIN (contrato por ISIN)
+    cash_offset: Any = None  # (fecha) → desfase de caja de la subcuenta virtual; None: sin desfase
+    session: date | None = None  # sesión del envío (desfase de la foto); por defecto, la de hoy
 
     # --- sesión -------------------------------------------------------------------------------
     def _ready(self) -> str:
@@ -121,7 +137,7 @@ class IbkrBroker:
     def _contract(self, symbol: str) -> Any:
         if symbol not in self._contracts:
             make = self.make_contract or (
-                lambda s: _stock(s, self.cfg.exchanges, self.cfg.currency)
+                lambda s: _stock(s, self.cfg.exchanges, self.cfg.currency, self.isins.get(s, ""))
             )
             got = [c for c in self.client.qualifyContracts(make(symbol)) if getattr(c, "conId", 0)]
             if len(got) != 1:
@@ -157,14 +173,22 @@ class IbkrBroker:
         for p in self.client.positions(acct):
             if float(p.position) != 0:
                 pos[self._symbol_of(p.contract)] = float(p.position)
-        cash = {v.currency: float(v.value) for v in self.client.accountValues(acct)
-                if v.tag == "CashBalance" and v.currency not in ("BASE", "")}  # fmt: skip
+        values = list(self.client.accountValues(acct))
+        # IBKR da la caja por divisa como «CashBalance» o, según la suscripción, «$LEDGER-…».
+        tag = next((t for t in ("CashBalance", "$LEDGER-CashBalance")
+                    if any(v.tag == t for v in values)), "CashBalance")  # fmt: skip
+        cash = {v.currency: float(v.value) for v in values
+                if v.tag == tag and v.currency not in ("BASE", "")}  # fmt: skip
         other = {c: x for c, x in cash.items() if c != self.cfg.currency and abs(x) > 0.005}
         if other:
             raise BrokerDown(f"caja en otra divisa ({sorted(other)}): el sistema solo opera en EUR")
         if self.cfg.currency not in cash:
             raise BrokerDown("sin saldo en EUR en la foto de la cuenta")
-        return BrokerSnapshot(pos, cash[self.cfg.currency])
+        today = self.session or datetime.now(MARKET_TZ).date()
+        return BrokerSnapshot(pos, round(cash[self.cfg.currency] - self._offset(today), 2))
+
+    def _offset(self, day: date) -> float:
+        return float(self.cash_offset(day)) if self.cash_offset is not None else 0.0
 
     def statement(self, day: date) -> BrokerSnapshot:
         """El extracto Flex de `day`, archivado por la importación de la mañana (no se vuelve a
@@ -177,7 +201,8 @@ class IbkrBroker:
         if st.account != acct:
             raise BrokerDown("el extracto Flex es de otra cuenta que la de IB Gateway")
         by_con = {self._contract(s).conId: s for s in self.symbols}
-        return snapshot(st, day, lambda c: by_con.get(c, f"IB:{c}"), self.cfg.currency)
+        snap = snapshot(st, day, lambda c: by_con.get(c, f"IB:{c}"), self.cfg.currency)
+        return BrokerSnapshot(snap.positions, round(snap.cash - self._offset(day), 2))
 
     def find(self, order_ref: str) -> Ack | None:
         self._ready()
@@ -195,8 +220,8 @@ class IbkrBroker:
         from ib_async import Order
 
         acct = self._ready()
-        if order.get("tif") != "LOC":
-            return Ack("rechazada", None, "solo órdenes a la subasta de cierre con límite (2.7d)")
+        if order.get("tif") != "DAY":
+            return Ack("rechazada", None, "solo órdenes limitadas del día (2.7d)")
         qty = float(order["qty"])
         if qty <= 0 or qty != int(qty):
             return Ack("rechazada", None, f"títulos no enteros: {qty}")
@@ -206,7 +231,7 @@ class IbkrBroker:
             return Ack("rechazada", None, f"{sym} cotiza en {contract.currency}, no en EUR")
         limit = round_to_tick(float(order["limit_eur"]), side, self._tick_table(sym))
         ib_order = Order(action="BUY" if side > 0 else "SELL", totalQuantity=int(qty),
-                         orderType="LOC", lmtPrice=limit, tif="DAY", account=acct,
+                         orderType="LMT", lmtPrice=limit, tif="DAY", account=acct,
                          orderRef=str(order.get("broker_ref", order["ref"])), transmit=True,
                          outsideRth=False)  # fmt: skip
         trade = self.client.placeOrder(contract, ib_order)
@@ -216,7 +241,7 @@ class IbkrBroker:
         if st in DEAD:
             msg = trade.log[-1].message if getattr(trade, "log", None) else st
             return Ack("rechazada", bid, f"IBKR: {msg}")
-        return Ack("enviada", bid, f"LOC límite {limit}")
+        return Ack("enviada", bid, f"LMT del día, límite {limit}")
 
 
 @dataclass(frozen=True)

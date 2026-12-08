@@ -497,3 +497,29 @@ no cuenta para el Deflated Sharpe.
     duplica nada. **Salvedad:** construido con la documentación pública de IBKR; el primer extracto real lo valida.
   - sensor de fallos de Dagster verificado con una ejecución lanzada por el daemon (alerta urgente creada); arreglo:
     con `INVERSION_BACKUP_DIR` vacío la copia buscaba la marca en la carpeta actual (ahora se abstiene).
+- **2.5, con la cuenta paper** (2026-12-08; cuenta aprobada por IBKR ese día, sin fondos reales):
+  - cuenta paper creada (nace con **1.000.000 EUR ficticios**), consulta Flex `inversion_diario` (todas las
+    columnas; Trades a nivel de ejecución con Order Reference) y token del Flex Web Service en `.env` (un año);
+    IBKR acepta el token (aún sin extracto: cuenta recién creada). IB Gateway 10.50 estable (firmado y notarizado),
+    modo IB API, cuenta paper, puerto 4002;
+  - `scripts/ibkr_comprobar.py` contra la cuenta real encontró tres fallos que los simuladores no podían ver:
+    1. EUNL, SXRP y 8PSG no se identifican por símbolo (IBKR registra p. ej. EUNL como IWDA): los contratos se
+       piden **por ISIN** en la bolsa del sistema; los ETF de XETRA están en `IBIS2`, no en `IBIS`;
+    2. la caja llega como `$LEDGER-CashBalance`, no como `CashBalance`: se aceptan las dos;
+    3. **IBKR no admite por la API la subasta de cierre (LOC) ni en XETRA ni en Madrid** (no está en los tipos de
+       orden de los contratos). Según el preregistro 2.7d decide el titular: **limitada del día en sesión**
+       (decisión del 2026-12-08), mismo collar (último cierre ± 3 %), mismo reenvío durante 5 sesiones, sin
+       parámetros nuevos. Corrección de la ejecución, no de la política (no cuenta para el Deflated Sharpe).
+       **Salvedad declarada:** la quinta ejecución de la puerta se midió con ejecución al cierre; con la limitada en
+       sesión se ejecuta al precio de las 11:00 (ruido de precio sin sesgo esperado; el diferencial ya está en los
+       costes). La semana de órdenes de prueba en paper mide la diferencia real;
+  - **subcuenta virtual**: el sistema opera dentro de la cuenta de 1 M€ una subcuenta con los flujos de la sombra
+    (100 € + 250 €/mes, IRPF desde la cuenta, como el motor validado), apuntados en el libro y no en el bróker. La
+    caja del bróker se concilia restándole el colchón (`config/ibkr.yaml`) y sumándole esos flujos, con la misma
+    tolerancia (1 €, `operacion.yaml`); las posiciones, tal cual. Un ingreso real en el extracto no se apunta (lo
+    invertiría): aviso y revisión manual;
+  - tras los arreglos, la comprobación pasa entera (5 contratos por ISIN, LMT admitida, caja leída); tests: 130
+    sesiones con la subcuenta virtual cuadran sin congelar, una desviación de 1,01 € congela, un ingreso real no se
+    apunta. Suite: 605 tests.
+  - Pendiente: validar el primer extracto Flex real; ajustes de IB Gateway (solo localhost, reinicio automático);
+    reiniciar Dagster; semana de órdenes de prueba (quitar «Read-Only API» solo con autorización del titular).

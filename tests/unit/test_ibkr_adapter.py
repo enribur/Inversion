@@ -34,6 +34,7 @@ class FakeIB:
     completed: list[Any] = field(default_factory=list)
     ambiguous: bool = False
     usd: set[str] = field(default_factory=set)
+    cash_tag: str = "CashBalance"
 
     def isConnected(self) -> bool:
         return self.connected
@@ -51,14 +52,14 @@ class FakeIB:
                 if s != "ajena"] + other  # fmt: skip
 
     def accountValues(self, account: str = "") -> list[Any]:
-        return [NS(tag="CashBalance", value=str(v), currency=c) for c, v in self.cash.items()]
+        return [NS(tag=self.cash_tag, value=str(v), currency=c) for c, v in self.cash.items()]
 
     def qualifyContracts(self, *contracts: Any) -> list[Any]:
         c = self._c(contracts[0].symbol)
         return [c, c] if self.ambiguous else [c]
 
     def reqContractDetails(self, contract: Any) -> list[Any]:
-        return [NS(marketRuleIds="7,8", validExchanges="SMART,IBIS", orderTypes="LMT,LOC,MOC")]
+        return [NS(marketRuleIds="7,8", validExchanges="SMART,IBIS", orderTypes="LMT,ALLOC,DAY")]
 
     def reqMarketRule(self, marketRuleId: int) -> Any:
         return TICKS if marketRuleId == 8 else []
@@ -87,7 +88,7 @@ def broker(ib: FakeIB) -> IbkrBroker:
 
 
 ORDER = {"ref": "abc", "symbol": "EUNL.XETRA", "side": 1, "qty": 3.0, "limit_eur": 101.2377,
-         "tif": "LOC", "good_till": "2027-06-08", "broker_ref": "abc@2027-06-08"}  # fmt: skip
+         "tif": "DAY", "good_till": "2027-06-08", "broker_ref": "abc@2027-06-08"}  # fmt: skip
 
 
 def test_config_is_paper_and_local_only() -> None:
@@ -133,16 +134,38 @@ def test_snapshot_maps_positions_and_eur_cash_and_flags_foreign_ones() -> None:
         broker(FakeIB(cash={"BASE": 10.0})).snapshot()
 
 
-def test_submit_sends_a_closing_auction_limit_order_with_the_system_reference() -> None:
+def test_submit_sends_a_day_limit_order_with_the_system_reference() -> None:
     ib = FakeIB()
     ack = broker(ib).submit(ORDER)
     assert ack.status == "enviada" and ack.broker_id == "501"
     _, o = ib.placed[0]
-    assert (o.action, o.totalQuantity, o.orderType, o.tif) == ("BUY", 3, "LOC", "DAY")
+    assert (o.action, o.totalQuantity, o.orderType, o.tif) == ("BUY", 3, "LMT", "DAY")
     assert o.orderRef == "abc@2027-06-08" and o.account == "DU1234567"
     assert o.lmtPrice == pytest.approx(101.235)  # regla 8 (IBIS), hacia el cierre
     sell = broker(ib).submit({**ORDER, "side": -1, "broker_ref": "s@x"})
     assert sell.status == "enviada" and ib.placed[1][1].lmtPrice == pytest.approx(101.24)
+
+
+def test_cash_is_read_with_the_ledger_tag_too_and_the_virtual_offset_applies() -> None:
+    """En la cuenta paper real la caja llega como «$LEDGER-CashBalance» (2026-12-08); con
+    subcuenta virtual, la foto y el extracto restan el desfase de la fecha."""
+    ib = FakeIB(cash={"EUR": 1_000_150.25, "BASE": 1_000_150.25}, cash_tag="$LEDGER-CashBalance")
+    assert broker(ib).snapshot().cash == pytest.approx(1_000_150.25)
+    b = IbkrBroker(ib, CFG, SYMS, make_contract=lambda s: NS(symbol=s),
+                   cash_offset=lambda d: 1_000_000.0 - 100.0)  # fmt: skip
+    assert b.snapshot().cash == pytest.approx(250.25)
+
+
+def test_contracts_are_identified_by_isin_on_the_system_exchange() -> None:
+    """IBKR registra EUNL con el símbolo principal IWDA: el contrato se pide por ISIN en IBIS2."""
+    from inversion.broker.ibkr import _stock
+
+    c = _stock("EUNL.XETRA", {"XETRA": "IBIS2", "MC": "BM"}, "EUR", "IE00B4L5Y983")
+    assert (c.secIdType, c.secId, c.exchange, c.currency, c.secType) == (
+        "ISIN", "IE00B4L5Y983", "IBIS2", "EUR", "STK")  # fmt: skip
+    plain = _stock("LYXIB.MC", {"XETRA": "IBIS2", "MC": "BM"}, "EUR")
+    assert (plain.symbol, plain.exchange) == ("LYXIB", "BM")
+    assert CFG.exchanges["XETRA"] == "IBIS2"  # ETF de XETRA en IBKR (cuenta paper, 2026-12-08)
 
 
 def test_submit_rejects_what_the_system_must_not_send() -> None:

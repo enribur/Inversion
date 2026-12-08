@@ -10,8 +10,9 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
      transferencias** (solo operar y consultar).
 2. **Cuenta paper:** Portal del cliente → Configuración → Cuenta paper. Anota el usuario paper (su
    número de cuenta empieza por `DU`). Es dinero ficticio.
-3. **IB Gateway** (versión estable) desde la web de IBKR. Ábrelo, elige **IB API** y **Paper
-   Trading**, y entra con el usuario paper. Confirma el 2FA en el móvil.
+3. **IB Gateway** (versión estable) desde la web de IBKR. Ábrelo, elige **IB API** (no «FIX CTCI») y
+   **Negociación simulada**, y entra con tu usuario. Confirma el 2FA en el móvil. Hecho el
+   2026-12-08 (IB Gateway 10.50).
 4. En IB Gateway → Configure → Settings → API → Settings:
    - Enable ActiveX and Socket Clients: activado;
    - Socket port: **4002**;
@@ -44,6 +45,18 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
 8. Avisa a Claude: ejecutará `uv run python scripts/ibkr_comprobar.py`, que **no envía nada** y
    comprueba la cuenta paper, los contratos de los cinco ETF, que XETRA y Madrid admiten la subasta
    de cierre con límite (LOC) y las tablas de ticks.
+
+## Lo comprobado con la cuenta (2026-12-08)
+
+- La cuenta paper nace con **1.000.000 EUR ficticios**. El sistema opera dentro una **subcuenta
+  virtual** (100 € + 250 €/mes, como la sombra): esos flujos están en el libro, no en el bróker, y la
+  caja del bróker se concilia restándole el colchón (`subcuenta_virtual` en `config/ibkr.yaml`).
+  No ingreses dinero en la cuenta paper: un ingreso real no se apunta y el sistema avisa.
+- **IBKR no admite la subasta de cierre (LOC) por la API** en XETRA ni en Madrid. El titular eligió
+  la **limitada del día en sesión** (11:00), con el mismo collar del 3 % y reenvío hasta 5 sesiones.
+- Los contratos se piden **por ISIN** (los ETF de XETRA están en `IBIS2`; IBKR registra algunos con
+  otro símbolo, p. ej. EUNL como IWDA).
+- Consulta Flex `inversion_diario` creada; token en `.env` (caduca a un año: renovarlo antes).
 
 ## Qué hace el sistema y qué no
 

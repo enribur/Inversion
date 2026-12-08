@@ -243,7 +243,8 @@ def submit_plan(
                   if d <= prev_session and market.valid_bar(iid, d) is not None][-6:]  # fmt: skip
         closes[system.instruments[c]] = [[str(d), p] for d, p in series]
     status = _status(conn, account)
-    # Preregistro 2.7d: subasta de cierre con límite (LOC, orden del día) sobre el último cierre
+    # Preregistro 2.7d: limitada del día (en sesión: IBKR no admite LOC en XETRA ni Madrid; decisión
+    # del titular del 2026-12-08) sobre el último cierre
     # ± `limite_precio`, redondeado hacia el cierre (nunca fuera del collar del verificador). Si no
     # se ejecuta, se reenvía en la sesión siguiente con el límite sobre el nuevo cierre, hasta la
     # quinta sesión tras el plan (como el motor retiene sus órdenes); después caduca.
@@ -256,7 +257,7 @@ def submit_plan(
         raw = last * (1 + cfg.limit_price * side) * 100
         limit = (math.floor(raw + 1e-9) if side > 0 else math.ceil(raw - 1e-9)) / 100
         orders.append({"ref": o["order_ref"], "symbol": sym, "side": side,
-                       "qty": float(o["qty"]), "limit_eur": limit, "tif": "LOC",
+                       "qty": float(o["qty"]), "limit_eur": limit, "tif": "DAY",
                        "good_till": str(day), "broker_ref": f"{o['order_ref']}@{day}"})  # fmt: skip
     # Ya ejecutadas (las ejecuciones entran en el libro con la referencia de la orden): nunca se
     # reenvían, ni tras un envío incierto (revisión del 2026-12-04, I4).

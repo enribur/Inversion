@@ -8,5 +8,8 @@ espera_estado_s: 2              # espera al estado de una orden tras enviarla
 cuentas_permitidas: [DU]        # prefijos de cuenta paper; cualquier otra → abstención (real prohibida hasta la Fase 5)
 divisa: EUR
 bolsas:                         # sufijo del símbolo del sistema → código de bolsa de IBKR
-  XETRA: IBIS
+  XETRA: IBIS2                  # ETF de XETRA en IBKR (comprobado en la cuenta paper, 2026-12-08)
   MC: BM
+subcuenta_virtual:              # la cuenta paper nace con 1.000.000 EUR ficticios (2026-12-08)
+  colchon_eur: 1000000          # el sistema opera una subcuenta de 100 € + 250 €/mes dentro; la caja del
+                                # bróker se concilia restando este colchón y sumando los flujos virtuales
