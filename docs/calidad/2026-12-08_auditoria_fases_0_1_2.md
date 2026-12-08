@@ -174,3 +174,19 @@ el verificador actual y con la liquidez mínima (caja + XEON ≥ 5 %) comprobada
   unos 33 € por debajo). Desde que compra XEON (el objetivo es el 20 %), está entre el 17 y el 52 %.
 - Observación aparte: por debajo de 6.667 € el sistema validado vende a veces 1 título (≈ 120 €)
   para reequilibrar, con la comisión mínima de 3 € (≈ 2,5 % de esa venta).
+
+## O4 arreglado (2026-12-08, aprobado por el titular; sin activar hasta después del simulacro)
+
+`operativa.liquidez_minima_siempre` (commit `0acdda6`):
+- el plan y el motor reservan caja (además del IRPF) + monetario ≥ `min_liquidity` al dimensionar
+  las compras, con la misma fórmula en el gemelo (`backtest.engine.liquidity_shortfall`);
+- el envío quita títulos, de uno en uno, a las compras que con el precio límite dejarían la
+  liquidez por debajo; lo mide el propio verificador;
+- el verificador la comprueba siempre.
+
+Tests: fidelidad exacta gemelo = motor con el suelo activo; sin vetos y nunca por debajo del 5 % por
+el circuito real; control (verificador siempre activo sin la reserva → vetos). Diagnóstico repetido
+con la variante completa («reserva»): 0 vetos y 0 fines de mes por debajo del 5 % en los 7 inicios;
+operaciones 21-24 (actual 21-24); TWR anual de −0,7 a +0,3 pp frente al actual; caja media del
+primer año 27-32 % (actual 26-31 %). Borrador de la sexta ejecución:
+`docs/calidad/2026-12-08_preregistro_2_7e_borrador.md`.
