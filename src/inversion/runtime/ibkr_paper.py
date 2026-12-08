@@ -10,10 +10,12 @@ Dos momentos por sesión (hora de Madrid), idempotentes:
   concilia el libro con el extracto archivado y envía el plan por el circuito real.
 
 Subcuenta virtual (`subcuenta_virtual` en config/ibkr.yaml): la cuenta paper nace con un saldo
-ficticio grande (1.000.000 EUR). El sistema opera dentro una subcuenta con las aportaciones del
-titular de la sombra (100 € al inicio, 250 €/mes) y el IRPF desde la cuenta, como el motor
-validado: son flujos VIRTUALES (en el libro, no en el bróker). La caja del bróker se concilia
-restándole el colchón y sumándole esos flujos (`virtual_offset`); las posiciones, tal cual (el
+ficticio grande (1.000.000 EUR). Mientras dura el simulacro de órdenes (`runtime.ibkr_drill`), la
+subcuenta espera y los dos momentos los atiende el simulacro. El sistema opera dentro una
+subcuenta con las aportaciones del titular de la sombra (100 € al inicio, 250 €/mes) y el IRPF
+desde la cuenta, como el motor validado: son flujos VIRTUALES (en el libro, no en el bróker). La
+caja del bróker se concilia restándole el colchón (la caja del extracto del primer día de la
+subcuenta, medida) y sumándole esos flujos (`measured_offset`); las posiciones, tal cual (el
 sistema es el único que opera la cuenta). Sin subcuenta, las aportaciones son las que IBKR registra.
 
 Diferencias con la sombra, declaradas:
@@ -24,7 +26,7 @@ Diferencias con la sombra, declaradas:
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,7 +41,7 @@ from inversion.portfolio.ledger import Event, Kind, append, load
 from inversion.runtime.context import build_context
 from inversion.runtime.daily import DayOutcome, run_day
 from inversion.runtime.shadow import INITIAL, MONTHLY
-from inversion.runtime.submit import BrokerDown, SubmitOutcome, submit_plan
+from inversion.runtime.submit import BrokerDown, submit_plan
 from inversion.runtime.twin import owner_flows
 
 ACCOUNT = "ibkr_paper"
@@ -63,6 +65,18 @@ def virtual_offset(events: list[Event], cushion: float) -> Any:
     return offset
 
 
+def measured_offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> Any:
+    """El desfase de la subcuenta con el colchón MEDIDO: la caja del extracto Flex del primer día
+    de la subcuenta (el de su primer flujo virtual), cuando aún no había operado. Así lo que dejó
+    antes otra prueba en la cuenta paper (p. ej., el simulacro de órdenes) no descuadra. Sin flujos
+    virtuales todavía, sin desfase (nada que conciliar)."""
+    days = [e.valid_from for e in events if is_virtual(e)]
+    if not days:
+        return None
+    first = archive.load(min(days), cfg.allowed_prefixes)
+    return virtual_offset(events, float(first.cash.get(cfg.currency, 0.0)))
+
+
 @dataclass(frozen=True)
 class Waiting:
     """Sin trabajo todavía (o hoy): no es un fallo."""
@@ -77,20 +91,11 @@ class Imported:
     outcome: DayOutcome
 
 
-def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
-            fetch: Callable[[], bytes] = F.fetch, archive: F.FlexArchive | None = None,
-            last_try: bool = False) -> Imported | Waiting:  # fmt: skip
-    today = now.astimezone(UTC).date()
-    if not is_session(today):
-        return Waiting(f"{today}: sin sesión")
-    day = previous_session(today)
-    with engine.connect() as conn:
-        done = conn.execute(sa.select(sa.func.count()).where(
-            risk_decision.c.account == account, risk_decision.c.day == day)).scalar()  # fmt: skip
-    if done:
-        return Waiting(f"{day}: extracto ya importado y día decidido")
-    cfg = load_ibkr_config()
-    archive = archive or F.default_archive()
+def statement_of(engine: sa.Engine, now: datetime, account: str, day: Any, cfg: Any,
+                 fetch: Callable[[], bytes], archive: F.FlexArchive,
+                 last_try: bool) -> F.Statement | Waiting:  # fmt: skip
+    """El extracto Flex de `day`, descargado y archivado; si aún no está, espera (y en el último
+    intento de la mañana, alerta)."""
 
     def alert(msg: str) -> Waiting:
         with engine.begin() as conn:
@@ -106,24 +111,73 @@ def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
         why = f"el extracto Flex disponible es del {st.to_date}, no del {day}"
         return alert(why + ": sin decisión hoy") if last_try else Waiting(why)
     archive.save(data, cfg.allowed_prefixes)
-    system, ctx = build_context(engine, today, now)
+    return st
+
+
+DRILL_PREFIX = "sim-"  # referencias de las órdenes del simulacro (runtime.ibkr_drill)
+
+
+def flex_events(engine: sa.Engine, now: datetime, account: str, day: Any, st: F.Statement,
+                ctx: Any, cfg: Any, drill: bool = False) -> list[Event] | Waiting:  # fmt: skip
+    """Los movimientos del extracto para el libro de `account`; lo que no sabe apuntar, aviso.
+    Las ejecuciones del simulacro (referencia «sim-…») van a su libro y el resto a la subcuenta;
+    los movimientos de caja, solo a la subcuenta."""
+    mine = [f for f in st.fills if f.order_ref.startswith(DRILL_PREFIX) == drill]
+    st = replace(st, fills=tuple(mine), cash_txs=() if drill else st.cash_txs)
+
+    def alert(msg: str) -> Waiting:
+        with engine.begin() as conn:
+            K.raise_alert(conn, account, "urgente", "flex", msg, now)
+        return Waiting(msg)
+
     isin_of = {iid: ctx.market.info[iid].isin_on(day) for iid in ctx.ids.values()}
     try:
         events = F.to_events(st, account, F.instrument_map(st, isin_of), now, cfg.currency)
     except (ValueError, F.FlexUnsupported) as err:
         return alert(f"extracto Flex del {day} sin apuntar: {err}; revisión manual")
-    if cfg.virtual_cushion > 0 and any(e.kind == Kind.APORTACION for e in events):
+    if cfg.virtual and any(e.kind == Kind.APORTACION for e in events):
         # Con subcuenta virtual, un ingreso real (p. ej., el saldo ficticio inicial de la cuenta
         # paper) es del colchón, no del sistema: apuntarlo le haría invertirlo.
         return alert(f"extracto Flex del {day} con un ingreso en la cuenta paper de subcuenta "
                      "virtual; revisión manual")  # fmt: skip
+    return events
+
+
+def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
+            fetch: Callable[[], bytes] = F.fetch, archive: F.FlexArchive | None = None,
+            last_try: bool = False) -> Any:  # fmt: skip
+    today = now.astimezone(UTC).date()
+    if not is_session(today):
+        return Waiting(f"{today}: sin sesión")
+    cfg = load_ibkr_config()
+    archive = archive or F.default_archive()
+    from inversion.runtime import ibkr_drill as D
+
+    if D.active(engine, cfg):  # el simulacro usa la cuenta paper: la subcuenta espera
+        drill = D.morning(engine, now, fetch=fetch, archive=archive, last_try=last_try)
+        if D.active(engine, cfg):
+            return Waiting(drill)
+        # el simulacro acaba de terminar: la subcuenta arranca hoy mismo
+    day = previous_session(today)
+    with engine.connect() as conn:
+        done = conn.execute(sa.select(sa.func.count()).where(
+            risk_decision.c.account == account, risk_decision.c.day == day)).scalar()  # fmt: skip
+    if done:
+        return Waiting(f"{day}: extracto ya importado y día decidido")
+    st = statement_of(engine, now, account, day, cfg, fetch, archive, last_try)
+    if isinstance(st, Waiting):
+        return st
+    system, ctx = build_context(engine, today, now)
+    events = flex_events(engine, now, account, day, st, ctx, cfg)
+    if isinstance(events, Waiting):
+        return events
     with engine.begin() as conn:
         try:
             n = append(conn, events, ctx.tax_cfg)
         except ValueError as err:  # libro irreproducible o un movimiento ya apuntado distinto
             K.freeze(conn, account, f"importación Flex del {day} rechazada: {err}", now)
             return Waiting(f"importación rechazada: {err}")
-        if cfg.virtual_cushion > 0:  # flujos del titular de la subcuenta, como en la sombra
+        if cfg.virtual:  # flujos del titular de la subcuenta, como en la sombra
             known = load(conn, account, now)
             first = min((e.valid_from for e in known), default=day)
             prev = previous_session(day) if known and previous_session(day) >= first else None
@@ -133,13 +187,17 @@ def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
 
 
 def submit_window(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
-                  client: Any = None, archive: F.FlexArchive | None = None,
-                  ) -> SubmitOutcome | Waiting:  # fmt: skip
+                  client: Any = None, archive: F.FlexArchive | None = None) -> Any:  # fmt: skip
     today = now.astimezone(UTC).date()
     if not is_session(today):
         return Waiting(f"{today}: sin sesión")
-    prev = previous_session(today)
     cfg = load_ibkr_config()
+    archive = archive or F.default_archive()
+    from inversion.runtime import ibkr_drill as D
+
+    if D.active(engine, cfg):
+        return Waiting(D.submit_window(engine, now, client=client, archive=archive))
+    prev = previous_session(today)
     system, ctx = build_context(engine, today, now)
     assert ctx.guard is not None
     own = client is None
@@ -154,8 +212,11 @@ def submit_window(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
         isins = {system.instruments[c]: isin for c, iid in ctx.ids.items()
                  if (isin := ctx.market.info[iid].isin_on(today))}  # fmt: skip
         with engine.connect() as conn:
-            offset = (virtual_offset(load(conn, account, now), cfg.virtual_cushion)
-                      if cfg.virtual_cushion > 0 else None)  # fmt: skip
+            try:
+                offset = (measured_offset(load(conn, account, now), archive, cfg)
+                          if cfg.virtual else None)  # fmt: skip
+            except F.FlexError as err:
+                return Waiting(f"sin el extracto del primer día de la subcuenta: {err}")
             broker = IbkrBroker(client, cfg, list(system.instruments.values()), archive=archive,
                                 isins=isins, cash_offset=offset, session=today)  # fmt: skip
             out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, today, prev, now,

@@ -11,5 +11,8 @@ bolsas:                         # sufijo del símbolo del sistema → código de
   XETRA: IBIS2                  # ETF de XETRA en IBKR (comprobado en la cuenta paper, 2026-12-08)
   MC: BM
 subcuenta_virtual:              # la cuenta paper nace con 1.000.000 EUR ficticios (2026-12-08)
-  colchon_eur: 1000000          # el sistema opera una subcuenta de 100 € + 250 €/mes dentro; la caja del
-                                # bróker se concilia restando este colchón y sumando los flujos virtuales
+  activa: true                  # el sistema opera una subcuenta de 100 € + 250 €/mes dentro; el colchón es la
+                                # caja del extracto Flex del primer día de la subcuenta (se mide, no se fija)
+simulacro:                      # simulacro de órdenes de 5 sesiones (puerta del 2.5; plan aprobado 2026-12-08)
+  activo: true                  # mientras dure, la subcuenta del sistema espera; termina solo (alerta
+                                # «simulacro_fin») y después la subcuenta arranca con su colchón medido

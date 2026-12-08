@@ -58,6 +58,14 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
   otro símbolo, p. ej. EUNL como IWDA).
 - Consulta Flex `inversion_diario` creada; token en `.env` (caduca a un año: renovarlo antes).
 
+## Simulacro de órdenes (puerta del 2.5)
+
+Cinco sesiones de órdenes pequeñas con dinero ficticio (`runtime/ibkr_drill.py`). Antes de empezar,
+en IB Gateway → Configuración → API → Configuración, **desmarca «API solo lectura»** y pulsa
+Aplicar. El simulacro empieza solo a las 11:00 de la primera sesión con extracto Flex archivado y
+termina solo (alerta «simulacro_fin»); entonces **vuelve a marcar «API solo lectura»**. Si el paso 1
+se rechaza por la API de solo lectura, avisa y lo reintenta al día siguiente.
+
 ## Qué hace el sistema y qué no
 
 - Solo se conecta a la propia máquina, puerto 4002 (`config/ibkr.yaml`; desde Docker,

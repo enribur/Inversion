@@ -174,7 +174,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     ctx = Context(market, pit_reader(market), IDS, load_costs(), load_tax(), tables,
                   guard=load_guard_config())  # fmt: skip
     monkeypatch.setattr(IB, "build_context", lambda engine, today, now=None: (SYS, ctx))
-    real = replace(load_ibkr_config(), virtual_cushion=0.0)  # aportaciones reales por Flex
+    real = replace(load_ibkr_config(), virtual=False, drill=False)  # aportaciones reales (Flex)
     monkeypatch.setattr(IB, "load_ibkr_config", lambda: real)
     return market, days, ctx, FlexArchive(tmp_path / "flex")
 
@@ -185,7 +185,7 @@ CUSHION = 1_000_000.0
 @pytest.fixture
 def virtual(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """La cuenta paper real: nace con 1.000.000 EUR ficticios y el sistema opera una subcuenta."""
-    cfg = replace(load_ibkr_config(), virtual_cushion=CUSHION)
+    cfg = replace(load_ibkr_config(), virtual=True, drill=False)
     monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
     return world
 

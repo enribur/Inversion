@@ -527,3 +527,18 @@ no cuenta para el Deflated Sharpe.
   - Pendiente: validar el primer extracto Flex real (el del 2026-12-08, que puede traer el saldo ficticio inicial
     como ingreso: no se apunta y avisa); semana de órdenes de prueba (quitar «Read-Only API» solo con autorización
     del titular; con 100 € no habrá órdenes hasta el umbral de 500 €, así que la semana necesita una decisión).
+- **2.5, simulacro de órdenes en paper** (plan aprobado por el titular el 2026-12-08, con autorización para quitar
+  «Read-Only API» durante el simulacro): con 100 € y el umbral de 500 € el sistema no envía órdenes en meses, así
+  que el circuito con IBKR se prueba con un guion de 5 sesiones (`runtime/ibkr_drill.py`, cuenta del libro
+  `ibkr_prueba`, aportación virtual de 1.000 €): 1) compra de 1 título de cada ETF; 2) venta de uno; 3) compra con
+  el límite fuera de mercado; 4) su reenvío y la consulta por referencia (idempotencia); 5) venta de todo. Cada
+  mañana importa el Flex de la víspera (las ejecuciones «sim-…» a su libro; el resto, a la subcuenta) y cada paso
+  empieza conciliando; la mañana tras el paso 5, si cuadra y no quedan posiciones, alerta «simulacro_fin» con
+  ejecuciones, comisiones y precio de ejecución frente al cierre (la salvedad de la limitada en sesión), y la
+  subcuenta del sistema arranca ese mismo día. Una conciliación que no cuadra congela el simulacro. Sin Risk Engine
+  ni verificador (el guion no es una decisión de la política). No cuenta para el Deflated Sharpe.
+  - el colchón de la subcuenta ya no se fija (1 M€): se mide con la caja del extracto de su primer día, así que lo
+    que deje el simulacro no descuadra; `subcuenta_virtual.activa` y `simulacro.activo` en `config/ibkr.yaml`;
+  - tests: el simulacro completo cierra sin posiciones y sin congelar; la subcuenta arranca después con el colchón
+    medido; con la API de solo lectura el paso 1 se rechaza, avisa y se reintenta; un título de más congela.
+    Suite: 609 tests.

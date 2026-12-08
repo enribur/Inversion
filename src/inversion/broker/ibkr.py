@@ -52,7 +52,8 @@ class IbkrConfig:
     allowed_prefixes: tuple[str, ...]
     currency: str
     exchanges: dict[str, str]
-    virtual_cushion: float = 0.0  # saldo ficticio inicial de la cuenta paper (0: sin subcuenta)
+    virtual: bool = False  # subcuenta virtual dentro de la cuenta paper (runtime.ibkr_paper)
+    drill: bool = False  # simulacro de órdenes activo (runtime.ibkr_drill; pausa la subcuenta)
 
 
 def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
@@ -63,11 +64,13 @@ def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
     if host not in LOCAL_HOSTS:
         raise ValueError("IBKR: solo se admite la API local")
     virtual = raw.get("subcuenta_virtual") or {}
+    drill = raw.get("simulacro") or {}
     return IbkrConfig(host, int(raw["port"]), int(raw["client_id"]),
                       float(raw["timeout_s"]), float(raw["espera_estado_s"]),
                       tuple(str(p) for p in raw["cuentas_permitidas"]), str(raw["divisa"]),
                       {str(k): str(v) for k, v in raw["bolsas"].items()},
-                      float(virtual.get("colchon_eur", 0.0)))  # fmt: skip
+                      bool(virtual.get("activa", False)),
+                      bool(drill.get("activo", False)))  # fmt: skip
 
 
 class IbClient(Protocol):

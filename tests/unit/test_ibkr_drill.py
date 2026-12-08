@@ -1,0 +1,135 @@
+"""Simulacro de órdenes en la cuenta paper (puerta del 2.5), contra el IBKR FALSO de
+test_ibkr_paper: 5 pasos por el adaptador real, el Flex de cada noche y la conciliación con el
+colchón medido; termina solo y deja la subcuenta del sistema lista para arrancar."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, time
+from functools import partial
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from test_ibkr_paper import MAD, FakeExchange, FakeIB, _db, world  # noqa: F401 (fixture)
+
+import inversion.runtime.ibkr_drill as D
+import inversion.runtime.ibkr_paper as IB
+from inversion.broker.ibkr import load_ibkr_config
+from inversion.db.schema import alert, guard_event, order_submission, portfolio_event
+from inversion.guard import killswitch as K
+from inversion.portfolio.ledger import load
+
+CUSHION = 1_000_000.0
+
+
+@pytest.fixture
+def drill(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
+    cfg = replace(load_ibkr_config(), virtual=True, drill=True)
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
+    monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg)
+    fake = IB.build_context  # type: ignore[attr-defined]  # el contexto sintético de `world`
+    monkeypatch.setattr(D, "build_context", fake)
+    return world, cfg
+
+
+def _cycle(db: sa.Engine, ex: FakeExchange, days: list[Any], arch: Any,
+           ib: Any = None) -> list[Any]:  # fmt: skip
+    """Cada sesión: la mañana (Flex de la víspera) y las 11:00, por la puerta de la subcuenta."""
+    ib = ib or FakeIB(ex)
+    outs: list[Any] = []
+    prev = None
+    for d in days:
+        ex.open(d)
+        if prev is not None:
+            fetch = partial(bytes, ex.eod[prev])
+            outs.append(IB.morning(db, datetime.combine(d, time(7, 30), MAD), fetch=fetch,
+                                   archive=arch))  # fmt: skip
+            outs.append(IB.submit_window(db, datetime.combine(d, time(11, 0), MAD), client=ib,
+                                         archive=arch))  # fmt: skip
+        ex.close()
+        prev = d
+    return outs
+
+
+def test_the_drill_runs_five_steps_reconciles_daily_and_closes_flat(drill: Any) -> None:
+    (market, days, _ctx, arch), cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    outs = _cycle(db, ex, days[:9], arch)
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+        assert not frozen, (frozen, outs)
+        kinds = conn.execute(sa.select(alert.c.kind, alert.c.message)).all()
+        assert [k for k, _ in kinds] == [D.DONE], (kinds, outs)
+        assert "completado" in kinds[0][1] and "comisiones" in kinds[0][1]
+        assert len(D._sent_days(conn)) == D.STEPS
+        events = load(conn, D.ACCOUNT, datetime.combine(days[8], time(23, 0), MAD))
+        # la subcuenta del sistema no apunta nada durante el simulacro: arranca al terminar
+        last = D._sent_days(conn)[-1]
+        main = load(conn, IB.ACCOUNT, datetime.combine(days[8], time(23, 0), MAD))
+        assert all(e.valid_from >= last for e in main)
+        checked = conn.execute(sa.select(order_submission.c.detail).where(
+            order_submission.c.detail.like("comprobada%"))).scalars().all()  # fmt: skip
+        assert len(checked) == 1  # paso 4: la orden reenviada se encuentra por su referencia
+    buys = [e for e in events if e.kind.value == "compra"]
+    sells = [e for e in events if e.kind.value == "venta"]
+    assert len(buys) >= len(market.info) and len(sells) >= 2
+    assert not ex.pos or all(q == 0 for q in ex.pos.values())  # cierra sin posiciones
+    with db.connect() as conn:
+        assert not D.active(db, cfg)
+
+
+def test_after_the_drill_the_subaccount_starts_with_the_measured_cushion(drill: Any) -> None:
+    """Lo que el simulacro dejó en la caja (comisiones, diferencias de precio) entra en el colchón
+    medido: la subcuenta arranca y concilia sin descuadre."""
+    (market, days, _ctx, arch), _cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _cycle(db, ex, days[:60], arch)
+    assert ex.cash != CUSHION  # el simulacro dejó huella en la caja
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+        assert not frozen, frozen
+        assert conn.execute(sa.select(alert.c.kind)).scalars().all() == [D.DONE]
+        mine = load(conn, IB.ACCOUNT, datetime.combine(days[59], time(23, 0), MAD))
+    assert any(IB.is_virtual(e) for e in mine)  # la subcuenta ya funciona
+
+
+def test_a_read_only_gateway_rejects_step_one_and_it_is_retried(drill: Any) -> None:
+    (market, days, _ctx, arch), _cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+
+    class ReadOnly(FakeIB):
+        def placeOrder(self, contract: Any, order: Any) -> Any:
+            from types import SimpleNamespace as NS
+
+            order.permId = 0
+            log = [NS(message="API de solo lectura")]
+            return NS(order=order, orderStatus=NS(status="Inactive", filled=0), log=log)
+
+    _cycle(db, ex, days[:3], arch, ib=ReadOnly(ex))
+    with db.connect() as conn:
+        msgs = conn.execute(sa.select(alert.c.message)).scalars().all()
+        assert msgs and all("solo lectura" in m for m in msgs)
+        assert D._sent_days(conn) == []  # el paso 1 no cuenta: se reintenta
+        assert (
+            conn.execute(
+                sa.select(sa.func.count())
+                .select_from(portfolio_event)
+                .where(portfolio_event.c.account == D.ACCOUNT)
+            ).scalar()
+            == 1
+        )  # solo la aportación virtual
+
+
+def test_a_broken_reconciliation_freezes_the_drill(drill: Any) -> None:
+    (market, days, _ctx, arch), _cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _cycle(db, ex, days[:3], arch)
+    ex.pos[next(iter(ex.pos))] += 1  # un título que el libro no tiene
+    ex.eod[days[2]] = ex.eod[days[2]]  # (el extracto del día 2 ya salió sin él)
+    _cycle(db, ex, days[3:5], arch)
+    with db.connect() as conn:
+        assert K.freeze_state(conn, D.ACCOUNT) is not None
+        assert any("no cuadra" in m for m in conn.execute(sa.select(alert.c.message)).scalars())
