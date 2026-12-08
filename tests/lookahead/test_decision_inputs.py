@@ -206,12 +206,7 @@ def test_etf_returns_ignore_the_future(as_of: datetime) -> None:
     pd.testing.assert_series_equal(a.pct_change(), b.pct_change())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="D3: un split POSTERIOR a as_of reescala los niveles "
-    "pasados (constante; las formas no cambian). Pendiente de aprobación.",
-)
-@pytest.mark.parametrize("as_of", AS_OFS[:1], ids=lambda d: d.date().isoformat())
+@pytest.mark.parametrize("as_of", AS_OFS, ids=lambda d: d.date().isoformat())
 def test_etf_levels_ignore_a_future_split(as_of: datetime) -> None:
     a, b = _etf(_market(), 1, as_of), _etf(_market(cut=as_of.date()), 1, as_of)
     pd.testing.assert_series_equal(a, b)

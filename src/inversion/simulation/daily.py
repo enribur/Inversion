@@ -94,7 +94,9 @@ def _index(reader: PitReader, code: str, as_of: datetime) -> pd.Series:
 
 
 def _etf(market: Market, iid: int, as_of: datetime) -> pd.Series:
-    """Cierres ajustados por splits (los anteriores a cada split se dividen por su ratio)."""
+    """Cierres ajustados por splits (los anteriores a cada split se dividen por su ratio). Solo los
+    splits dentro de la serie: uno posterior a su último día solo reescalaría todos los niveles
+    por una constante, pero con información futura (auditoría 2026-12-08, D3)."""
     days = sorted(d for d in market.bars.get(iid, {}) if d < as_of.date())
     days = [d for d in days if market.valid_bar(iid, d) is not None]
     if not days:
@@ -102,6 +104,8 @@ def _etf(market: Market, iid: int, as_of: datetime) -> pd.Series:
     closes = np.array([market.bars[iid][d].close for d in days])
     factor = np.ones(len(days))
     for split_day, ratio in market.splits.get(iid, {}).items():
+        if split_day > days[-1]:
+            continue
         factor[[d < split_day for d in days]] /= ratio
     return pd.Series(closes * factor, index=pd.to_datetime(days))
 
