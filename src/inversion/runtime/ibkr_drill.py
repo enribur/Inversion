@@ -42,7 +42,7 @@ from inversion.runtime.context import build_context
 from inversion.runtime.submit import BrokerDown
 
 ACCOUNT = "ibkr_prueba"
-DEPOSIT = 1000.0  # aportación virtual del simulacro (los 5 ETF a 1 título caben de sobra)
+DEPOSIT = 2000.0  # aportación virtual del simulacro (los 5 ETF a 1 título: ~950 € en dic. 2026)
 DONE = "simulacro_fin"
 STEPS = 5
 BAND = 0.03  # el collar del verificador: límites a ± 3 % del último cierre

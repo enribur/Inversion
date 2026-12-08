@@ -17,8 +17,7 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
    - Enable ActiveX and Socket Clients: activado;
    - Socket port: **4002**;
    - Allow connections from localhost only: activado;
-   - Read-Only API: actívalo para la primera comprobación; desactívalo después solo si el titular
-     autoriza la semana de órdenes de prueba en paper;
+   - Read-Only API: activado; se desactiva solo durante el simulacro de órdenes (abajo);
    - Master API client ID: vacío.
 5. **Reinicio diario de IB Gateway:** Configure → Settings → Lock and Exit → «Auto restart» a una
    hora fuera de mercado (p. ej., 05:00). Así la sesión dura la semana sin volver a meter el 2FA
@@ -43,8 +42,8 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
    y reinicia Dagster: `docker compose up -d dagster-webserver dagster-daemon`. Los horarios
    `ibkr_manana` e `ibkr_envio` salen de la pausa solos.
 8. Avisa a Claude: ejecutará `uv run python scripts/ibkr_comprobar.py`, que **no envía nada** y
-   comprueba la cuenta paper, los contratos de los cinco ETF, que XETRA y Madrid admiten la subasta
-   de cierre con límite (LOC) y las tablas de ticks.
+   comprueba la cuenta paper, los contratos de los cinco ETF (por ISIN), que admiten la orden
+   limitada (LMT) y las tablas de ticks. Hecho el 2026-12-08: todo correcto.
 
 ## Lo comprobado con la cuenta (2026-12-08)
 
@@ -75,12 +74,13 @@ se rechaza por la API de solo lectura, avisa y lo reintenta al día siguiente.
 - Cada mañana (07:00-10:30, cada media hora hasta que IBKR tenga el extracto) descarga el Flex de
   la sesión anterior, lo archiva en `INVERSION_DATA_DIR/raw/ibkr_flex/` (permisos 600, fuera de
   git), apunta en el libro ejecuciones, aportaciones, dividendos y comisiones con la hora real de
-  llegada y decide. A las 11:00 concilia el libro con ese extracto al céntimo y, si cuadra, envía.
+  llegada y decide. A las 11:00 concilia el libro con ese extracto (títulos exactos; caja con tolerancia de 1 €) y,
+  si cuadra, envía.
 - Lo que no sabe apuntar (retiradas, intereses, otra divisa, operaciones manuales o de otros
   contratos) no lo supone: avisa y espera la revisión del titular. Un split hace que la
   conciliación no cuadre y congela el envío hasta revisarlo.
 - Si IB Gateway está cerrado o la sesión no está confirmada: se abstiene y avisa; no reintenta en bucle
   ni intenta iniciar sesión.
 - **Construido sin la cuenta** (2026-12-07), con extractos sintéticos según la documentación de
-  IBKR: el primer extracto real valida el lector (o se corrige) antes de la semana de órdenes de
-  prueba en paper, que es la puerta del 2.5.
+  IBKR: el primer extracto real valida el lector (o se corrige) al empezar el simulacro de
+  órdenes, que es la puerta del 2.5.

@@ -530,7 +530,7 @@ no cuenta para el Deflated Sharpe.
 - **2.5, simulacro de órdenes en paper** (plan aprobado por el titular el 2026-12-08, con autorización para quitar
   «Read-Only API» durante el simulacro): con 100 € y el umbral de 500 € el sistema no envía órdenes en meses, así
   que el circuito con IBKR se prueba con un guion de 5 sesiones (`runtime/ibkr_drill.py`, cuenta del libro
-  `ibkr_prueba`, aportación virtual de 1.000 €): 1) compra de 1 título de cada ETF; 2) venta de uno; 3) compra con
+  `ibkr_prueba`, aportación virtual de 2.000 €; los 5 ETF a 1 título suman ~950 €): 1) compra de 1 título de cada ETF; 2) venta de uno; 3) compra con
   el límite fuera de mercado; 4) su reenvío y la consulta por referencia (idempotencia); 5) venta de todo. Cada
   mañana importa el Flex de la víspera (las ejecuciones «sim-…» a su libro; el resto, a la subcuenta) y cada paso
   empieza conciliando; la mañana tras el paso 5, si cuadra y no quedan posiciones, alerta «simulacro_fin» con
