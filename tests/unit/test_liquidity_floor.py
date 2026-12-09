@@ -50,7 +50,8 @@ from inversion.runtime.twin import run_twin
 from inversion.simulation.validate import owner_config
 from inversion.validation.tracking import SinRegistro
 
-SYS = load_system()
+CONFIG = load_system()  # con el suelo activo desde el preregistro 2.7e (2026-12-09)
+SYS = replace(CONFIG, liquidity_floor=0.0)  # el control: lo validado hasta la quinta ejecución
 FLOOR = replace(SYS, liquidity_floor=SYS.limits.min_liquidity)
 TAX, COSTS = load_tax(), load_costs()
 MON = IDS["mon"]
@@ -85,17 +86,17 @@ def _liquidity_after_buys(db: sa.Engine, ctx: Context, account: str) -> list[tup
 
 
 def test_the_flag_reads_the_minimum_from_risk_limits(tmp_path: Path) -> None:
-    assert SYS.liquidity_floor == 0.0  # sin activar: lo validado
+    assert CONFIG.liquidity_floor == CONFIG.limits.min_liquidity == 0.05  # activada (2.7e)
+    assert owner_floor(CONFIG, IDS).liquidity_ids == (MON,)
     for f in ("sistema_fase1.yaml", "risk_limits.yaml"):
         shutil.copy(config_dir() / f, tmp_path / f)
     doc = yaml.safe_load((tmp_path / "sistema_fase1.yaml").read_text(encoding="utf-8"))
-    doc["operativa"]["liquidez_minima_siempre"] = True
+    doc["operativa"]["liquidez_minima_siempre"] = False
     (tmp_path / "sistema_fase1.yaml").write_text(yaml.safe_dump(doc, allow_unicode=True),
                                                  encoding="utf-8")  # fmt: skip
-    on = load_system(tmp_path)
-    assert on.liquidity_floor == SYS.limits.min_liquidity == 0.05
-    assert owner_floor(on, IDS).liquidity_ids == (MON,)
-    assert owner_floor(SYS, IDS).liquidity_ids == ()
+    off = load_system(tmp_path)
+    assert off.liquidity_floor == 0.0
+    assert owner_floor(off, IDS).liquidity_ids == ()
 
 
 def test_the_verifier_checks_it_below_the_steady_threshold_only_with_the_flag() -> None:
@@ -103,7 +104,7 @@ def test_the_verifier_checks_it_below_the_steady_threshold_only_with_the_flag() 
     p = payload([buy(sym="EUNL.XETRA", qty=4, limit=101.0)])
     p["account"]["positions"] = {}
     p["account"]["cash"] = p["plan"]["cash"] = p["plan"]["nav"] = 410.0
-    assert Vf.verify(p, RULES).ok
+    assert Vf.verify(p, replace(RULES, liquidity_always=False)).ok
     v = Vf.verify(p, replace(RULES, liquidity_always=True))
     assert not v.ok and any("liquidez en" in r for r in v.reasons), v.reasons
     p["orders"] = [buy(sym="EUNL.XETRA", qty=3, limit=101.0)]  # deja ≈ 25 %

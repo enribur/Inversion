@@ -57,7 +57,7 @@ def _trades(db: sa.Engine, account: str, until: Any) -> list[tuple[Any, ...]]:
 @pytest.fixture
 def setup(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[Any], Context]:
     market, rets = _market()
-    days = [d for d in sorted(rets) if is_session(d)][:130]
+    days = [d for d in sorted(rets) if is_session(d)][:170]  # ≥ 5 operaciones también con 3,75 €
     tables = {month_key(d): np.zeros(len(SYS.steps)) for d in days}
     ctx = Context(market, pit_reader(market), IDS, load_costs(), load_tax(), tables,
                   guard=load_guard_config())  # fmt: skip

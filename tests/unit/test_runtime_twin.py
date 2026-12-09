@@ -111,10 +111,13 @@ def test_forced_sales_survive_a_failed_plan_on_the_decision_day() -> None:
     out = run_twin(faulty, A, SYS, Context(market, reader, IDS, COSTS, TAX, tables), days,
                    100.0, 250.0)  # fmt: skip
     got = {m: f for m, f in _forced(faulty).items() if f}
-    # Mismos meses con venta forzosa y mismas clases: ninguna se pierde por el fallo.
-    assert {m: [c for c, _ in f] for m, f in got.items()} == {
-        m: [c for c, _ in f] for m, f in expected.items()
-    }
+    # Ninguna venta forzosa se pierde por el fallo: cada mes y clase del recorrido limpio está en el
+    # del fallo. Puede haber alguna más: con el fallo se opera un día más tarde y la cartera real
+    # difiere un poco, así que un peso al filo del escalón puede cruzarlo (con 3,75 € de comisión
+    # mínima, en 2028-04 la renta variable; comprobado el 2026-12-09).
+    clean_forced = {(m, c) for m, f in expected.items() for c, _ in f}
+    faulty_forced = {(m, c) for m, f in got.items() for c, _ in f}
+    assert clean_forced <= faulty_forced, clean_forced - faulty_forced
     plans = [o.plan for o in out if o.plan is not None]
     assert any(p.abstain for p in plans) and all(
         p.day not in firsts or p.abstain for p in plans if p.day != days[0]

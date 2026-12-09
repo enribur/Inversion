@@ -40,6 +40,7 @@ class FakeIB:
     errors_after_place: list[tuple[int, str]] = field(default_factory=list)
     log_messages: list[str] = field(default_factory=lambda: ["Order rejected - reason: sintético"])
     errorEvent: Any = field(default_factory=lambda: FakeEvent())
+    previewed: list[tuple[Any, Any]] = field(default_factory=list)
 
     def isConnected(self) -> bool:
         return self.connected
@@ -78,6 +79,11 @@ class FakeIB:
 
     def trades(self) -> list[Any]:
         return [NS(order=o, orderStatus=NS(status="Submitted", filled=0)) for _, o in self.placed]
+
+    def whatIfOrder(self, contract: Any, order: Any) -> Any:
+        self.previewed.append((contract, order))
+        big = 1.7976931348623157e308  # lo que da IBKR cuando la comisión es un rango
+        return NS(status="PreSubmitted", commission=big, minCommission=3.0, maxCommission=3.75)
 
     def reqCompletedOrders(self, apiOnly: bool) -> list[Any]:
         return list(self.completed)
@@ -198,6 +204,31 @@ def test_submit_sends_a_day_limit_order_with_the_system_reference() -> None:
     assert o.lmtPrice == pytest.approx(101.235)  # regla 8 (IBIS), hacia el cierre
     sell = broker(ib).submit({**ORDER, "side": -1, "broker_ref": "s@x"})
     assert sell.status == "enviada" and ib.placed[1][1].lmtPrice == pytest.approx(101.24)
+
+
+def test_orders_go_through_smart_with_the_system_exchange_as_primary() -> None:
+    """Preregistro 2.7e: SMART con la bolsa del sistema como principal (directo: 4 €/orden y
+    error 10311 en IB Gateway). El contrato guardado no cambia: posiciones y extractos van por
+    conId, y los ticks son los de la bolsa principal."""
+    ib = FakeIB()
+    b = broker(ib)
+    ack = b.submit(ORDER)
+    c, o = ib.placed[0]
+    assert (c.exchange, c.primaryExchange, c.conId) == ("SMART", "IBIS", CON["EUNL.XETRA"])
+    assert c.currency == "EUR" and not c.localSymbol and not c.symbol  # sin símbolo local (478)
+    assert "por SMART" in ack.detail
+    assert b._contract("EUNL.XETRA").exchange == "IBIS"  # el guardado sigue en su bolsa
+    assert o.lmtPrice == pytest.approx(101.235)  # ticks de la bolsa principal
+
+
+def test_preview_asks_ibkr_without_creating_an_order() -> None:
+    ib = FakeIB()
+    ack = broker(ib).preview(ORDER)
+    assert ack.status == "consulta" and not ib.placed
+    c, o = ib.previewed[0]
+    assert o.whatIf is True and c.exchange == "SMART" and c.primaryExchange == "IBIS"
+    assert "3.0-3.75" in ack.detail and "SMART/IBIS" in ack.detail
+    assert broker(ib).preview({**ORDER, "tif": "GTD"}).status == "rechazada"  # mismas reglas
 
 
 def test_cash_is_read_with_the_ledger_tag_too_and_the_virtual_offset_applies() -> None:

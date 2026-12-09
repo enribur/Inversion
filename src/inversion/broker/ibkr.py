@@ -42,6 +42,22 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 DEAD = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
 
 
+ROUTE = "SMART"  # preregistro 2.7e (titular, 2026-12-09): 3-3,75 € por orden frente a 4 € directa
+
+
+def smart_route(contract: Any) -> Any:
+    """El contrato del sistema (identificado por ISIN en su bolsa) enviado por el enrutador SMART de
+    IBKR con esa bolsa como principal. El envío directo a la bolsa cuesta 1 € más por orden y IB
+    Gateway lo trata como precaución (error 10311). Solo el conId, la ruta, la bolsa principal y la
+    divisa: el símbolo local es el de la bolsa (p. ej. 8PSG en XETRA frente a SGLD) y con SMART IBKR
+    lo rechaza (error 478, comprobado con consultas what-if el 2026-12-09). El contrato guardado no
+    cambia (posiciones y extractos se identifican por conId)."""
+    from ib_async import Contract
+
+    return Contract(conId=contract.conId, exchange=ROUTE, primaryExchange=contract.exchange,
+                    currency=contract.currency)  # fmt: skip
+
+
 def _why(trade: Any, errors: list[str]) -> str:
     """Por qué IBKR rechazó una orden: sus errores (código y texto), y si no llegaron, todos los
     mensajes con texto del historial de la orden y el rechazo detallado. El último mensaje solo no
@@ -105,6 +121,7 @@ class IbClient(Protocol):
     def reqContractDetails(self, contract: Any) -> list[Any]: ...
     def reqMarketRule(self, marketRuleId: int) -> Any: ...
     def placeOrder(self, contract: Any, order: Any) -> Any: ...
+    def whatIfOrder(self, contract: Any, order: Any) -> Any: ...
     def trades(self) -> list[Any]: ...
     def reqCompletedOrders(self, apiOnly: bool) -> list[Any]: ...
     def reqExecutions(self, execFilter: Any = None) -> list[Any]: ...
@@ -243,7 +260,10 @@ class IbkrBroker:
             return Ack("rechazada", str(t.order.permId or t.order.orderId), t.orderStatus.status)
         return Ack("enviada", str(t.order.permId or t.order.orderId))
 
-    def submit(self, order: Mapping[str, Any]) -> Ack:
+    def _build(self, order: Mapping[str, Any]) -> tuple[Any, Any, float] | Ack:
+        """El contrato con su ruta y la orden de IBKR, o el rechazo de lo que el sistema no envía.
+        La misma construcción sirve para enviar (`submit`) y para la consulta sin orden
+        (`preview`)."""
         from ib_async import Order
 
         acct = self._ready()
@@ -261,6 +281,34 @@ class IbkrBroker:
                          orderType="LMT", lmtPrice=limit, tif="DAY", account=acct,
                          orderRef=str(order.get("broker_ref", order["ref"])), transmit=True,
                          outsideRth=False)  # fmt: skip
+        return smart_route(contract), ib_order, limit
+
+    def preview(self, order: Mapping[str, Any]) -> Ack:
+        """Consulta «what-if» de IBKR con la orden tal como se enviaría: IBKR la evalúa (margen y
+        comisión) sin crearla. Para comprobar la ruta y la comisión sin operar."""
+        built = self._build(order)
+        if isinstance(built, Ack):
+            return built
+        contract, ib_order, limit = built
+        ib_order.whatIf = True
+        st = self.client.whatIfOrder(contract, ib_order)
+        fee = getattr(st, "commission", None)
+        if fee is None or fee > 1e300:  # IBKR da un rango cuando la comisión depende del centro
+            lo, hi = getattr(st, "minCommission", None), getattr(st, "maxCommission", None)
+            fee_txt = f"{lo}-{hi}"
+        else:
+            fee_txt = f"{fee}"
+        state = getattr(st, "status", "?")
+        route = f"{contract.exchange}/{contract.primaryExchange}"
+        return Ack(
+            "consulta", None, f"{route} límite {limit}: estado {state}, comisión {fee_txt} €"
+        )
+
+    def submit(self, order: Mapping[str, Any]) -> Ack:
+        built = self._build(order)
+        if isinstance(built, Ack):
+            return built
+        contract, ib_order, limit = built
         errors: list[str] = []  # lo que IBKR dice de ESTA orden (código y texto)
 
         def on_error(req_id: int, code: int, text: str, *_: Any) -> None:
@@ -281,7 +329,7 @@ class IbkrBroker:
         if st in DEAD:
             return Ack("rechazada", bid, f"IBKR ({st}): {_why(trade, errors)}")
         note = f"; avisos de IBKR: {'; '.join(errors)}" if errors else ""
-        return Ack("enviada", bid, f"LMT del día, límite {limit}{note}")
+        return Ack("enviada", bid, f"LMT del día por {contract.exchange}, límite {limit}{note}")
 
 
 @dataclass(frozen=True)

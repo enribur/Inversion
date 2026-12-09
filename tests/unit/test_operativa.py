@@ -96,7 +96,10 @@ def test_risk_spec_drops_every_minimum_commission_including_spain() -> None:
     st = State(Prereg({"riesgo_sin_comision_minima": True}), None, None, {}, {}, 0.02, {}, 2026)  # type: ignore[arg-type]
     t = Task("m", (0.3, 0.35, 0.15, 0.2), PR.profiles[0], es_share=0.1, tariff="ibkr_escalonada")
     _, risk, wealth = specs(t, st)
-    assert wealth.class_commission[0][2] == pytest.approx(3.0)  # España, mínimo de la fija
+    from inversion.backtest.config import load_costs
+
+    fija = load_costs().tarifas["ibkr_fija"].min_eur
+    assert wealth.class_commission[0][2] == pytest.approx(fija)  # España, mínimo de la fija
     assert risk.commission_min == 0.0
     assert all(c[2] == 0.0 for c in risk.class_commission)
 

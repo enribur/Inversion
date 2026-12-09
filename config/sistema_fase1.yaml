@@ -28,6 +28,7 @@ operativa:                                # hito 1.4 rev. 2 (docs/calidad/2026-1
   venta_limite_con_banda: true            # preregistro 2.7c, adoptada (docs/calidad/2026-12-04_banda_fase2.md)
   compras_hasta_maximo: true              # preregistro 2.7b, adoptada (docs/calidad/2026-12-03_maximos_fase2.md): desde 6.667 €
   espana_dentro_de_rv: true               # preregistro 2.7, adoptada (docs/calidad/2026-12-03_espana_fase2.md): banda de España en las compras
+  liquidez_minima_siempre: true           # preregistro 2.7e (titular, 2026-12-09): caja + monetario ≥ min_liquidity también por debajo de 6.667 € (auditoría O4)
 
 riesgo:
   caida_maxima: 0.25                      # risk_limits.yaml drawdown.max_drawdown

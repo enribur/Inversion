@@ -64,8 +64,11 @@ def test_tiered_tariff_adds_the_per_order_fee_in_engine_and_simulator() -> None:
 
     costs = load_costs()
     assert commission(costs, Tariff.ESCALONADA, "XETRA", 250.0) == pytest.approx(1.45)
-    assert commission(costs, Tariff.ESCALONADA, "MC", 250.0) == pytest.approx(3.0)  # sin escalonada
-    assert commission(costs, Tariff.FIJA, "XETRA", 250.0) == pytest.approx(3.0)
+    fija = costs.tarifas["ibkr_fija"].min_eur  # 3,75 € desde el preregistro 2.7e
+    assert commission(costs, Tariff.ESCALONADA, "MC", 250.0) == pytest.approx(
+        fija
+    )  # sin escalonada
+    assert commission(costs, Tariff.FIJA, "XETRA", 250.0) == pytest.approx(fija)
     # Simulador: una compra de 250 € con la escalonada paga lo mismo que en el motor.
     spec = base_spec(Mix("x", {"rv": 1.0}), {}, 2026, tariff="ibkr_escalonada", caps=None,
                      group_caps=(), min_liquidity=0.0, initial=250.0, taxes=False,
@@ -77,16 +80,18 @@ def test_tiered_tariff_adds_the_per_order_fee_in_engine_and_simulator() -> None:
 def test_tiered_tariff_charges_spain_the_flat_tariff_like_the_engine() -> None:
     import numpy as np
 
+    from inversion.backtest.config import load_costs
     from inversion.simulation.inputs import CLASSES
     from inversion.simulation.policy import simulate
     from inversion.simulation.run import Mix, base_spec
 
-    # Una compra de 250 € de España: en Madrid no hay escalonada, paga 3 € (motor: sin_escalonada).
+    # Una compra de 250 € de España: en Madrid no hay escalonada, paga el mínimo de la fija (motor:
+    # sin_escalonada).
     spec = base_spec(Mix("x", {"es": 1.0}), {}, 2026, tariff="ibkr_escalonada", caps=None,
                      group_caps=(), min_liquidity=0.0, initial=250.0, taxes=False,
                      distribution_yield=None)  # fmt: skip
     res = simulate(np.zeros((1, 1, len(CLASSES))), spec, 0.0)
-    assert res.costs[0] == pytest.approx(3.0, abs=0.01)
+    assert res.costs[0] == pytest.approx(load_costs().tarifas["ibkr_fija"].min_eur, abs=0.01)
 
 
 def test_risk_engine_force_sell_and_no_buy() -> None:

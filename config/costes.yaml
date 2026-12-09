@@ -5,7 +5,8 @@ consultado: "2026-12-02"
 tarifas:
   ibkr_fija:            # IBKR Ireland, bolsas europeas: 0,05 % con mínimo de 3 € (hasta 6.000 € pagan 3 €)
     rate: 0.0005
-    min_eur: 3.0
+    min_eur: 3.75       # preregistro 2.7e (titular, 2026-12-09): SMART cuesta 3 € en Madrid y 3-3,75 € en XETRA
+                        # (what-if en paper); se toma el peor caso. Directo a la bolsa: 4 €. Antes: 3,0.
     verificado: true    # página de ETFs de IBKR Ireland (2026-12-02)
   ibkr_escalonada:      # 0,05 % con mínimo de 1,25 € y máximo de 29 € (IBKR Ireland, 2026-12-03, verificado)
     rate: 0.0005        # + tasas de bolsa y compensación por orden: ≈ 0,15-0,20 € en Xetra (fuente secundaria,
