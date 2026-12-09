@@ -101,10 +101,51 @@ def test_the_digest_counts_orders_by_their_last_status_not_every_note() -> None:
     assert "enviando" not in body
     assert "caja 2.000,00 € · aportado en el periodo 2.000,00 €" in body
     # Enviadas y sin ejecuciones todavía: llegan con el extracto Flex de mañana.
-    assert "operaciones 0 (las ejecuciones llegan con el extracto de mañana)" in body
+    assert "operaciones 0 (las ejecuciones llegan con el extracto de IBKR)" in body
     html = m.html[0] or ""
     assert "Simulacro IBKR" in html and "2.000 €" in html and "10 reintentos" in html
-    assert "llegan mañana" in html and "Martes 2 de marzo" in html
+    assert "pendientes del extracto" in html and "Martes 2 de marzo" in html
+
+
+def _event(db: sa.Engine, ref: str, kind: str, cash: float, qty: float = 0.0,
+           iid: int | None = None, reverses: str | None = None) -> None:  # fmt: skip
+    with db.begin() as conn:
+        conn.execute(portfolio_event.insert().values(
+            account="sombra", ref=ref, kind=kind, valid_from=date(2027, 3, 1), known_at=NOW,
+            cash_eur=cash, instrument_id=iid, qty=qty, fee_eur=0.0, withheld_eur=0.0,
+            reverses=reverses))  # fmt: skip
+
+
+def test_the_digest_reads_the_book_without_voided_moves_and_counts_positions() -> None:
+    """La caja sumaba todas las filas, también las anuladas; y la caja sola, en grande, parecía
+    el patrimonio: ahora se dicen las posiciones."""
+    db = _db()
+    _event(db, "ap", "aportacion", 1000.0)
+    _event(db, "c1", "compra", -300.0, 3.0, 7)
+    _event(db, "c2", "compra", -200.0, 2.0, 8)
+    _event(db, "c2-x", "anulacion", 0.0, reverses="c2")  # la compra c2 no ocurrió
+    m = FakeMailer()
+    assert N.daily_digest(db, m, date(2027, 3, 2), NOW)
+    body, html = m.sent[0][1], m.html[0] or ""
+    assert "caja 700,00 €" in body and "posiciones: 1" in body and "operaciones 1" in body
+    assert "en caja · 1 posición" in html
+
+
+def test_the_html_puts_urgent_alerts_first_and_caps_the_list() -> None:
+    from inversion.ops import mail_html as MH
+
+    db = _db()
+    _event(db, "ap", "aportacion", 250.0)
+    for k in range(MH.MAX_ALERTS + 3):
+        _alert(db, "aviso", f"aviso {k}", NOW + timedelta(minutes=k))
+    _alert(db, "urgente", "la importante", NOW + timedelta(hours=1))
+    m = FakeMailer()
+    assert N.monthly_digest(db, m, date(2027, 3, 31), NOW + timedelta(days=1))
+    html, body = m.html[0] or "", m.sent[0][1]
+    assert html.index("la importante") < html.index("aviso 0")
+    assert f"y {MH.MAX_ALERTS + 4 - MH.MAX_ALERTS} más" in html and "aviso 10" not in html
+    assert "aviso 10" in body  # el texto las lleva todas
+    assert "órdenes este mes" in html and "órdenes hoy" not in html
 
 
 def test_mail_config_comes_only_from_the_environment_and_never_shows_the_password(

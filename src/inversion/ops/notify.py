@@ -25,12 +25,15 @@ from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 
+from inversion.backtest.config import load_tax
 from inversion.db.schema import alert, notification, order_plan, order_submission, portfolio_event
 from inversion.ops import mail_html as H
 from inversion.ops.mail_html import AccountView, AlertView
+from inversion.portfolio.ledger import Event, Kind, load, ordered, replay
 
 MAD = ZoneInfo("Europe/Madrid")
 PREFIX = "[Inversión]"
+_es = H.es
 SENDER_NAME = "Inversión"  # nombre visible del remitente (la cuenta que envía no cambia)
 
 
@@ -120,12 +123,14 @@ def _accounts(conn: sa.Connection, start: datetime, end: datetime) -> list[Accou
     out = []
     accounts = sorted({a for (a,) in conn.execute(sa.select(portfolio_event.c.account).distinct())})
     for acc in accounts:
-        evs = conn.execute(sa.select(portfolio_event).where(
-            portfolio_event.c.account == acc, portfolio_event.c.known_at < end)).all()  # fmt: skip
-        cash = sum(float(e.cash_eur) for e in evs)
-        trades = [e for e in evs if e.kind in ("compra", "venta") and start <= _aware(e.known_at)]
-        contrib = sum(float(e.cash_eur) for e in evs
-                      if e.kind == "aportacion" and start <= _aware(e.known_at))  # fmt: skip
+        # El libro como lo lee el resto del sistema: sin los movimientos anulados (antes se
+        # sumaba la caja de todas las filas, también de las anuladas).
+        evs = ordered(load(conn, acc, end - timedelta(microseconds=1)))
+        cash, positions = _book(evs)
+        trades = [e for e in evs if e.kind in (Kind.COMPRA, Kind.VENTA)
+                  and start <= _aware(e.known_at)]  # fmt: skip
+        contrib = sum(e.cash_eur for e in evs
+                      if e.kind == Kind.APORTACION and start <= _aware(e.known_at))  # fmt: skip
         plan = conn.execute(sa.select(order_plan).where(order_plan.c.account == acc)
                             .order_by(order_plan.c.id.desc()).limit(1)).first()  # fmt: skip
         subs = conn.execute(sa.select(order_submission).where(
@@ -141,27 +146,37 @@ def _accounts(conn: sa.Connection, start: datetime, end: datetime) -> list[Accou
                           f"{_es(float(plan.nav))} €")  # fmt: skip
         by, retried = _last_status(subs)
         out.append(AccountView(acc, cash, contrib, len(trades), by, retried, plan_txt,
-                               plan_short))  # fmt: skip
+                               plan_short, positions))  # fmt: skip
     return out
+
+
+def _book(evs: Sequence[Event]) -> tuple[float, int]:
+    """(caja, instrumentos en cartera). Si el libro no se puede reproducir, la suma de caja de
+    los movimientos vigentes y ninguna posición: el resumen sale igual (el fallo lo detecta la
+    conciliación, que congela)."""
+    try:
+        st = replay(evs, load_tax())
+    except Exception:  # el resumen no debe dejar de enviarse por esto
+        return sum(e.cash_eur for e in evs), 0
+    return st.cash, len(st.positions())
 
 
 def _account_lines(views: Sequence[AccountView]) -> list[str]:
     out = []
     for a in views:
-        ops = f"{a.trades}" + (" (las ejecuciones llegan con el extracto de mañana)"
+        ops = f"{a.trades}" + (" (las ejecuciones llegan con el extracto de IBKR)"
                                if a.fills_pending else "")  # fmt: skip
         out += [f"{H.label(a.account)} ({a.account}):",
                 f"  caja {_es(a.cash)} € · aportado en el periodo {_es(a.contributed)} €"
                 f" · operaciones {ops}"]  # fmt: skip
+        if a.positions:
+            out.append(f"  posiciones: {a.positions}")
         if a.plan:
             out.append(f"  último plan: {a.plan}")
         if a.orders:
             text = "  órdenes: " + ", ".join(f"{k} {v}" for k, v in sorted(a.orders.items()))
             out.append(text + (f" (antes, {a.retried} intentos rechazados)" if a.retried else ""))
     return out
-
-
-_es = H.es
 
 
 def _last_status(subs: Sequence[Any]) -> tuple[dict[str, int], int]:
@@ -183,7 +198,7 @@ def _aware(at: datetime) -> datetime:
 
 
 def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, kicker: str, heading: str,
-            start: datetime, end: datetime, now: datetime) -> bool:  # fmt: skip
+            start: datetime, end: datetime, now: datetime, period: str) -> bool:  # fmt: skip
     with engine.connect() as conn:
         if _sent(conn, key):
             return False
@@ -200,7 +215,7 @@ def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, kicker: str
     if not rows:
         parts.append("  ninguna")
     mailer.send(f"{PREFIX} {title} · {head}", "\n".join(parts),
-                H.digest_html(kicker, heading, views, alerts))  # fmt: skip
+                H.digest_html(kicker, heading, views, alerts, period))  # fmt: skip
     with engine.begin() as conn:
         _mark(conn, [key], now)
     return True
@@ -210,7 +225,7 @@ def daily_digest(engine: sa.Engine, mailer: Mailer, day: date, now: datetime) ->
     start = datetime.combine(day, time(0), MAD)
     return _digest(engine, mailer, f"diario:{day}", f"Resumen del {day:%d-%m-%Y}",
                    "INVERSIÓN · RESUMEN DIARIO", H.long_date(day, year=False).capitalize(),
-                   start, start + timedelta(days=1), now)  # fmt: skip
+                   start, start + timedelta(days=1), now, "hoy")  # fmt: skip
 
 
 def monthly_digest(engine: sa.Engine, mailer: Mailer, month: date, now: datetime) -> bool:
@@ -220,4 +235,4 @@ def monthly_digest(engine: sa.Engine, mailer: Mailer, month: date, now: datetime
     return _digest(engine, mailer, f"mensual:{month:%Y-%m}", f"Resumen de {month:%m-%Y}",
                    "INVERSIÓN · RESUMEN MENSUAL",
                    f"{H.MONTHS[month.month - 1].capitalize()} de {month.year}", start,
-                   datetime.combine(nxt, time(0), MAD), now)  # fmt: skip
+                   datetime.combine(nxt, time(0), MAD), now, "este mes")  # fmt: skip

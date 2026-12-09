@@ -33,6 +33,7 @@ MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agost
           "septiembre", "octubre", "noviembre", "diciembre")  # fmt: skip
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 BRIEF = 240  # caracteres de cada alerta en el HTML (el texto completo, en la parte de texto)
+MAX_ALERTS = 8  # alertas en el HTML; las demás, contadas (todas en la parte de texto)
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class AccountView:
     retried: int  # intentos rechazados de órdenes que acabaron en otro estado
     plan: str | None  # «2026-12-03 (2026-12): 0 órdenes; patrimonio 100,00 €»
     plan_short: str | None  # para la tarjeta: «Plan 2026-12: sin órdenes»
+    positions: int = 0  # instrumentos en cartera según el libro (la caja sola no es el total)
 
     @property
     def fills_pending(self) -> bool:
@@ -171,9 +173,9 @@ def _chip(value: str, caption: str) -> str:
     )
 
 
-def _orders_chip(a: AccountView) -> tuple[str, str]:
+def _orders_chip(a: AccountView, period: str) -> tuple[str, str]:
     if not a.orders:
-        return "0", "órdenes hoy"
+        return "0", f"órdenes {period}"
     sent = a.orders.get("enviada", 0)
     value = str(sent) if sent else str(sum(a.orders.values()))
     others = [f"{v} {k}" for k, v in sorted(a.orders.items()) if k != "enviada"]
@@ -185,15 +187,23 @@ def _orders_chip(a: AccountView) -> tuple[str, str]:
     return value, caption
 
 
-def account_card(a: AccountView) -> str:
-    trades = ("⏳", "ejecuciones: llegan mañana") if a.fills_pending else (
+def holdings(a: AccountView) -> str:
+    """«en caja», y si hay posiciones, cuántas: el número grande es la caja, no el patrimonio
+    (el patrimonio valorado sale en la línea del último plan)."""
+    if not a.positions:
+        return "en caja"
+    return f"en caja · {a.positions} posición" + ("" if a.positions == 1 else "es")
+
+
+def account_card(a: AccountView, period: str = "hoy") -> str:
+    trades = ("⏳", "ejecuciones: pendientes del extracto") if a.fills_pending else (
         str(a.trades), "operaciones")  # fmt: skip
     chips = (
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="4" border="0" '
         'style="margin-top:12px;"><tr>'
         + _chip(f"{short_eur(a.contributed)} €", "aportado")
         + _chip(*trades)
-        + _chip(*_orders_chip(a))
+        + _chip(*_orders_chip(a, period))
         + "</tr></table>"
     )
     plan = (f'<div style="font-size:13px;color:#5F6368;margin-top:12px;">🗓️ '
@@ -202,16 +212,23 @@ def account_card(a: AccountView) -> str:
         f'<div style="font-size:13px;color:#5F6368;font-weight:600;">{escape(label(a.account))}'
         "</div>"
         f'<div style="font-size:32px;font-weight:700;margin-top:4px;color:#202124;">'
-        f'{es(a.cash)} €<span style="font-size:14px;font-weight:400;color:#5F6368;"> en caja'
-        f"</span></div>{chips}{plan}"
+        f'{es(a.cash)} €<span style="font-size:14px;font-weight:400;color:#5F6368;"> '
+        f"{escape(holdings(a))}</span></div>{chips}{plan}"
     )
 
 
+SEVERITY = {"urgente": 0, "aviso": 1, "info": 2}
+
+
 def alert_rows(alerts: Sequence[AlertView]) -> str:
+    """Las urgentes primero (en orden de hora dentro de cada nivel) y como mucho MAX_ALERTS: un
+    día con muchas alertas no debe esconder la importante al final del correo."""
     if not alerts:
         return ""
+    ranked = sorted(enumerate(alerts), key=lambda t: (SEVERITY.get(t[1].level, 3), t[0]))
+    shown = [x for _, x in ranked[:MAX_ALERTS]]
     rows = []
-    for x in alerts:
+    for x in shown:
         color, tag = LEVELS.get(x.level, LEVELS["info"])
         rows.append(
             f'<tr><td style="padding:12px 0 12px 14px;border-left:4px solid {color};">'
@@ -223,10 +240,14 @@ def alert_rows(alerts: Sequence[AlertView]) -> str:
             f"{escape(brief(x.message))}</div></td></tr>"
         )
     spacer = '<tr><td style="height:8px;font-size:0;">&nbsp;</td></tr>'
+    rest = len(alerts) - len(shown)
+    more = (f'<div style="font-size:13px;color:#5F6368;margin-top:10px;">… y {rest} más '
+            "(todas, en la versión de texto de este correo y en Dagster)</div>"
+            if rest else "")  # fmt: skip
     return _card(
         f'<div style="font-size:15px;font-weight:700;margin-bottom:6px;">Alertas ({len(alerts)})'
         '</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        f'border="0">{spacer.join(rows)}</table>'
+        f'border="0">{spacer.join(rows)}</table>{more}'
     )
 
 
@@ -242,8 +263,8 @@ FOOTER = "Paper trading · el detalle completo, en Dagster y en el registro de a
 
 
 def digest_html(kicker: str, title: str, accounts: Sequence[AccountView],
-                alerts: Sequence[AlertView]) -> str:  # fmt: skip
-    cards = "".join(account_card(a) for a in accounts) or _card(
+                alerts: Sequence[AlertView], period: str = "hoy") -> str:  # fmt: skip
+    cards = "".join(account_card(a, period) for a in accounts) or _card(
         '<div style="color:#5F6368;">Sin cuentas con movimientos.</div>')  # fmt: skip
     head = status(alerts)[2]
     return _page(_header(kicker, title) + _band(alerts) + cards + alert_rows(alerts)
