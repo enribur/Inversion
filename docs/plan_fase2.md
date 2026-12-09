@@ -542,3 +542,10 @@ no cuenta para el Deflated Sharpe.
   - tests: el simulacro completo cierra sin posiciones y sin congelar; la subcuenta arranca después con el colchón
     medido; con la API de solo lectura el paso 1 se rechaza, avisa y se reintenta; un título de más congela.
     Suite: 609 tests.
+  - **2026-12-09, primer día** (detalle en `docs/ibkr_paper.md`): el primer extracto real no traía la caja en EUR
+    (consulta sin «Currency Breakout»): corregida la consulta y rearchivado el extracto; el lector la exige (antes,
+    0 sin avisar). Paso 1 de las 11:00 cancelado por IB Gateway (error 10311: el enrutado directo es una
+    precaución; el titular la marcó como ignorada); el adaptador guarda ahora el código y el texto de cada error de
+    IBKR (desplegado solo ese cambio sobre `c2a9759`). Relanzado a mano a las 11:24 a petición del titular: las 5
+    compras ejecutadas. Comisión del enrutado directo: 4 € por orden frente a 3 € con SMART y en el modelo
+    (what-if; se confirma con el extracto): decisión del titular tras el simulacro. Suite: 666 tests.

@@ -264,22 +264,32 @@ def parse(data: bytes, allowed_prefixes: Iterable[str] = ("DU",)) -> Statement:
 # --- Conciliación y libro -----------------------------------------------------------------------
 
 
+def cash_in(st: Statement, currency: str = "EUR") -> float:
+    """La caja del extracto en `currency`. Sin ella, error (nunca 0): la consulta Flex tiene que
+    traer el desglose por divisa del Cash Report («Punto de ruptura de divisa»); con solo el
+    resumen en la divisa base el colchón y la conciliación se calcularían con 0 € sin avisar
+    (primer extracto real, 2026-12-09). Caja en otra divisa: error (solo se opera en EUR)."""
+    other = {c: x for c, x in st.cash.items() if c != currency and abs(x) > 0.005}
+    if other:
+        raise FlexError(f"caja en otra divisa ({sorted(other)}): el sistema solo opera en EUR")
+    if currency not in st.cash:
+        raise FlexError(f"el extracto Flex del {st.to_date} no trae la caja en {currency}: la "
+                        "consulta necesita el desglose por divisa del Cash Report")  # fmt: skip
+    return st.cash[currency]
+
+
 def snapshot(st: Statement, day: date, symbol_of: Callable[[int], str],
              currency: str = "EUR") -> BrokerSnapshot:  # fmt: skip
     """La foto del extracto al cierre de `day` (posiciones por símbolo del sistema; una ajena
     queda como «IB:<conid>» y la conciliación la señala)."""
     if st.to_date != day:
         raise FlexError(f"el extracto Flex es del {st.to_date}, no del {day}")
-    other = {c: x for c, x in st.cash.items() if c != currency and abs(x) > 0.005}
-    if other:
-        raise FlexError(f"caja en otra divisa ({sorted(other)}): el sistema solo opera en EUR")
-    if currency not in st.cash:
-        raise FlexError(f"el extracto no trae la caja en {currency}")
+    cash = cash_in(st, currency)
     pos: dict[str, float] = defaultdict(float)
     for p in st.positions:
         if p.qty != 0:
             pos[symbol_of(p.con_id)] += p.qty
-    return BrokerSnapshot(dict(pos), st.cash[currency])
+    return BrokerSnapshot(dict(pos), cash)
 
 
 def instrument_map(st: Statement, isin_of: Mapping[int, str | None]) -> dict[int, int]:

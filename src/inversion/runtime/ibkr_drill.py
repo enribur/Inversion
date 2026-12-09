@@ -97,7 +97,7 @@ def _offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> Any:
     if not deposits:
         return None
     first = min(e.valid_from for e in deposits)
-    cushion = float(archive.load(first, cfg.allowed_prefixes).cash.get(cfg.currency, 0.0))
+    cushion = float(F.cash_in(archive.load(first, cfg.allowed_prefixes), cfg.currency))
 
     def offset(day: date) -> float:
         return cushion - sum(e.cash_eur for e in deposits if e.valid_from <= day)
@@ -118,7 +118,7 @@ def _reconcile(conn: sa.Connection, now: datetime, day: date, ctx: Any, archive:
     broker = {str(iid_of.get(p.con_id, f"IB:{p.con_id}")): p.qty for p in st.positions if p.qty}
     mine = {str(i): q for i, q in state.positions().items() if q}
     offset = _offset(events, archive, cfg)
-    cash = float(st.cash.get(cfg.currency, 0.0)) - (offset(day) if offset else 0.0)
+    cash = float(F.cash_in(st, cfg.currency)) - (offset(day) if offset else 0.0)
     diffs = K.reconcile(mine, state.cash, broker, round(cash, 2), ctx.guard)
     return diffs, state.positions(), round(cash - state.cash, 2)
 
@@ -159,13 +159,17 @@ def morning(engine: sa.Engine, now: datetime, fetch: Callable[[], bytes] = F.fet
             return f"simulacro: importación rechazada: {err}"
     if len(sent) < STEPS or day < sent[-1]:
         return f"simulacro: extracto del {day} importado ({n} movimientos)"
-    with engine.connect() as conn:
-        diffs, pos, _gap = _reconcile(conn, now, day, ctx, archive, cfg)
-        events_all = load(conn, ACCOUNT, now)
-        # «al céntimo» (puerta del 2.5): la mayor diferencia de caja de todos los días del
-        # simulacro, aunque la tolerancia sea de 1 € (auditoría 2026-12-08, G4)
-        gaps = [_reconcile(conn, now, d, ctx, archive, cfg)[2]
-                for d in [*sent, day] if d >= min(e.valid_from for e in events_all)]  # fmt: skip
+    try:
+        with engine.connect() as conn:
+            diffs, pos, _gap = _reconcile(conn, now, day, ctx, archive, cfg)
+            events_all = load(conn, ACCOUNT, now)
+            # «al céntimo» (puerta del 2.5): la mayor diferencia de caja de todos los días del
+            # simulacro, aunque la tolerancia sea de 1 € (auditoría 2026-12-08, G4)
+            start = min(e.valid_from for e in events_all)
+            gaps = [_reconcile(conn, now, d, ctx, archive, cfg)[2]
+                    for d in [*sent, day] if d >= start]  # fmt: skip
+    except F.FlexError as err:
+        return _say(engine, now, "urgente", f"simulacro: conciliación final imposible ({err})")
     if diffs:
         with engine.begin() as conn:
             K.freeze(conn, ACCOUNT, "simulacro: conciliación final fallida: " + "; ".join(diffs),
@@ -265,8 +269,9 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
     with engine.connect() as conn:
         try:
             diffs, pos, _gap = _reconcile(conn, now, prev, ctx, archive, cfg)
-        except F.FlexError as err:
-            return f"simulacro: sin extracto del {prev} ({err}); el paso {step} espera"
+        except F.FlexError as err:  # con aviso: la mañana pudo importar el extracto sin caja
+            return _say(engine, now, "urgente", f"simulacro: el paso {step} espera: extracto del "
+                        f"{prev} inservible ({err})")  # fmt: skip
     if diffs:
         with engine.begin() as conn:
             K.freeze(conn, ACCOUNT, f"simulacro: conciliación del {prev} fallida: "

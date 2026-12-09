@@ -4,6 +4,7 @@ colchón medido; termina solo y deja la subcuenta del sistema lista para arranca
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import datetime, time
 from functools import partial
@@ -122,6 +123,50 @@ def test_a_read_only_gateway_rejects_step_one_and_it_is_retried(drill: Any) -> N
             ).scalar()
             == 1
         )  # solo la aportación virtual
+
+
+class BaseOnly(FakeExchange):
+    """El extracto como el primero real (2026-12-09): el Cash Report sin el desglose por divisa,
+    solo el resumen en la divisa base."""
+
+    def close(self) -> None:
+        day = self.today
+        super().close()
+        self.eod[day] = re.sub(rb'<CashReportCurrency[^>]*currency="EUR"[^>]*/>', b"",
+                               self.eod[day])  # fmt: skip
+
+
+def test_a_statement_without_eur_cash_stops_the_drill_instead_of_reading_zero(drill: Any) -> None:
+    """Antes, sin la fila EUR la caja era 0 y el colchón también: la conciliación del paso 1
+    cuadraba por casualidad y se enviaba; ahora el paso espera con aviso y no se envía nada."""
+    (market, days, _ctx, arch), _cfg = drill
+    db, ex = _db(), BaseOnly(market, cash=CUSHION)
+    _cycle(db, ex, days[:3], arch)
+    with db.connect() as conn:
+        msgs = conn.execute(sa.select(alert.c.message)).scalars().all()
+        assert msgs and all("no trae la caja en EUR" in m for m in msgs), msgs
+        assert D._sent_days(conn) == []
+        sent = conn.execute(sa.select(sa.func.count()).select_from(order_submission)).scalar()
+    assert sent == 0 and not ex.placed  # nada llega a IBKR
+
+
+def test_the_subaccount_cushion_is_never_measured_as_zero(drill: Any, tmp_path: Any) -> None:
+    from datetime import date
+
+    from test_ibkr_flex import statement_xml
+
+    from inversion.broker import flex as F
+    from inversion.portfolio.ledger import Event, Kind
+
+    (_market, _days, _ctx, _arch), cfg = drill
+    arch = F.FlexArchive(tmp_path / "flex")
+    day = date(2027, 3, 2)
+    arch.save(statement_xml(day, cash={}), cfg.allowed_prefixes)  # solo BASE_SUMMARY
+    first = Event(IB.ACCOUNT, f"{IB.VIRTUAL_REFS[0]}1", Kind.APORTACION, day,
+                  datetime(2027, 3, 2, 12, tzinfo=MAD), 100.0)  # fmt: skip
+    assert IB.is_virtual(first)
+    with pytest.raises(F.FlexError, match="desglose por divisa"):
+        IB.measured_offset([first], arch, cfg)
 
 
 def test_a_broken_reconciliation_freezes_the_drill(drill: Any) -> None:

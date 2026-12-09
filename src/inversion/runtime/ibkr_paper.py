@@ -75,7 +75,7 @@ def measured_offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> An
     if not days:
         return None
     first = archive.load(min(days), cfg.allowed_prefixes)
-    return virtual_offset(events, float(first.cash.get(cfg.currency, 0.0)))
+    return virtual_offset(events, float(F.cash_in(first, cfg.currency)))
 
 
 @dataclass(frozen=True)

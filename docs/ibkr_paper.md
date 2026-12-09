@@ -19,6 +19,11 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
    - Allow connections from localhost only: activado;
    - Read-Only API: activado; se desactiva solo durante el simulacro de órdenes (abajo);
    - Master API client ID: vacío.
+   - En **API → Precautions** (Precauciones): «Bypass Order Precautions for API Orders» (Ignorar
+     precauciones de órdenes para las órdenes API) y «Bypass Redirect Order warning for Stock API
+     Orders» (Advertencia para desestimar la redirección de la orden para órdenes API de acciones),
+     activadas. Sin la segunda, IB Gateway cancela cada orden enviada directamente a la bolsa del
+     sistema (error 10311 + 201), porque no tiene ventana para pedir confirmación (2026-12-09).
 5. **Reinicio diario de IB Gateway:** Configure → Settings → Lock and Exit → «Auto restart» a una
    hora fuera de mercado (p. ej., 05:00). Así la sesión dura la semana sin volver a meter el 2FA
    cada día (IBKR pide confirmarlo de nuevo una vez por semana, normalmente el domingo).
@@ -27,7 +32,9 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
    - crea una **Activity Flex Query** con estas secciones y opciones:
      - Open Positions: nivel **Summary**;
      - Trades: nivel **Execution** (campos por defecto, incluido Order Reference e ISIN);
-     - Cash Report;
+     - Cash Report con la opción **Currency Breakout** (Punto de ruptura de divisa): sin ella el
+       extracto solo trae el resumen en la divisa base y el sistema no puede leer la caja en EUR
+       (ahora se para y avisa; antes la tomaba como 0). Corregido en la consulta el 2026-12-09;
      - Cash Transactions (con ISIN y Action ID);
    - Format **XML**; Period **Last Business Day**; Date Format **yyyyMMdd**; Time Format
      **HHmmss**; Date/Time Separator **; (semicolon)**; incluir los encabezados por defecto;
@@ -57,11 +64,28 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
   otro símbolo, p. ej. EUNL como IWDA).
 - Consulta Flex `inversion_diario` creada; token en `.env` (caduca a un año: renovarlo antes).
 
+## Lo comprobado en el simulacro (2026-12-09)
+
+- El **primer extracto real** se lee bien (depósito de 1 M€, sin posiciones), pero su Cash Report
+  no traía la fila EUR: se activó «Currency Breakout» en la consulta y se volvió a pedir el extracto
+  del 08 (el anterior queda en el archivo con su hora de generación). El lector ahora exige la caja
+  en EUR y nunca la toma como 0.
+- El **paso 1 de las 11:00 fue rechazado**: IB Gateway cancela las órdenes con enrutado directo
+  (error 10311) si no se ignora ese aviso (arriba). El adaptador guardaba solo el último mensaje de
+  la orden, que llegó vacío; ahora guarda el código y el texto de cada error de IBKR (desplegado
+  solo ese cambio). Con la casilla marcada, el paso 1 se relanzó a mano a petición del titular a
+  las 11:24: las cinco compras se ejecutaron.
+- **Comisión real del enrutado directo: 4 € por orden** (consultas what-if, que no crean órdenes;
+  se confirmará con el extracto). Con el enrutador SMART de IBKR: 3 € en Madrid y 3–3,75 € en
+  XETRA según dónde ejecute. El modelo de costes supone 3 € (`costes.yaml`, `ibkr_fija`).
+  Pendiente de decisión del titular tras el simulacro: SMART (con la bolsa del sistema como
+  principal) o subir el coste del modelo a 4 €; las dos cosas necesitan validación.
+
 ## Simulacro de órdenes (puerta del 2.5)
 
 Cinco sesiones de órdenes pequeñas con dinero ficticio (`runtime/ibkr_drill.py`). Antes de empezar,
 en IB Gateway → Configuración → API → Configuración, **desmarca «API solo lectura»** y pulsa
-Aplicar. El simulacro empieza solo a las 11:00 de la primera sesión con extracto Flex archivado y
+Aplicar (y comprueba las dos precauciones de arriba). El simulacro empieza solo a las 11:00 de la primera sesión con extracto Flex archivado y
 termina solo (alerta «simulacro_fin»); entonces **vuelve a marcar «API solo lectura»**. Si el paso 1
 se rechaza por la API de solo lectura, avisa y lo reintenta al día siguiente.
 
