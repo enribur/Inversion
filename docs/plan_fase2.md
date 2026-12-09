@@ -549,3 +549,13 @@ no cuenta para el Deflated Sharpe.
     IBKR (desplegado solo ese cambio sobre `c2a9759`). Relanzado a mano a las 11:24 a petición del titular: las 5
     compras ejecutadas. Comisión del enrutado directo: 4 € por orden frente a 3 € con SMART y en el modelo
     (what-if; se confirma con el extracto): decisión del titular tras el simulacro. Suite: 666 tests.
+- **Preregistro 2.7e** (`config/preregistro_2_7e.yaml`, aprobado por el titular el 2026-12-09 antes de implementar
+  y de medir; calendario adelantado): SMART con la bolsa del sistema como principal (what-if: 3 € en Madrid, 3-3,75
+  € en XETRA, frente a 4 € del envío directo), `ibkr_fija.min_eur` 3,75 €, `liquidez_minima_siempre: true`, y la
+  sexta y última ejecución de la puerta con las variantes A y B (veredicto), C y D (se publican) y A3 (referencia).
+  Arreglado antes de medir: el motor de la puerta no recibía la liquidez mínima siempre y el gemelo sí.
+  **Resultado** (`docs/calidad/2026-12-09_puerta_fase2_ejecucion6.md`, 282 min): en A y B pasan la fidelidad
+  (+0,24 y +0,08 pp), el control de la regla y el coste. Los límites fallan solo por las causas de la quinta
+  ejecución (2-3 de ≈ 7.200 comprobaciones; exceso ≤ 0,5 pp): **la puerta queda «aceptada por el titular», no
+  superada**. Crítica declarada: la fidelidad de A pasa por 0,01 pp y A3 (3 €) la supera; no es robusta, y la mide
+  de verdad el paper (2.6). Efecto de la comisión de 3,75 €: −0,06 pp de TWR anual.
