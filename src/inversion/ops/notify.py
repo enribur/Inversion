@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from email.message import EmailMessage
-from typing import Protocol
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
@@ -118,19 +118,36 @@ def _account_lines(conn: sa.Connection, start: datetime, end: datetime) -> list[
             order_submission.c.account == acc, order_submission.c.recorded_at >= start,
             order_submission.c.recorded_at < end)).all()  # fmt: skip
         lines = [f"Cuenta {acc}:",
-                 f"  caja {cash:,.2f} € · aportado en el periodo {contrib:,.2f} €"
+                 f"  caja {_es(cash)} € · aportado en el periodo {_es(contrib)} €"
                  f" · operaciones {len(trades)}"]  # fmt: skip
         if plan is not None:
             what = plan.abstain or f"{len(plan.orders)} órdenes"
             lines.append(f"  último plan: {plan.day} ({plan.month}): {what}; patrimonio "
-                         f"{float(plan.nav):,.2f} €")  # fmt: skip
+                         f"{_es(float(plan.nav))} €")  # fmt: skip
         if subs:
-            by: dict[str, int] = {}
-            for r in subs:
-                by[r.status] = by.get(r.status, 0) + 1
-            lines.append("  envíos: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items())))
-        out += [ln.replace(",", "X").replace(".", ",").replace("X", ".") for ln in lines]
+            lines.append(_submissions_line(subs))
+        out += lines
     return out
+
+
+def _es(x: float) -> str:
+    """Importe con el formato español (1.234,56): solo el número, no el resto de la línea."""
+    return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _submissions_line(subs: Sequence[Any]) -> str:
+    """Envíos por ORDEN con su último estado: cada orden se apunta antes «enviando» y después
+    con su estado final, y contar anotaciones hacía creer que había órdenes en el aire. Los
+    intentos rechazados de una orden que acabó enviada se cuentan aparte."""
+    last: dict[tuple[str, Any], str] = {}
+    for r in sorted(subs, key=lambda r: r.id):
+        last[(r.order_ref, r.day)] = r.status
+    by: dict[str, int] = {}
+    for st in last.values():
+        by[st] = by.get(st, 0) + 1
+    retried = sum(r.status == "rechazada" for r in subs) - by.get("rechazada", 0)
+    text = "  órdenes: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items()))
+    return text + (f" (antes, {retried} intentos rechazados)" if retried else "")
 
 
 def _aware(at: datetime) -> datetime:

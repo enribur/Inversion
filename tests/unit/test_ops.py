@@ -74,6 +74,32 @@ def test_daily_and_monthly_digests_once_each_with_the_day_alerts() -> None:
     assert "Alertas (2)" in m.sent[1][1] and not N.monthly_digest(db, m, date(2027, 3, 1), NOW)
 
 
+def test_the_digest_counts_orders_by_their_last_status_not_every_note() -> None:
+    """Caso del 2026-12-09: 5 órdenes, rechazadas dos veces y enviadas al tercer intento; cada
+    intento apunta «enviando» y luego el estado. El resumen decía «enviando 15», como si hubiera
+    15 órdenes en el aire, y cambiaba las comas entre elementos por puntos."""
+    db = _db()
+    rows = []
+    for attempt, final in enumerate(("rechazada", "rechazada", "enviada")):
+        for k in range(5):
+            for st in ("enviando", final):
+                rows.append({"account": "ibkr_prueba", "order_ref": f"sim-1-{k}",
+                             "day": date(2027, 3, 2), "status": st, "detail": "", "order": {},
+                             "recorded_at": NOW + timedelta(minutes=attempt)})  # fmt: skip
+    with db.begin() as conn:
+        conn.execute(order_submission.insert(), rows)
+        conn.execute(portfolio_event.insert().values(
+            account="ibkr_prueba", ref="ap", kind="aportacion", valid_from=date(2027, 3, 1),
+            known_at=NOW, cash_eur=2000.0, instrument_id=None, qty=0.0, fee_eur=0.0,
+            withheld_eur=0.0))  # fmt: skip
+    m = FakeMailer()
+    assert N.daily_digest(db, m, date(2027, 3, 2), NOW)
+    body = m.sent[0][1]
+    assert "órdenes: enviada 5 (antes, 10 intentos rechazados)" in body, body
+    assert "enviando" not in body
+    assert "caja 2.000,00 € · aportado en el periodo 2.000,00 €" in body
+
+
 def test_mail_config_comes_only_from_the_environment_and_never_shows_the_password(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
