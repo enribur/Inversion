@@ -35,6 +35,11 @@ class FakeIB:
     ambiguous: bool = False
     usd: set[str] = field(default_factory=set)
     cash_tag: str = "CashBalance"
+    # Errores que IBKR manda por su canal tras recibir la orden (código, texto) y el historial
+    # de la orden: por defecto, el motivo en el último mensaje.
+    errors_after_place: list[tuple[int, str]] = field(default_factory=list)
+    log_messages: list[str] = field(default_factory=lambda: ["Order rejected - reason: sintético"])
+    errorEvent: Any = field(default_factory=lambda: FakeEvent())
 
     def isConnected(self) -> bool:
         return self.connected
@@ -67,7 +72,8 @@ class FakeIB:
     def placeOrder(self, contract: Any, order: Any) -> Any:
         self.placed.append((contract, order))
         order.permId = 500 + len(self.placed)
-        log = [NS(message="Order rejected - reason: sintético")]
+        order.orderId = 40 + len(self.placed)
+        log = [NS(message=m) for m in self.log_messages]
         return NS(order=order, orderStatus=NS(status=self.status_after_place, filled=0), log=log)
 
     def trades(self) -> list[Any]:
@@ -80,7 +86,31 @@ class FakeIB:
         return []
 
     def sleep(self, secs: float) -> None:
-        pass
+        if self.placed:
+            oid = self.placed[-1][1].orderId
+            for code, text in self.errors_after_place:
+                self.errorEvent.emit(-1, 2104, "granja de datos correcta")  # de sistema: no cuenta
+                self.errorEvent.emit(oid + 1000, 999, "de otra orden")  # no es esta orden
+                self.errorEvent.emit(oid, code, text)
+
+
+class FakeEvent:
+    """Como el `Event` de ib_async: se suscribe con += y se da de baja con -=."""
+
+    def __init__(self) -> None:
+        self.handlers: list[Any] = []
+
+    def __iadd__(self, h: Any) -> FakeEvent:
+        self.handlers.append(h)
+        return self
+
+    def __isub__(self, h: Any) -> FakeEvent:
+        self.handlers.remove(h)
+        return self
+
+    def emit(self, *args: Any) -> None:
+        for h in list(self.handlers):
+            h(*args)
 
 
 def broker(ib: FakeIB) -> IbkrBroker:
@@ -206,6 +236,38 @@ def test_submit_rejects_what_the_system_must_not_send() -> None:
 def test_a_rejection_by_ibkr_is_reported_as_such() -> None:
     ack = broker(FakeIB(status_after_place="Inactive")).submit(ORDER)
     assert ack.status == "rechazada" and "sintético" in ack.detail
+
+
+def test_the_rejection_reason_survives_an_empty_last_message() -> None:
+    """2026-12-09: las 5 órdenes del simulacro volvieron con «IBKR: » (el último mensaje del
+    historial llegó vacío). Ahora se guardan el código y el texto del error de esa orden, y nada de
+    los mensajes de sistema o de otras órdenes."""
+    ib = FakeIB(status_after_place="Inactive", log_messages=["", ""],
+                errors_after_place=[(201, "Order rejected - reason: sintético 201")])  # fmt: skip
+    ack = broker(ib).submit(ORDER)
+    assert ack.status == "rechazada"
+    assert "201 Order rejected - reason: sintético 201" in ack.detail and "Inactive" in ack.detail
+    assert "granja" not in ack.detail and "otra orden" not in ack.detail
+    assert not ib.errorEvent.handlers  # se da de baja: no acumula suscripciones
+    # Sin errores por el canal, los mensajes con texto del historial (no solo el último).
+    ib2 = FakeIB(
+        status_after_place="Cancelled",
+        log_messages=[
+            "Error 202, reqId 41: Order Canceled - reason: sintético, contract: Stock(conId=1)",
+            "",
+        ],
+    )
+    detail = broker(ib2).submit(ORDER).detail
+    assert "202" in detail and "sintético" in detail and "contract" not in detail
+    # Y si IBKR no da ningún motivo, se dice así en vez de dejarlo en blanco.
+    assert "sin motivo" in broker(FakeIB(status_after_place="Inactive",
+                                         log_messages=[""])).submit(ORDER).detail  # fmt: skip
+
+
+def test_warnings_on_an_accepted_order_are_kept() -> None:
+    ib = FakeIB(errors_after_place=[(399, "Aviso sintético")])
+    ack = broker(ib).submit(ORDER)
+    assert ack.status == "enviada" and "399 Aviso sintético" in ack.detail
 
 
 def test_find_by_reference_among_live_and_completed_orders() -> None:

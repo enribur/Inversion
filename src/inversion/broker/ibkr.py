@@ -40,6 +40,19 @@ from inversion.runtime.submit import Ack, BrokerDown, BrokerSnapshot
 MARKET_TZ = ZoneInfo("Europe/Madrid")  # XETRA y Madrid: la fecha de la sesión
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 DEAD = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+
+
+def _why(trade: Any, errors: list[str]) -> str:
+    """Por qué IBKR rechazó una orden: sus errores (código y texto), y si no llegaron, todos los
+    mensajes con texto del historial de la orden y el rechazo detallado. El último mensaje solo no
+    basta: el 2026-12-09 llegó vacío (un cambio de estado tras el error) y se perdió el motivo."""
+    log = [str(e.message).split(", contract:")[0] for e in getattr(trade, "log", None) or []
+           if getattr(e, "message", "")]  # fmt: skip
+    extra = [f"detalle: {a}"] if (a := getattr(trade, "advancedError", "")) else []
+    parts = list(dict.fromkeys((errors or log) + extra))
+    return "; ".join(parts)[:600] if parts else "sin motivo en la respuesta de IBKR"
+
+
 # Solo cuenta paper hasta la Fase 5 (CLAUDE.md), fijado en el código y no en la configuración
 # (auditoría 2026-12-08, O3): editar config/ibkr.yaml no basta para operar en real.
 PAPER_PREFIXES = ("DU",)
@@ -248,14 +261,27 @@ class IbkrBroker:
                          orderType="LMT", lmtPrice=limit, tif="DAY", account=acct,
                          orderRef=str(order.get("broker_ref", order["ref"])), transmit=True,
                          outsideRth=False)  # fmt: skip
-        trade = self.client.placeOrder(contract, ib_order)
-        self.client.sleep(self.cfg.wait_s)
+        errors: list[str] = []  # lo que IBKR dice de ESTA orden (código y texto)
+
+        def on_error(req_id: int, code: int, text: str, *_: Any) -> None:
+            if req_id > 0 and req_id == getattr(ib_order, "orderId", 0):
+                errors.append(f"{code} {text}")
+
+        events = getattr(self.client, "errorEvent", None)
+        if events is not None:
+            events += on_error
+        try:
+            trade = self.client.placeOrder(contract, ib_order)
+            self.client.sleep(self.cfg.wait_s)
+        finally:
+            if events is not None:
+                events -= on_error
         st = trade.orderStatus.status
         bid = str(trade.order.permId or trade.order.orderId)
         if st in DEAD:
-            msg = trade.log[-1].message if getattr(trade, "log", None) else st
-            return Ack("rechazada", bid, f"IBKR: {msg}")
-        return Ack("enviada", bid, f"LMT del día, límite {limit}")
+            return Ack("rechazada", bid, f"IBKR ({st}): {_why(trade, errors)}")
+        note = f"; avisos de IBKR: {'; '.join(errors)}" if errors else ""
+        return Ack("enviada", bid, f"LMT del día, límite {limit}{note}")
 
 
 @dataclass(frozen=True)
