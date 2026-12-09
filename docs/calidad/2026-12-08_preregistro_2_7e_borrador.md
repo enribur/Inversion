@@ -1,6 +1,6 @@
 # Borrador del preregistro 2.7e: sexta ejecución de la puerta de la Fase 2
 
-**Estado: BORRADOR (revisión 2, 2026-12-09), pendiente de aprobación del titular.** La revisión 2
+**Estado: APROBADO por el titular el 2026-12-09 («adelante»), con el calendario adelantado; registrado en `config/preregistro_2_7e.yaml`.** (Revisión 2.) La revisión 2
 incorpora la comisión real del paper y dos decisiones del titular del 2026-12-09: enrutador SMART
 con la puerta medida a 3,75 € y la ejecución después del simulacro. El preregistro 2.7d exige un preregistro
 aprobado para cualquier sexta ejecución. Al aprobarse, pasa a `config/preregistro_2_7e.yaml` con su
