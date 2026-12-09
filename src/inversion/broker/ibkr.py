@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -58,12 +59,20 @@ def smart_route(contract: Any) -> Any:
                     currency=contract.currency)  # fmt: skip
 
 
+_ESCAPED = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def _readable(text: str) -> str:
+    """IB Gateway manda los acentos escapados («enrutar\\u00e1»): se guardan legibles."""
+    return _ESCAPED.sub(lambda m: chr(int(m.group(1), 16)), text)
+
+
 def _why(trade: Any, errors: list[str]) -> str:
     """Por qué IBKR rechazó una orden: sus errores (código y texto), y si no llegaron, todos los
     mensajes con texto del historial de la orden y el rechazo detallado. El último mensaje solo no
     basta: el 2026-12-09 llegó vacío (un cambio de estado tras el error) y se perdió el motivo."""
-    log = [str(e.message).split(", contract:")[0] for e in getattr(trade, "log", None) or []
-           if getattr(e, "message", "")]  # fmt: skip
+    log = [_readable(str(e.message).split(", contract:")[0])
+           for e in getattr(trade, "log", None) or [] if getattr(e, "message", "")]  # fmt: skip
     extra = [f"detalle: {a}"] if (a := getattr(trade, "advancedError", "")) else []
     parts = list(dict.fromkeys((errors or log) + extra))
     return "; ".join(parts)[:600] if parts else "sin motivo en la respuesta de IBKR"
@@ -313,7 +322,7 @@ class IbkrBroker:
 
         def on_error(req_id: int, code: int, text: str, *_: Any) -> None:
             if req_id > 0 and req_id == getattr(ib_order, "orderId", 0):
-                errors.append(f"{code} {text}")
+                errors.append(f"{code} {_readable(str(text))}")
 
         events = getattr(self.client, "errorEvent", None)
         if events is not None:

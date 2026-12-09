@@ -24,12 +24,14 @@ NOW = datetime(2027, 3, 2, 9, 0, tzinfo=UTC)
 class FakeMailer:
     def __init__(self, fail: bool = False) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.html: list[str | None] = []
         self.fail = fail
 
-    def send(self, subject: str, body: str) -> None:
+    def send(self, subject: str, body: str, html: str | None = None) -> None:
         if self.fail:
             raise OSError("SMTP caído")
         self.sent.append((subject, body))
+        self.html.append(html)
 
 
 def _db() -> sa.Engine:
@@ -98,6 +100,11 @@ def test_the_digest_counts_orders_by_their_last_status_not_every_note() -> None:
     assert "órdenes: enviada 5 (antes, 10 intentos rechazados)" in body, body
     assert "enviando" not in body
     assert "caja 2.000,00 € · aportado en el periodo 2.000,00 €" in body
+    # Enviadas y sin ejecuciones todavía: llegan con el extracto Flex de mañana.
+    assert "operaciones 0 (las ejecuciones llegan con el extracto de mañana)" in body
+    html = m.html[0] or ""
+    assert "Simulacro IBKR" in html and "2.000 €" in html and "10 reintentos" in html
+    assert "llegan mañana" in html and "Martes 2 de marzo" in html
 
 
 def test_mail_config_comes_only_from_the_environment_and_never_shows_the_password(
@@ -113,6 +120,59 @@ def test_mail_config_comes_only_from_the_environment_and_never_shows_the_passwor
     monkeypatch.setenv("ALERT_TO", "t@example.org")
     m = N.SmtpMailer.from_env()
     assert m.port == 587 and "secreto" not in repr(m) and "secreto" not in str(m)
+
+
+def test_the_mail_is_multipart_from_inversion_and_never_carries_the_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    got: list[Any] = []
+
+    class FakeSMTP:
+        def __init__(self, *a: Any, **k: Any) -> None: ...
+        def __enter__(self) -> FakeSMTP:
+            return self
+
+        def __exit__(self, *a: Any) -> None: ...
+        def starttls(self, **k: Any) -> None: ...
+        def login(self, user: str, password: str) -> None: ...
+        def send_message(self, msg: Any) -> None:
+            got.append(msg)
+
+    monkeypatch.setattr(N.smtplib, "SMTP", FakeSMTP)
+    N.SmtpMailer("h", 587, "u@example.org", "secreto-de-prueba", "t@example.org").send(
+        "asunto", "texto", "<p>html</p>"
+    )
+    msg = got[0]
+    assert str(msg["From"]) == "Inversión <u@example.org>"
+    assert [p.get_content_type() for p in msg.iter_parts()] == ["text/plain", "text/html"]
+    assert "secreto" not in msg.as_string()
+
+
+def test_the_status_band_follows_the_worst_alert_and_texts_are_readable() -> None:
+    from inversion.ops import mail_html as MH
+
+    db = _db()
+    m = FakeMailer()
+    assert N.daily_digest(db, m, date(2027, 3, 2), NOW)
+    assert "Todo en orden" in (m.html[0] or "") and "Todo en orden" in m.sent[0][0]
+    db2 = _db()
+    _alert(db2, "aviso", "dato atrasado")
+    _alert(db2, "urgente", "IBKR (Cancelled): 10311 Esta orden se enrutar\\u00e1 a IBIS2 <b>")
+    _alert(db2, "urgente", "sim-1-EUNL.XETRA: IBKR: ; sim-1-XEON.XETRA: IBKR:  (¿API?)")
+    m2 = FakeMailer()
+    assert N.daily_digest(db2, m2, date(2027, 3, 2), NOW)
+    html, body = m2.html[0] or "", m2.sent[0][1]
+    assert "2 alertas urgentes" in html and MH.RED in html and "URGENTE" in html
+    assert "enrutará" in html and "enrutará" in body and "\\u00e1" not in body
+    assert "&lt;b&gt;" in html and "<b>" not in html  # el texto de IBKR no se interpreta
+    assert "IBKR: sin detalle; sim-1-XEON.XETRA: IBKR: sin detalle (¿API?)" in body
+    db3 = _db()
+    _alert(db3, "aviso", "dato atrasado")
+    m3 = FakeMailer()
+    assert N.daily_digest(db3, m3, date(2027, 3, 2), NOW)
+    assert "1 aviso" in (m3.html[0] or "") and MH.AMBER in (m3.html[0] or "")
+    assert MH.brief("x" * 300).endswith("…") and len(MH.brief("x" * 300)) == MH.BRIEF
+    assert N.dispatch_urgent(db2, m2, NOW) == 2 and "Qué hacer" in (m2.html[-1] or "")
 
 
 def test_heartbeat_sends_nothing_without_https_config_and_never_raises(

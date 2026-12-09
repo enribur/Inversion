@@ -295,6 +295,16 @@ def test_the_rejection_reason_survives_an_empty_last_message() -> None:
                                          log_messages=[""])).submit(ORDER).detail  # fmt: skip
 
 
+def test_ibkr_escaped_accents_are_stored_readable() -> None:
+    """IB Gateway manda «enrutar\\u00e1» (2026-12-09): se guarda «enrutará»."""
+    err = (10311, "Esta orden se enrutar\\u00e1 directamente")
+    ib = FakeIB(status_after_place="Cancelled", errors_after_place=[err])
+    detail = broker(ib).submit(ORDER).detail
+    assert "enrutará directamente" in detail and "\\u00e1" not in detail
+    ib2 = FakeIB(status_after_place="Cancelled", log_messages=["Error 202: negociaci\\u00f3n"])
+    assert "negociación" in broker(ib2).submit(ORDER).detail
+
+
 def test_warnings_on_an_accepted_order_are_kept() -> None:
     ib = FakeIB(errors_after_place=[(399, "Aviso sintético")])
     ack = broker(ib).submit(ORDER)

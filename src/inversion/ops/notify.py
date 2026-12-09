@@ -19,15 +19,19 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from email.message import EmailMessage
+from email.utils import formataddr
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 
 from inversion.db.schema import alert, notification, order_plan, order_submission, portfolio_event
+from inversion.ops import mail_html as H
+from inversion.ops.mail_html import AccountView, AlertView
 
 MAD = ZoneInfo("Europe/Madrid")
 PREFIX = "[Inversión]"
+SENDER_NAME = "Inversión"  # nombre visible del remitente (la cuenta que envía no cambia)
 
 
 class NotConfigured(RuntimeError):
@@ -35,7 +39,7 @@ class NotConfigured(RuntimeError):
 
 
 class Mailer(Protocol):
-    def send(self, subject: str, body: str) -> None: ...
+    def send(self, subject: str, body: str, html: str | None = None) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -60,10 +64,14 @@ class SmtpMailer:
     def __repr__(self) -> str:  # nunca la contraseña
         return f"SmtpMailer({self.host}:{self.port})"
 
-    def send(self, subject: str, body: str) -> None:
+    def send(self, subject: str, body: str, html: str | None = None) -> None:
+        """Texto siempre; con `html`, multiparte (el cliente elige el HTML si lo muestra)."""
         msg = EmailMessage()
-        msg["Subject"], msg["From"], msg["To"] = subject, self.user, self.to
+        msg["Subject"], msg["To"] = subject, self.to
+        msg["From"] = formataddr((SENDER_NAME, self.user))
         msg.set_content(body)
+        if html is not None:
+            msg.add_alternative(html, subtype="html")
         with smtplib.SMTP(self.host, self.port, timeout=30) as s:
             s.starttls(context=ssl.create_default_context())
             s.login(self.user, self.password)
@@ -94,15 +102,21 @@ def dispatch_urgent(engine: sa.Engine, mailer: Mailer, now: datetime) -> int:
     new = [r for r in rows if f"alerta:{r.id}" not in sent]
     if not new:
         return 0
-    body = "\n\n".join(f"{_local(r.at)} · {r.account} · {r.kind}\n{r.message}" for r in new)
+    views = [_alert_view(r) for r in new]
+    body = "\n\n".join(f"{a.at} · {H.label(a.account)} · {a.kind}\n{a.message}" for a in views)
     mailer.send(f"{PREFIX} URGENTE: {len(new)} alerta{'s' if len(new) > 1 else ''}",
-                body + "\n\nRevisa el panel de Dagster y el registro de alertas.")  # fmt: skip
+                body + "\n\nRevisa el panel de Dagster y el registro de alertas.",
+                H.urgent_html(views))  # fmt: skip
     with engine.begin() as conn:
         _mark(conn, [f"alerta:{r.id}" for r in new], now)
     return len(new)
 
 
-def _account_lines(conn: sa.Connection, start: datetime, end: datetime) -> list[str]:
+def _alert_view(r: Any) -> AlertView:
+    return AlertView(_local(r.at), r.level, r.account, r.kind, H.clean(str(r.message)))
+
+
+def _accounts(conn: sa.Connection, start: datetime, end: datetime) -> list[AccountView]:
     out = []
     accounts = sorted({a for (a,) in conn.execute(sa.select(portfolio_event.c.account).distinct())})
     for acc in accounts:
@@ -117,28 +131,43 @@ def _account_lines(conn: sa.Connection, start: datetime, end: datetime) -> list[
         subs = conn.execute(sa.select(order_submission).where(
             order_submission.c.account == acc, order_submission.c.recorded_at >= start,
             order_submission.c.recorded_at < end)).all()  # fmt: skip
-        lines = [f"Cuenta {acc}:",
-                 f"  caja {_es(cash)} € · aportado en el periodo {_es(contrib)} €"
-                 f" · operaciones {len(trades)}"]  # fmt: skip
+        plan_txt = plan_short = None
         if plan is not None:
-            what = plan.abstain or f"{len(plan.orders)} órdenes"
-            lines.append(f"  último plan: {plan.day} ({plan.month}): {what}; patrimonio "
-                         f"{_es(float(plan.nav))} €")  # fmt: skip
-        if subs:
-            lines.append(_submissions_line(subs))
-        out += lines
+            n = len(plan.orders)
+            what = plan.abstain or f"{n} órdenes"
+            plan_txt = f"{plan.day} ({plan.month}): {what}; patrimonio {_es(float(plan.nav))} €"
+            short = plan.abstain or ("sin órdenes" if n == 0 else f"{n} órdenes")
+            plan_short = (f"Último plan ({plan.month}): {short} · patrimonio "
+                          f"{_es(float(plan.nav))} €")  # fmt: skip
+        by, retried = _last_status(subs)
+        out.append(AccountView(acc, cash, contrib, len(trades), by, retried, plan_txt,
+                               plan_short))  # fmt: skip
     return out
 
 
-def _es(x: float) -> str:
-    """Importe con el formato español (1.234,56): solo el número, no el resto de la línea."""
-    return f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+def _account_lines(views: Sequence[AccountView]) -> list[str]:
+    out = []
+    for a in views:
+        ops = f"{a.trades}" + (" (las ejecuciones llegan con el extracto de mañana)"
+                               if a.fills_pending else "")  # fmt: skip
+        out += [f"{H.label(a.account)} ({a.account}):",
+                f"  caja {_es(a.cash)} € · aportado en el periodo {_es(a.contributed)} €"
+                f" · operaciones {ops}"]  # fmt: skip
+        if a.plan:
+            out.append(f"  último plan: {a.plan}")
+        if a.orders:
+            text = "  órdenes: " + ", ".join(f"{k} {v}" for k, v in sorted(a.orders.items()))
+            out.append(text + (f" (antes, {a.retried} intentos rechazados)" if a.retried else ""))
+    return out
 
 
-def _submissions_line(subs: Sequence[Any]) -> str:
+_es = H.es
+
+
+def _last_status(subs: Sequence[Any]) -> tuple[dict[str, int], int]:
     """Envíos por ORDEN con su último estado: cada orden se apunta antes «enviando» y después
     con su estado final, y contar anotaciones hacía creer que había órdenes en el aire. Los
-    intentos rechazados de una orden que acabó enviada se cuentan aparte."""
+    intentos rechazados de una orden que acabó en otro estado se cuentan aparte."""
     last: dict[tuple[str, Any], str] = {}
     for r in sorted(subs, key=lambda r: r.id):
         last[(r.order_ref, r.day)] = r.status
@@ -146,29 +175,32 @@ def _submissions_line(subs: Sequence[Any]) -> str:
     for st in last.values():
         by[st] = by.get(st, 0) + 1
     retried = sum(r.status == "rechazada" for r in subs) - by.get("rechazada", 0)
-    text = "  órdenes: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items()))
-    return text + (f" (antes, {retried} intentos rechazados)" if retried else "")
+    return by, retried
 
 
 def _aware(at: datetime) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, start: datetime,
-            end: datetime, now: datetime) -> bool:  # fmt: skip
+def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, kicker: str, heading: str,
+            start: datetime, end: datetime, now: datetime) -> bool:  # fmt: skip
     with engine.connect() as conn:
         if _sent(conn, key):
             return False
         rows = conn.execute(sa.select(alert).where(alert.c.at >= start, alert.c.at < end)
                             .order_by(alert.c.id)).all()  # fmt: skip
-        accounts = _account_lines(conn, start, end)
-    parts = [title, ""]
-    parts += accounts or ["Sin cuentas con movimientos."]
+        views = _accounts(conn, start, end)
+    alerts = [_alert_view(r) for r in rows]
+    head = H.status(alerts)[2]
+    parts = [title, head, ""]
+    parts += _account_lines(views) or ["Sin cuentas con movimientos."]
     parts += ["", f"Alertas ({len(rows)}):"]
-    parts += [f"  {_local(r.at)} [{r.level}] {r.account} · {r.kind}: {r.message}" for r in rows]
+    parts += [f"  {a.at} [{a.level}] {H.label(a.account)} · {a.kind}: {a.message}"
+              for a in alerts]  # fmt: skip
     if not rows:
         parts.append("  ninguna")
-    mailer.send(f"{PREFIX} {title}", "\n".join(parts))
+    mailer.send(f"{PREFIX} {title} · {head}", "\n".join(parts),
+                H.digest_html(kicker, heading, views, alerts))  # fmt: skip
     with engine.begin() as conn:
         _mark(conn, [key], now)
     return True
@@ -176,8 +208,9 @@ def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, start: date
 
 def daily_digest(engine: sa.Engine, mailer: Mailer, day: date, now: datetime) -> bool:
     start = datetime.combine(day, time(0), MAD)
-    return _digest(engine, mailer, f"diario:{day}", f"Resumen del {day:%d-%m-%Y}", start,
-                   start + timedelta(days=1), now)  # fmt: skip
+    return _digest(engine, mailer, f"diario:{day}", f"Resumen del {day:%d-%m-%Y}",
+                   "INVERSIÓN · RESUMEN DIARIO", H.long_date(day, year=False).capitalize(),
+                   start, start + timedelta(days=1), now)  # fmt: skip
 
 
 def monthly_digest(engine: sa.Engine, mailer: Mailer, month: date, now: datetime) -> bool:
@@ -185,4 +218,6 @@ def monthly_digest(engine: sa.Engine, mailer: Mailer, month: date, now: datetime
     start = datetime.combine(month.replace(day=1), time(0), MAD)
     nxt = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     return _digest(engine, mailer, f"mensual:{month:%Y-%m}", f"Resumen de {month:%m-%Y}",
-                   start, datetime.combine(nxt, time(0), MAD), now)  # fmt: skip
+                   "INVERSIÓN · RESUMEN MENSUAL",
+                   f"{H.MONTHS[month.month - 1].capitalize()} de {month.year}", start,
+                   datetime.combine(nxt, time(0), MAD), now)  # fmt: skip
