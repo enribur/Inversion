@@ -50,10 +50,21 @@ def _at(day: date, t: time) -> datetime:
     return datetime.combine(day, t, UTC)
 
 
+def _reference(bar: Any, execution: str) -> float:
+    """Precio al que se ejecuta una orden en la sesión: el cierre, o la apertura con
+    `execution="apertura"` (sin apertura, el cierre, como el motor)."""
+    if execution == "apertura" and bar.open is not None:
+        return float(bar.open)
+    if execution not in ("cierre", "apertura"):
+        raise ValueError(f"ejecución desconocida: {execution}")
+    return float(bar.close)
+
+
 def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day: date,
             prev: date | None,
             submitted: list[dict[str, Any]] | None = None) -> list[Event]:  # fmt: skip
-    """Ejecuta al cierre de `day` el plan con éxito decidido en la sesión anterior `prev`; o, con
+    """Ejecuta al cierre de `day` (o a la apertura, según `ctx.execution`) el plan con éxito
+    decidido en la sesión anterior `prev`; o, con
     `submitted`, las órdenes que salieron hoy por el circuito de envío (títulos enviados y precio
     límite: una compra no se ejecuta si el cierre supera su límite, ni una venta si queda debajo;
     la orden es del día y caduca)."""
@@ -80,8 +91,9 @@ def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day
         if bar is None:
             continue  # sin precio: la orden no se ejecuta (el motor la retiene hasta 5 sesiones)
         ccy = m.info[iid].currency
+        ref = _reference(bar, ctx.execution)
         if "limit_eur" in o:
-            px = m.to_eur(bar.close, ccy, day)
+            px = m.to_eur(ref, ccy, day)
             if (side > 0 and px > float(o["limit_eur"])) or (
                 side < 0 and px < float(o["limit_eur"])
             ):
@@ -90,7 +102,7 @@ def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day
             q = min(float(o["qty"]), state.tax.qty(iid))
             if q <= 0:
                 continue
-            c = trade_costs(ctx.costs, m, tariff, iid, day, -1, q, bar.close)
+            c = trade_costs(ctx.costs, m, tariff, iid, day, -1, q, ref)
             value = m.to_eur(q * c.fill_price, ccy, day)
             ev = Event(account, o["order_ref"], Kind.VENTA, day, decision_as_of(day),
                        value - c.explicit, iid, q, fee_eur=c.explicit,
@@ -103,14 +115,14 @@ def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day
                 held = {i: state.tax.qty(i) for i in floor.liquidity_ids}
                 keep += liquidity_shortfall(m, floor.liquidity_floor, held, nav_ref, day)
 
-            def cost(q: float, iid: int = iid, ccy: str = ccy, ref: float = bar.close) -> float:
+            def cost(q: float, iid: int = iid, ccy: str = ccy, ref: float = ref) -> float:
                 c = trade_costs(ctx.costs, m, tariff, iid, day, +1, q, ref)
                 return m.to_eur(q * c.fill_price, ccy, day) + c.explicit
 
             q = affordable_qty(float(o["qty"]), state.cash - keep, partial(cost), False)
             if q <= 0:
                 continue  # compra cancelada por liquidez (como el motor)
-            c = trade_costs(ctx.costs, m, tariff, iid, day, +1, q, bar.close)
+            c = trade_costs(ctx.costs, m, tariff, iid, day, +1, q, ref)
             value = m.to_eur(q * c.fill_price, ccy, day)
             ev = Event(account, o["order_ref"], Kind.COMPRA, day, decision_as_of(day),
                        -(value + c.explicit), iid, q, fee_eur=c.explicit,

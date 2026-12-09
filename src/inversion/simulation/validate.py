@@ -26,6 +26,7 @@ import pandas as pd
 from inversion.backtest.config import (
     BacktestConfig,
     CostConfig,
+    Execution,
     OrderPolicy,
     Tariff,
     load_costs,
@@ -152,8 +153,16 @@ def engine_run(
     spain_cap: bool = False,
     class_cap: bool = False,
     cap_band: bool = False,
+    costs: CostConfig | None = None,
+    execution: Execution | None = None,
+    liquidity_floor: float = 0.0,
+    liquidity_ids: tuple[int, ...] = (),
 ) -> BacktestResult:
-    """Motor con la política del titular. `strategy`: otra estrategia sobre las mismas
+    """Motor con la política del titular. `costs` y `execution`: otros costes o precio de ejecución
+    (variantes de la puerta del 2.7e); por defecto, los de la configuración y el cierre.
+    `liquidity_floor`/`liquidity_ids`: la liquidez mínima siempre (O4), como `owner_floor` del
+    sistema; sin ellos el motor no la reserva y no es el sistema que corre el gemelo.
+    `strategy`: otra estrategia sobre las mismas
     instrucciones (la del Risk Engine del 1.5b); por defecto, los pesos fijos de la mezcla.
     `capital`: inicial sin aportaciones (para el margen).
     `limits`: con los límites exteriores de `config/risk_limits.yaml` (hito 1.4), igual que el
@@ -166,16 +175,21 @@ def engine_run(
     cfg = owner_config(cls_ids, mix.weights, window=window, fractional=fractional, limits=limits,
                        tariff=tariff, min_order=min_order, min_liquidity=min_liquidity,
                        capital=capital, spain_cap=spain_cap, class_cap=class_cap,
-                       cap_band=cap_band)  # fmt: skip
+                       cap_band=cap_band, liquidity_floor=liquidity_floor,
+                       liquidity_ids=liquidity_ids)  # fmt: skip
+    if liquidity_floor > 0:
+        variant += "_liquidez_minima_siempre"
     if spain_cap:
         variant += "_espana_en_rv"
     if class_cap:
         variant += "_compras_hasta_maximo"
     if cap_band:
         variant += "_venta_limite_con_banda"
+    if execution is not None:
+        cfg = cfg.model_copy(update={"execution": execution})
     strat = strategy or FixedWeights({cls_ids[k]: w for k, w in mix.weights.items()}, name=mix.name)
     return run_backtest(
-        cfg, strat, market, reader, load_costs(), load_tax(), load_delisting(),
+        cfg, strat, market, reader, costs or load_costs(), load_tax(), load_delisting(),
         tracker=tracker, configuracion=configuracion or f"simulador_vs_motor:{mix.name}",
         variante=variant,
     )  # fmt: skip

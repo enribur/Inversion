@@ -54,6 +54,9 @@ class Context:
     # Guardarraíles del proceso diario (hito 2.4): datos corruptos, pérdida diaria > kσ y señal de
     # vida. None en el gemelo de fidelidad (que reproduce el motor, sin guardarraíles).
     guard: GuardConfig | None = None
+    # Precio de ejecución del gemelo: «cierre» (lo validado; la cuenta real ejecuta lo que da el
+    # bróker) o «apertura» de la sesión (variante D del preregistro 2.7e, solo en la puerta).
+    execution: str = "cierre"
 
 
 @dataclass(frozen=True)

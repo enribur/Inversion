@@ -23,6 +23,11 @@ Declarado: los kill switches no actúan en el backtest (una congelación esperar
 aquí no existe; se prueban en los simulacros); el verificador corre en el mismo proceso (mismo
 código que en el proceso aparte).
 
+Sexta ejecución (config/preregistro_2_7e.yaml): las variantes A-D y A3 corren todo lo anterior con
+sus costes (deslizamiento, comisión mínima) y su precio de ejecución (cierre o apertura), en el
+motor y en el gemelo a la vez; deciden A y B, las demás se publican. El motor recibe la liquidez
+mínima siempre del sistema (owner_floor), como el plan y el gemelo.
+
 Uso:  uv run python scripts/puerta_fase2.py           (cuenta: registra en fase2_implementacion)
       uv run python scripts/puerta_fase2.py --smoke   (prueba corta sin registro)
 """
@@ -32,7 +37,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -46,7 +51,7 @@ import sqlalchemy as sa
 import yaml
 from dateutil.relativedelta import relativedelta
 
-from inversion.backtest.config import load_costs, load_tax
+from inversion.backtest.config import CostConfig, Execution, load_costs, load_tax
 from inversion.backtest.data import symbol_ids
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.results import require_clean_tree
@@ -55,6 +60,7 @@ from inversion.db import schema as S
 from inversion.guard.killswitch import load_guard_config
 from inversion.pit.api import SqlPitReader
 from inversion.portfolio.ledger import load, order_ref_of, replay
+from inversion.portfolio.orders import owner_floor
 from inversion.risk.overlay import SurvivalWeights
 from inversion.risk.survival import monthly_tables, survival_table
 from inversion.risk.system import System, load_system
@@ -67,6 +73,25 @@ from inversion.simulation.selection import load_prereg
 from inversion.validation.tracking import MlflowTracker, SinRegistro, Tracker
 
 FAMILY = "fase2_implementacion"
+PREREG_E = "preregistro_2_7e.yaml"
+EXECUTIONS = {"cierre_sesion_siguiente": (Execution.CIERRE_SIGUIENTE, "cierre"),
+              "apertura_sesion_siguiente": (Execution.APERTURA_SIGUIENTE, "apertura")}  # fmt: skip
+
+
+def load_variants() -> dict[str, dict[str, Any]]:
+    """Las variantes del preregistro 2.7e, en su orden (las de veredicto primero)."""
+    doc = yaml.safe_load((config_dir() / PREREG_E).read_text(encoding="utf-8"))
+    return {k: v for k, v in doc["variantes"].items() if isinstance(v, dict)}
+
+
+def variant_costs(base: CostConfig, v: dict[str, Any]) -> CostConfig:
+    """Los costes de la configuración con el deslizamiento y la comisión mínima de la variante. La
+    configuración ya tiene la comisión del preregistro (3,75 €); A3 la baja a 3 € solo aquí."""
+    fija = base.tarifas["ibkr_fija"].model_copy(update={"min_eur": float(v["comision_min_eur"])})
+    return base.model_copy(update={"slippage_bp": float(v["deslizamiento_pb"]),
+                                   "tarifas": {**base.tarifas, "ibkr_fija": fija}})  # fmt: skip
+
+
 TABLES = (S.instrument, S.portfolio_event, S.risk_decision, S.order_plan, S.order_submission,
           S.guard_event, S.alert)  # fmt: skip
 
@@ -107,12 +132,26 @@ class Gate:
         self.s_const = {k: s_full for k in self.s_by_month}
         self.s_calm = {k: np.zeros(len(self.steps)) for k in self.s_by_month}
         self.guard = load_guard_config()
+        self.set_variant(
+            "config",
+            {
+                "ejecucion": "cierre_sesion_siguiente",
+                "deslizamiento_pb": load_costs().slippage_bp,
+                "comision_min_eur": load_costs().tarifas["ibkr_fija"].min_eur,
+            },
+        )
         self.tracker: Tracker | MlflowTracker
         if smoke:
             self.tracker = SinRegistro("prueba de humo de la puerta de la Fase 2")
         else:
             self.tracker = MlflowTracker(os.environ["MLFLOW_TRACKING_URI"], self.db, FAMILY,
                                          f"as_of={datetime.now(UTC).isoformat()}")  # fmt: skip
+
+    def set_variant(self, name: str, v: dict[str, Any]) -> None:
+        """Costes y precio de ejecución de una variante, para el motor y el gemelo a la vez."""
+        self.variant = name
+        self.costs = variant_costs(load_costs(), v)
+        self.exec_engine, self.exec_twin = EXECUTIONS[v["ejecucion"]]
 
     # --- Motor de la Fase 1 ---------------------------------------------------------------------
 
@@ -124,12 +163,15 @@ class Gate:
                                     self.system.max_change, name=f"puerta2:{tag}")  # fmt: skip
         res = V.engine_run(self.market, self.reader, ids, Mix("sistema_fase1", self.base),
                            self.tracker, fractional=False, limits=True, tariff=self.system.tariff,
-                           min_order=self.system.min_order_eur, configuracion=f"puerta_fase2:{tag}",
+                           min_order=self.system.min_order_eur,
+                           configuracion=f"puerta_fase2:{self.variant}:{tag}",
                            window=win, strategy=strat,
                            min_liquidity=self.system.min_cash,
                            spain_cap=self.system.spain_cap,
                            class_cap=self.system.class_cap,
-                           cap_band=self.system.cap_band)  # fmt: skip
+                           cap_band=self.system.cap_band, costs=self.costs,
+                           execution=self.exec_engine,
+                           **asdict(owner_floor(self.system, ids)))  # fmt: skip
         return res, strat
 
     # --- Pipeline (gemelo por el circuito real) -------------------------------------------------
@@ -138,7 +180,8 @@ class Gate:
                  system: System | None = None) -> dict[str, Any]:  # fmt: skip
         system = system or self.system
         tables = {f"{y:04d}-{m:02d}": s for (y, m), s in s_map.items()}
-        ctx = Context(self.market, self.reader, ids, load_costs(), load_tax(), tables)
+        ctx = Context(self.market, self.reader, ids, self.costs, load_tax(), tables,
+                      execution=self.exec_twin)  # fmt: skip
         days = self.market.sessions(*win)
         db = sa.create_engine("sqlite://")
         for t in TABLES:
@@ -285,11 +328,54 @@ def windows(smoke: bool) -> list[tuple[date, date]]:
     return out
 
 
+def open_equals_close(G: Gate, win: tuple[date, date]) -> dict[str, dict[str, float]]:
+    """Por ETF: parte de las sesiones con apertura igual al cierre (la apertura no informa: D no
+    aproxima la ejecución en sesión) y sin apertura (el motor usa el cierre)."""
+    out = {}
+    names = {i: n for n, i in symbol_ids(G.db, ["EUNL.XETRA", "LYXIB.MC", "SXRP.XETRA",
+                                                 "4GLD.XETRA", "8PSG.XETRA",
+                                                 "XEON.XETRA"]).items()}  # fmt: skip
+    for iid, name in names.items():
+        bars = [b for d, b in G.market.bars.get(iid, {}).items() if win[0] <= d <= win[1]]
+        if not bars:
+            continue
+        with_open = [b for b in bars if b.open is not None]
+        same = sum(1 for b in with_open if abs(float(b.open or 0.0) - b.close) < 1e-9)
+        out[name] = {"sesiones": float(len(bars)),
+                     "igual": same / len(with_open) if with_open else float("nan"),
+                     "sin_apertura": 1 - len(with_open) / len(bars)}  # fmt: skip
+    return out
+
+
 def main(smoke: bool) -> Path:
     if not smoke:
         require_clean_tree()
     t0 = time.time()
     G = Gate(smoke)
+    pre_e = yaml.safe_load((config_dir() / PREREG_E).read_text(encoding="utf-8"))
+    variants = load_variants()
+    fija = load_costs().tarifas["ibkr_fija"].min_eur
+    if any(v["papel"] == "veredicto" and float(v["comision_min_eur"]) != fija
+           for v in variants.values()):  # fmt: skip
+        raise SystemExit(f"config/costes.yaml (mínimo {fija} €) no es la del preregistro 2.7e")
+    results: dict[str, dict[str, Any]] = {}
+    for name, v in variants.items():
+        G.set_variant(name, v)
+        print(f"=== variante {name}: {v} ({time.time() - t0:.0f} s)", flush=True)
+        results[name] = {"def": v, **run_variant(G, smoke, t0)}
+    oc = open_equals_close(G, (date(2010, 10, 1), date(2026, 11, 30)))
+    secs = time.time() - t0
+    out_dir = Path(os.environ.get("SCRATCH", "/tmp")) if smoke else REPO_ROOT / "docs" / "calidad"
+    out = (
+        out_dir
+        / f"{datetime.now(UTC).date()}_puerta_fase2_ejecucion6{'_smoke' if smoke else ''}.md"
+    )
+    out.write_text(render_all(results, oc, G, pre_e, smoke, secs), encoding="utf-8")
+    print(out)
+    return out
+
+
+def run_variant(G: Gate, smoke: bool, t0: float) -> dict[str, Any]:
     full = (date(2024, 1, 2), date(2026, 11, 30)) if smoke else (date(2010, 10, 1),
                                                                   date(2026, 11, 30))  # fmt: skip
     recent = (date(2025, 1, 2), date(2026, 11, 30)) if smoke else (date(2020, 4, 1),
@@ -340,34 +426,24 @@ def main(smoke: bool) -> Path:
     lims["arranques"] = stag
     R["limites"] = lims
     R["secs"] = time.time() - t0
-    out_dir = Path(os.environ.get("SCRATCH", "/tmp")) if smoke else REPO_ROOT / "docs" / "calidad"
-    out = out_dir / f"{datetime.now(UTC).date()}_puerta_fase2{'_smoke' if smoke else ''}.md"
-    out.write_text(render(R, G.pre, smoke), encoding="utf-8")
-    print(out)
-    return out
+    return R
 
 
 def pp(x: float) -> str:
     return f"{x * 100:+.2f} pp"
 
 
-def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
+def render(
+    R: dict[str, Any], pre: dict[str, Any], smoke: bool
+) -> tuple[str, list[tuple[str, bool]]]:
+    """Los cuatro criterios de una variante (encabezados de nivel 3) y sus veredictos."""
     tol = pre["puerta"][0]["fidelidad"]["tolerancias"]
     t_twr, t_dd = float(tol["twr_anual_pp"]) / 100, float(tol["caida_maxima_pp"]) / 100
     cmax = float(pre["puerta"][1]["coste_frente_al_benchmark"]["patrimonio_neto_maximo"])
     L: list[str] = []
     a = L.append
-    a(f"# Puerta de la Fase 2: backtest — {datetime.now(UTC).date()}")
-    a("")
-    if smoke:
-        a("**PRUEBA (smoke): ventanas cortas, no registrada. No vale como puerta.**")
-        a("")
-    a(f"Datos `as_of={R['as_of'].isoformat()}`. Pipeline = gemelo del runtime por el circuito de "
-      "envío real (verificador, títulos al precio límite, ejecución solo si el cierre alcanza el "
-      f"límite). 100 € iniciales y 250 €/mes. Tiempo: {R['secs'] / 60:.0f} min.")  # fmt: skip
-    a("")
     verdicts: list[tuple[str, bool]] = []
-    a("## 1. Fidelidad")
+    a("### 1. Fidelidad")
     a("")
     a("| Ventana | TWR motor | TWR pipeline | Dif. | Caída motor | Caída pipeline | Dif. | "
       "Operaciones motor / pipeline | Bloqueos del envío | Recortes al límite |")  # fmt: skip
@@ -384,7 +460,7 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
     c = R["control"]
     eff_e = {k: c["motor"]["con"][k] - c["motor"]["sin"][k] for k in ("twr", "caida")}
     eff_p = {k: c["pipeline"]["con"][k] - c["pipeline"]["sin"][k] for k in ("twr", "caida")}
-    a("## 2. Control de la regla (límite del 17 %, tabla S fija)")
+    a("### 2. Control de la regla (límite del 17 %, tabla S fija)")
     a("")
     a("| | Efecto en TWR (con − sin) | Efecto en la caída | Cambios de escalón |")
     a("|---|---|---|---|")
@@ -405,7 +481,7 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
     a("")
     k = R["coste"]
     cost = 1 - k["con"] / k["sin"]
-    a("## 3. Coste frente al benchmark (motor, 2010-2026)")
+    a("### 3. Coste frente al benchmark (motor, 2010-2026)")
     a("")
     a(f"- Patrimonio neto tras IRPF: con regla {k['con']:,.2f} €, sin regla {k['sin']:,.2f} € → "
       f"coste {cost:.3%} (máximo {cmax:.2%}).".replace(",", "X").replace(".", ",")
@@ -418,7 +494,7 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
                      cost <= cmax + 1e-12
                      and k["caida_con"] >= k["caida_sin"] - 0.001))  # fmt: skip
     a("")
-    a("## 4. Límites nunca violados")
+    a("### 4. Límites nunca violados")
     a("")
     lc = R["limites"]["completo"]
     st = R["limites"]["arranques"]
@@ -465,17 +541,75 @@ def render(R: dict[str, Any], pre: dict[str, Any], smoke: bool) -> str:
       f"p90 {np.percentile(twr, 90):.2%}; peor caída "
       f"{min(x['caida'] for x in st):.1%}.")  # fmt: skip
     a("")
-    a("## 5. Simulacros")
+    return "\n".join(L), verdicts
+
+
+def render_all(results: dict[str, dict[str, Any]], oc: dict[str, dict[str, float]], G: Gate,
+               pre_e: dict[str, Any], smoke: bool, secs: float) -> str:  # fmt: skip
+    L: list[str] = []
+    a = L.append
+    a(f"# Puerta de la Fase 2: sexta ejecución (preregistro 2.7e) — {datetime.now(UTC).date()}")
     a("")
-    a("Los 10 preregistrados, como tests (`tests/unit/test_drills_fase2.py`), pasan en la suite.")
+    if smoke:
+        a("**PRUEBA (smoke): ventanas cortas, no registrada. No vale como puerta.**")
+        a("")
+    a(f"Datos `as_of={G.as_of.isoformat()}`. Pipeline = gemelo del runtime por el circuito de "
+      "envío real (verificador, títulos al precio límite, ejecución solo si el precio de la "
+      "variante alcanza el límite). Motor y gemelo con los mismos costes, el mismo precio de "
+      "ejecución y la liquidez mínima siempre. 100 € iniciales y 250 €/mes. Tiempo total: "
+      f"{secs / 60:.0f} min. Es la ejecución número seis sobre el mismo recorrido.")  # fmt: skip
     a("")
-    a("## Veredicto del backtest")
+    sections, table = [], []
+    for name, r in results.items():
+        text, verdicts = render(r, G.pre, smoke)
+        v = r["def"]
+        ok = all(x for _, x in verdicts)
+        table.append((name, v, verdicts, ok))
+        sections.append(f"## Variante {name}: {v['ejecucion'].replace('_', ' ')}, "
+                        f"{v['deslizamiento_pb']:g} pb, comisión mínima "
+                        f"{v['comision_min_eur']:.2f} € ({v['papel'].replace('_', ' ')})\n\n"
+                        + text)  # fmt: skip
+    crit = [n for n, _ in table[0][2]]
+    a("## Resumen")
     a("")
-    for name, ok in verdicts:
-        a(f"- {'✔' if ok else '✘'} {name}")
+    a("| Variante | Ejecución | Deslizamiento | Comisión mín. | Papel | " + " | ".join(crit) + " |")
+    a("|---|---|---|---|---|" + "---|" * len(crit))
+    for name, v, verdicts, _ok in table:
+        marks = " | ".join("✔" if x else "✘" for _, x in verdicts)
+        how, role = v["ejecucion"].split("_")[0], v["papel"].replace("_", " ")
+        a(f"| {name} | {how} | {v['deslizamiento_pb']:g} pb | "
+          f"{v['comision_min_eur']:.2f} € | {role} | {marks} |")  # fmt: skip
     a("")
-    a("Quedan para cerrar la puerta: auditorías de registro y preregistros y la revisión "
-      "independiente del código (2.7).")  # fmt: skip
+    fid = {n: r["fidelidad"]["2010-2026 (4GLD)"]["pipeline"] for n, r in results.items()}
+    a("TWR anual y caída máxima del pipeline 2010-2026: " + "; ".join(
+        f"{n} {p['twr']:.2%} / {p['caida']:.1%}" for n, p in fid.items()) + ".")  # fmt: skip
+    if "A" in fid and "A3" in fid:
+        eff = pp(fid["A"]["twr"] - fid["A3"]["twr"])
+        a(f"Efecto de la comisión (A − A3, 3,75 € frente a 3 €): {eff} de TWR anual.")
+    a("")
+    decide = [(n, ok) for n, v, _, ok in table if v["papel"] == "veredicto"]
+    a("## Veredicto (variantes A y B)")
+    a("")
+    for n, ok in decide:
+        a(f"- {'✔' if ok else '✘'} variante {n}")
+    a("")
+    a("Regla del preregistro: si los límites vuelven a fallar solo por las mismas causas que en "
+      "la quinta ejecución, la puerta queda «aceptada por el titular», no superada. Si A o B "
+      "fallan por otra causa, decide el titular; no se cambia la política para rescatarla. "
+      "Los 10 simulacros preregistrados pasan como tests "
+      "(`tests/unit/test_drills_fase2.py`).")  # fmt: skip
+    a("")
+    a("## Variante D: cuánto informa la apertura")
+    a("")
+    a("| ETF | Sesiones 2010-2026 | Apertura igual al cierre | Sin apertura (se usa el cierre) |")
+    a("|---|---|---|---|")
+    for etf, x in oc.items():
+        a(f"| {etf} | {x['sesiones']:.0f} | {x['igual']:.1%} | {x['sin_apertura']:.1%} |")
+    a("")
+    a("Donde la apertura es igual al cierre o falta, D ejecuta al cierre. D no decide: la "
+      "apertura no aproxima la ejecución a las 11:00 (preregistro).")  # fmt: skip
+    a("")
+    L.extend(sections)
     return "\n".join(L)
 
 
