@@ -294,7 +294,7 @@ no cuenta para el Deflated Sharpe.
     - 2 abstenciones por datos;
     - **7 congelaciones por pérdida diaria > 4σ** (una al año): 24-01-2022, 13-06-2022, 15-12-2022,
       02-08-2024, 03 y 04-04-2025, 19-03-2026. Cada una retiene las compras hasta que el titular revise:
-      **decisión pendiente del titular** (§4).
+      **decidido por el titular: se mantiene como está preregistrada** (opción A, 2026-12-03; ver más abajo en este mismo §5).
   - **Pendiente de la cuenta (2.5):** adaptador de IBKR para el envío y la foto (API) y para la conciliación (Flex),
     con los límites preventivos en el propio bróker y el redondeo del precio límite al tick de cada bolsa. Email
     de las alertas en el 2.6.

@@ -1,6 +1,6 @@
 # Plan del hito 1.3 — Preregistro y elección de la asignación (BORRADOR, revisión 2)
 
-**Estado:** pendiente de aprobación del titular (2026-12-02). Los cambios frente a la revisión 1 están al final.
+**Estado:** ejecutado; la Fase 1 se cerró el 2026-12-03 (`docs/plan_fase1.md`). Antes decía «pendiente de aprobación del titular (2026-12-02)». Los cambios frente a la revisión 1 están al final.
 **Referencias:**
 - `docs/plan_fase1.md` §2.3 (criterio), §2.5 (tres perfiles) y §3 (fuera de muestra);
 - `docs/plan_hito_1_2.md` §12 (simulador);

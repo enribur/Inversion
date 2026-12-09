@@ -1,15 +1,19 @@
 # Operación diaria (hito 2.6): lo que configura el titular
 
-El ciclo diario corre solo en Dagster (http://localhost:3000). Hasta que exista la cuenta paper de
-IBKR opera la **cuenta sombra**: datos reales, aportaciones como las tuyas (100 € al inicio, 250 €
-al mes) y ejecuciones simuladas al cierre. Sin dinero y sin bróker.
+El ciclo diario corre solo en Dagster (http://localhost:3000). Opera la **cuenta sombra**: datos
+reales, aportaciones como las tuyas (100 € al inicio, 250 € al mes) y ejecuciones simuladas al
+cierre, sin dinero y sin bróker. Desde el 2026-12-09 corre además la **cuenta paper de IBKR**
+(dinero ficticio; guía en `docs/ibkr_paper.md`): primero el simulacro de órdenes de 5 sesiones y,
+al terminar, la subcuenta del sistema.
 
 | Hora (Madrid) | Trabajo | Qué hace |
 |---|---|---|
 | 23:00 L-V | eodhd_diario | descarga los cierres del día |
 | 03:30 | copia_seguridad | base de datos, raw y MLflow al disco externo |
 | 07:30 L-V | sombra_manana | cierra la sesión anterior y decide el plan; señal de vida |
+| 07:00-10:30 L-V, cada 30 min | ibkr_manana | descarga el extracto Flex de IBKR de la víspera, lo archiva, lo apunta en el libro y decide (avisa si en el último intento no ha llegado) |
 | 11:00 L-V | sombra_envio | envía el plan por el circuito real (verificador incluido) |
+| 11:00 L-V | ibkr_envio | concilia con el extracto y envía a la cuenta paper por IB Gateway (abierto en el Mac, sesión iniciada por ti) |
 | cada 10 min | avisos_urgentes | email si hay alertas urgentes |
 | 21:00 L-V | resumen_diario | email con el día |
 | día 1, 08:00 | resumen_mensual | email con el mes |

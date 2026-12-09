@@ -247,8 +247,9 @@ Esto pesa más que cualquier optimización:
    - Banda del 0-15 % de la renta variable, con objetivo del 10 %.
    - El titular fija el peso a partir de la recomendación trimestral de §2.7.
    - Actualizados `CLAUDE.md`, `config/risk_limits.yaml` y `docs/diseno.md`.
-4. **Oro:**
-   - **Propuesta:** si no hay datos fiables desde 1971, un peso fijo del 10 % por regla, dentro de su banda del 0-15 %, en vez de optimizarlo con una muestra que empieza en su máximo.
+4. **Oro — superada por la decisión 9:** el oro entra con un **15 %** en la mezcla elegida (hito 1.3, revisión 3),
+   dentro de su banda, con Invesco Physical Gold (8PSG, decisión 10).
+   - **Propuesta original:** si no hay datos fiables desde 1971, un peso fijo del 10 % por regla, dentro de su banda del 0-15 %, en vez de optimizarlo con una muestra que empieza en su máximo.
 5. **Tendencia — decidido (2026-12-03): fuera de la Fase 1, se aplaza a la Fase 2.** En la Fase 2 se buscará un
    instrumento UCITS invertible con historia propia antes de descartarla del todo.
    - **Propuesta original:** fuera mientras no haya un instrumento UCITS invertible con historia propia. Antes de descartarla del todo, buscar si existe alguno.

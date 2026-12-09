@@ -769,13 +769,13 @@ Puntos débiles, errores probables y mitigaciones. Esta sección debe revisarse 
 2. ~~Valor inicial de la pérdida máxima~~ → **decidido: perfil moderado, −25 %** (2026-12-01). Pendiente: si se usa algún modo por reglas además del manual (§15.1.1).
 3. Capital orientativo (para la capacidad y los costes fijos) y porcentaje inicial para la Fase 5. Indicado por el titular (2026-12-02): unos 100 € al inicio y 200-300 €/mes si los resultados acompañan; IRPF individual. Con estas cantidades domina la comisión mínima por orden (backtester, hito 0.6).
 4. Confirmación de bróker (IBKR) y de divisa base (EUR).
-5. Benchmark oficial (propuesta: 30 % IBEX 35 con dividendos + 70 % MSCI World neto, en EUR, ajustado al punto medio de la banda).
+5. ~~Benchmark oficial~~ → **decidido (2026-12-03):** la mezcla fija 30/35/15/20 sin regla de supervivencia, con la misma operativa y neta de costes e impuestos; para la renta variable, EUNL (MSCI World) neto de costes (`docs/plan_fase1.md` §8, decisión 8). La propuesta original era 30 % IBEX 35 + 70 % MSCI World.
 6. Si la banda de España es una restricción personal firme o una hipótesis a validar.
-7. Política de cobertura de divisa.
+7. ~~Política de cobertura de divisa~~ → **decidido (2026-12-03):** renta variable y oro sin cubrir; bonos en euros (`docs/plan_fase1.md` §8, decisión 7).
 8. Formulación del objetivo y umbrales de los kill switches y de las puertas de autonomía (§15).
 9. Proveedor y modelo de lenguaje del agente (§16), su coste y su política de datos.
-10. Límite de riesgo del bloque de criptomonedas (§17) y si se llegará a operar en plataformas directamente.
-11. Límites exteriores por clase de activo del sistema multiactivo (§18.3) y asignación estratégica inicial. ~~ETFs frente a fondos~~ → **decidido: solo IBKR con ETFs** (§18.5).
+10. ~~Límite de riesgo del bloque de criptomonedas (§17)~~ → **decidido (2026-12-02): máximo 10 % del patrimonio**, solo ETPs/ETNs con respaldo físico completo y KID (§19.3). Operar en plataformas directamente queda fuera mientras rija esa regla.
+11. ~~Límites exteriores por clase de activo del sistema multiactivo (§18.3) y asignación estratégica inicial~~ → **decidido (2026-12-03), provisional:** perfil moderado, mezcla 30 % renta variable / 35 % bonos / 15 % oro / 20 % liquidez, con sus bandas en `config/risk_limits.yaml` (`docs/plan_fase1.md` §8, decisión 9). ~~ETFs frente a fondos~~ → **decidido: solo IBKR con ETFs** (§18.5).
 12. Si las Fases 7, 8 y 9 avanzan en paralelo tras cerrar la Fase 6 (§12).
 13. Límites definitivos de los bloques discrecionales (§19.3; los actuales son provisionales).
 14. **Operativa intradía o de mayor frecuencia** (propuesta del titular, 2026-12-02): fuera del alcance actual

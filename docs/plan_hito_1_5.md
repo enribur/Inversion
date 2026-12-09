@@ -1,4 +1,4 @@
-# Plan del hito 1.5: modelo de riesgo diario completo y backtest del VaR/ES (revisión 2, pendiente de aprobación)
+# Plan del hito 1.5: modelo de riesgo diario completo y backtest del VaR/ES (revisión 2; ejecutado, Fase 1 cerrada el 2026-12-03)
 
 **Para qué sirve.** Es la puerta 2 de la Fase 1 (`docs/plan_fase1.md` §0). Es el modelo de riesgo diario de la cartera total y la base del Risk Engine, que en la Fase 2 vetará operaciones y reducirá riesgo **sin intervención del titular**.
 

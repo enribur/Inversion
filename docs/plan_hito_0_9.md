@@ -1,6 +1,6 @@
 # Plan del hito 0.9 — Cierre de la Fase 0: trazabilidad de ensayos (revisión 2)
 
-**Estado:** propuesta pendiente de aprobación del titular (2026-12-02). No se escribe código hasta que se apruebe.
+**Estado:** ejecutado (Fase 0 cerrada). Antes decía «propuesta pendiente de aprobación del titular (2026-12-02)».
 
 **Origen:** la auditoría de la Fase 0 (`docs/calidad/2026-12-02_auditoria.md`). La condición de la puerta "todo ensayo en MLflow y contado para el Deflated Sharpe" no se cumplía. Este hito la hace cumplible. Incluye además los demás pendientes de la auditoría que la Fase 1 necesita.
 
