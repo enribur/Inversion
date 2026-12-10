@@ -479,6 +479,7 @@ no cuenta para el Deflated Sharpe.
   - en marcha desde el 2026-12-04 en la cuenta sombra (primer día: aportación de 100 €, escalón 0, plan sin
     órdenes por debajo de la orden mínima). Pendiente del titular: SMTP, healthchecks.io y disco externo en `.env`.
   - **Puerta del 2.6:** dos semanas sin intervención en paper, con la cuenta de IBKR.
+    Acortada por el titular el 2026-12-10 (desviación declarada, ver «Puerta del 2.6 acortada» al final).
 - **2.5, extracto Flex e importación diaria sin cuenta** (aprobado por el titular el 2026-12-07):
   - `broker/flex.py`: descarga por Flex Web Service (token en `.env`, nunca en errores), archivo del XML por sesión
     (permisos 600, fuera de git), lectura estricta (una cuenta paper, formato de fechas acordado, niveles de detalle
@@ -559,3 +560,21 @@ no cuenta para el Deflated Sharpe.
   ejecución (2-3 de ≈ 7.200 comprobaciones; exceso ≤ 0,5 pp): **la puerta queda «aceptada por el titular», no
   superada**. Crítica declarada: la fidelidad de A pasa por 0,01 pp y A3 (3 €) la supera; no es robusta, y la mide
   de verdad el paper (2.6). Efecto de la comisión de 3,75 €: −0,06 pp de TWR anual.
+- **Puerta del 2.6 acortada** (decisión del titular, 2026-12-10, escrita antes de ver ningún resultado): el titular
+  acorta la ventana de dos semanas a la que termina el **lunes 2026-12-14** (Claude propuso hasta el 16-12, con el
+  2.5). Criterio:
+  - **Copias:** el disco externo (volumen cifrado), una copia y una prueba de restauración correctas, con los
+    recuentos del manifiesto.
+  - **Simulacros de fallo controlados (10-11 dic, sin órdenes):** disco sin marca (el trabajo falla sin copiar al
+    disco interno, alerta urgente y `/fail` a la señal de vida), IB Gateway cerrado (aviso de las 10:05 o lanzado a
+    mano, correo), reinicio de Dagster (los horarios siguen).
+  - **Ventana sin intervención:** sesiones del 11 y del 14-12, con el fin de semana en medio (reinicios
+    automáticos del Gateway a las 05:00 y su reautenticación semanal): ninguna acción manual sobre el sistema
+    (relanzar trabajos, tocar la base o `config/`), alertas cuando corresponde, señal de vida diaria, copias de
+    cada noche y conciliaciones del simulacro sin diferencias. Lo que haga el titular por su cuenta en IBKR
+    (reautenticación semanal) no cuenta como intervención.
+  - Si algo falla, se arregla y la puerta se decide de nuevo con el titular.
+  - **Crítica declarada:** dos sesiones no demuestran dos semanas sin intervención (no habrá cierre de mes ni la
+    operación de la subcuenta, que empieza tras el simulacro); por eso, aunque se cumpla, la puerta queda
+    «superada con criterio acortado», no superada sin más. La Fase 2 sigue sin poder cerrarse antes de la
+    conciliación final del 2.5 (2026-12-16).
