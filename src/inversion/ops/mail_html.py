@@ -188,11 +188,12 @@ def _orders_chip(a: AccountView, period: str) -> tuple[str, str]:
 
 
 def holdings(a: AccountView) -> str:
-    """«en caja», y si hay posiciones, cuántas: el número grande es la caja, no el patrimonio
-    (el patrimonio valorado sale en la línea del último plan)."""
+    """Cuántas posiciones hay («» sin ninguna): el número grande es la caja, no el patrimonio
+    (el patrimonio valorado sale en la línea del último plan). Va en su propia línea, debajo: junto
+    al número, en el móvil, se partía a media frase (resumen del 2026-12-10)."""
     if not a.positions:
-        return "en caja"
-    return f"en caja · {a.positions} posición" + ("" if a.positions == 1 else "es")
+        return ""
+    return f"y {a.positions} " + ("posición" if a.positions == 1 else "posiciones")
 
 
 def account_card(a: AccountView, period: str = "hoy") -> str:
@@ -212,8 +213,14 @@ def account_card(a: AccountView, period: str = "hoy") -> str:
         f'<div style="font-size:13px;color:#5F6368;font-weight:600;">{escape(label(a.account))}'
         "</div>"
         f'<div style="font-size:32px;font-weight:700;margin-top:4px;color:#202124;">'
-        f'{es(a.cash)} €<span style="font-size:14px;font-weight:400;color:#5F6368;"> '
-        f"{escape(holdings(a))}</span></div>{chips}{plan}"
+        f'{es(a.cash)} €<span style="font-size:14px;font-weight:400;color:#5F6368;'
+        'white-space:nowrap;"> en caja</span></div>'
+        + (
+            f'<div style="font-size:14px;color:#5F6368;">{escape(pos)}</div>'
+            if (pos := holdings(a))
+            else ""
+        )
+        + f"{chips}{plan}"
     )
 
 

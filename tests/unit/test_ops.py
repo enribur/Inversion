@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ import sqlalchemy as sa
 from inversion.db.schema import alert, notification, order_plan, order_submission, portfolio_event
 from inversion.ops import backup as B
 from inversion.ops import heartbeat as H
+from inversion.ops import mail_html as MH
 from inversion.ops import notify as N
 
 NOW = datetime(2027, 3, 2, 9, 0, tzinfo=UTC)
@@ -128,7 +130,10 @@ def test_the_digest_reads_the_book_without_voided_moves_and_counts_positions() -
     assert N.daily_digest(db, m, date(2027, 3, 2), NOW)
     body, html = m.sent[0][1], m.html[0] or ""
     assert "caja 700,00 €" in body and "posiciones: 1" in body and "operaciones 1" in body
-    assert "en caja · 1 posición" in html
+    assert "en caja" in html and "y 1 posición<" in html
+    v = MH.AccountView("a", 0.0, 0.0, 0, {}, 0, "", "")
+    assert MH.holdings(replace(v, positions=5)) == "y 5 posiciones"  # sin tilde en plural
+    assert MH.holdings(v) == ""
 
 
 def test_the_html_puts_urgent_alerts_first_and_caps_the_list() -> None:
