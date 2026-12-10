@@ -114,6 +114,8 @@ def test_a_read_only_gateway_rejects_step_one_and_it_is_retried(drill: Any) -> N
     with db.connect() as conn:
         msgs = conn.execute(sa.select(alert.c.message)).scalars().all()
         assert msgs and all("solo lectura" in m for m in msgs)
+        # El mismo motivo de IBKR una sola vez, con sus cinco órdenes (no cinco veces el texto).
+        assert all("5 órdenes (sim-1-" in m and m.count("API de solo lectura") == 2 for m in msgs)
         assert D._sent_days(conn) == []  # el paso 1 no cuenta: se reintenta
         assert (
             conn.execute(
@@ -197,3 +199,14 @@ def test_an_uncertain_send_is_never_resent_blindly(drill: Any) -> None:
         assert "incierto" in (K.freeze_state(conn, D.ACCOUNT) or ("", ""))[1]
         assert D._sent_days(conn) == []
     assert not ex.pos or all(q == 0 for q in ex.pos.values())
+
+
+def test_repeated_rejection_reasons_are_grouped_once_with_their_orders() -> None:
+    why, other = "10311 Esta orden se enrutará directamente a IBIS2", "10311 ... a BM"
+    rejected = [("sim-1-EUNL", why), ("sim-1-LYXIB", other), ("sim-1-SXRP", why),
+                ("sim-1-8PSG", why), (None, "la orden reenviada no se encuentra")]  # fmt: skip
+    assert D.grouped(rejected) == (
+        f"3 órdenes (sim-1-EUNL, sim-1-SXRP, sim-1-8PSG): {why}; sim-1-LYXIB: {other}; "
+        "la orden reenviada no se encuentra"
+    )
+    assert D.grouped([]) == ""

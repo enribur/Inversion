@@ -226,6 +226,25 @@ def _orders(step: int, held: dict[str, float], closes: dict[str, float], symbols
     return [order(f"sim-5-{s}", s, -1, q, -BAND) for s, q in sorted(held.items()) if q >= 1]
 
 
+def grouped(rejected: list[tuple[str | None, str]]) -> str:
+    """Los motivos de rechazo, cada uno una vez con sus órdenes: IBKR repite el mismo texto largo
+    por cada orden (paso 1 del 2026-12-09: cinco veces el aviso de enrutado directo)."""
+    by: dict[str, list[str]] = {}
+    for ref, why in rejected:
+        by.setdefault(why, [])
+        if ref is not None:
+            by[why].append(ref)
+    out = []
+    for why, refs in by.items():
+        if not refs:
+            out.append(why)
+        elif len(refs) == 1:
+            out.append(f"{refs[0]}: {why}")
+        else:
+            out.append(f"{len(refs)} órdenes ({', '.join(refs)}): {why}")
+    return "; ".join(out)
+
+
 def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
                   archive: F.FlexArchive | None = None) -> str:  # fmt: skip
     today = now.astimezone(UTC).date()
@@ -297,7 +316,7 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
         isins = {s: isin for c, s in system.instruments.items()
                  if (isin := ctx.market.info[ctx.ids[c]].isin_on(today))}  # fmt: skip
         broker = IbkrBroker(client, cfg, symbols, archive=archive, isins=isins, session=today)
-        rejected = []
+        rejected: list[tuple[str | None, str]] = []
         with engine.connect() as conn:
             for o in orders:
                 _record(conn, o["ref"], today, "enviando", "", None, o)
@@ -307,15 +326,15 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
                 except BrokerDown as err:
                     _record(conn, o["ref"], today, "no_enviada", str(err), None, o)
                     conn.commit()
-                    rejected.append(f"{o['ref']}: {err}")
+                    rejected.append((o["ref"], str(err)))
                     continue
                 except Exception as err:  # queda «enviando»: el siguiente intento congela
-                    rejected.append(f"{o['ref']}: fallo de estado incierto ({type(err).__name__})")
+                    rejected.append((o["ref"], f"fallo de estado incierto ({type(err).__name__})"))
                     break
                 _record(conn, o["ref"], today, ack.status, ack.detail, ack.broker_id, o)
                 conn.commit()
                 if ack.status != "enviada":
-                    rejected.append(f"{o['ref']}: {ack.detail}")
+                    rejected.append((o["ref"], ack.detail))
             if step == 4 and not rejected:  # idempotencia: la orden de hoy se encuentra por su ref
                 found = broker.find(orders[0]["broker_ref"])
                 if (
@@ -325,12 +344,12 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
                             "su referencia tras el envío", found.broker_id, orders[0])  # fmt: skip
                     conn.commit()
                 else:
-                    rejected.append("la orden reenviada no se encuentra por su referencia")
+                    rejected.append((None, "la orden reenviada no se encuentra por su referencia"))
     finally:
         if own:
             client.disconnect()
     if rejected:
-        return _say(engine, now, "urgente", f"simulacro, paso {step}: " + "; ".join(rejected)
+        return _say(engine, now, "urgente", f"simulacro, paso {step}: " + grouped(rejected)
                     + (" (¿sigue activada la API de solo lectura en IB Gateway?)"
                        if step == 1 else ""))  # fmt: skip
     return f"simulacro: paso {step} enviado ({len(orders)} órdenes)"
