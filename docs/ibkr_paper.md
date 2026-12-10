@@ -26,7 +26,9 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
      sistema (error 10311 + 201), porque no tiene ventana para pedir confirmación (2026-12-09).
 5. **Reinicio diario de IB Gateway:** Configure → Settings → Lock and Exit → «Auto restart» a una
    hora fuera de mercado (p. ej., 05:00). Así la sesión dura la semana sin volver a meter el 2FA
-   cada día (IBKR pide confirmarlo de nuevo una vez por semana, normalmente el domingo).
+   cada día (IBKR pide confirmarlo de nuevo una vez por semana, normalmente el domingo). Si se
+   deja el «Auto log off» de fábrica, el Gateway se cierra cada noche y el envío de las 11:00 no
+   sale (pasó el 2026-12-10); el aviso de las 10:05 lo detecta a tiempo.
 6. **Extracto Flex** (Portal del cliente con el usuario **paper** → Rendimiento e informes → Flex
    Queries):
    - crea una **Activity Flex Query** con estas secciones y opciones:
@@ -77,9 +79,38 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
   las 11:24: las cinco compras se ejecutaron.
 - **Comisión real del enrutado directo: 4 € por orden** (consultas what-if, que no crean órdenes;
   se confirmará con el extracto). Con el enrutador SMART de IBKR: 3 € en Madrid y 3–3,75 € en
-  XETRA según dónde ejecute. El modelo de costes supone 3 € (`costes.yaml`, `ibkr_fija`).
-  Pendiente de decisión del titular tras el simulacro: SMART (con la bolsa del sistema como
-  principal) o subir el coste del modelo a 4 €; las dos cosas necesitan validación.
+  XETRA según dónde ejecute. El modelo de costes suponía 3 € (`costes.yaml`, `ibkr_fija`).
+  Decidido el mismo día (preregistro 2.7e, aprobado por el titular): ver «Envío por SMART» abajo.
+
+## Envío por SMART (desde el 2026-12-09, preregistro 2.7e)
+
+- **Qué cambia:** las órdenes salen con `exchange=SMART` y la bolsa del sistema (XETRA o BME) como
+  bolsa principal del contrato, que se identifica por ISIN. SMART puede ejecutar en otra bolsa o
+  plataforma si hay mejor precio; la orden sigue siendo limitada y del día, con el mismo límite.
+- **Por qué:** el enrutado directo cuesta 4 € por orden (comprobado con el extracto del 09: las
+  cinco compras del paso 1, 4,00 € cada una) y obliga a desactivar el aviso de redirección del
+  Gateway. Con SMART, IBKR cobra la tarifa fija sin recargo: el modelo pasa a un mínimo de 3,75 €
+  por orden (`costes.yaml`, `ibkr_fija.min_eur`), el peor caso de XETRA; la sexta ejecución de la
+  puerta validó el sistema con ese coste y con 4 € y más deslizamiento (variantes A3 y B).
+- El adaptador tiene una consulta what-if (`IbkrBroker.preview`: IBKR evalúa la orden tal como se
+  enviaría, con margen y comisión, sin crearla) para comprobar la ruta y la comisión sin operar; el
+  envío diario no la usa.
+- **Primera orden por SMART:** paso 2 del simulacro, venta de 1 EUNL el 2026-12-10 (aceptada).
+  Su comisión real llega con el extracto de esa sesión: si supera 3,75 €, el coste del modelo se
+  revisa con validación, nunca a mano.
+- La casilla «Bypass Redirect Order warning» puede quedarse marcada: con SMART no salta, y sirve si
+  alguna orden vuelve a ir directa.
+
+## Lo comprobado el 2026-12-10
+
+- El Gateway se había **cerrado solo a las 23:45** de la víspera (cierre automático diario de la
+  sesión, activo de fábrica): el envío de las 11:00 no pudo conectar y no salió ninguna orden. El
+  titular abrió sesión y el paso 2 se lanzó a mano a las 11:38 con su autorización. Remedio: el
+  **reinicio automático** del punto 5, en lugar del cierre de sesión automático.
+- **Aviso temprano** (`ops/gateway.py`, trabajo `ibkr_gateway`, 10:05 L-V): se conecta en solo
+  lectura con otro número de cliente y, si el Gateway no tiene la sesión iniciada, deja una alerta
+  urgente, que llega por correo antes de las 10:15. Así queda casi una hora para abrir sesión
+  antes del envío.
 
 ## Simulacro de órdenes (puerta del 2.5)
 

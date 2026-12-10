@@ -5,6 +5,8 @@
 - sombra_envio (11:00 L-V): envía el plan por el circuito real (antes de la subasta de cierre).
 - ibkr_manana (cada media hora de 07:00 a 10:30 L-V) e ibkr_envio (11:00 L-V): lo mismo con la
   cuenta paper de IBKR (extracto Flex e IB Gateway); en pausa hasta que el titular configure Flex.
+- ibkr_gateway (10:05 L-V): comprueba que IB Gateway tiene la sesión iniciada; si no, alerta
+  urgente a tiempo de abrirla antes del envío de las 11:00 (ops.gateway).
 - avisos_urgentes (cada 10 min): email de las alertas urgentes nuevas.
 - resumen_diario (21:00 L-V) y resumen_mensual (día 1, 08:00): emails.
 - copia_seguridad (03:30): base de datos, raw y MLflow al disco externo.
@@ -22,6 +24,7 @@ import dagster as dg
 
 from inversion.core.config import data_dir
 from inversion.guard import killswitch as K
+from inversion.ops import gateway as GW
 from inversion.ops import heartbeat as H
 from inversion.ops import notify as N
 from inversion.ops.backup import backup, restore_test
@@ -62,6 +65,11 @@ def op_ibkr_manana(context: dg.OpExecutionContext) -> None:
 def op_ibkr_envio(context: dg.OpExecutionContext) -> None:
     out = IB.submit_window(_engine(context), datetime.now(UTC))
     context.log.info(f"IBKR envío: {out}")
+
+
+@dg.op
+def op_ibkr_gateway(context: dg.OpExecutionContext) -> None:
+    context.log.info(f"IB Gateway: {GW.check(_engine(context), datetime.now(UTC))}")
 
 
 @dg.op
@@ -108,6 +116,8 @@ JOBS = {
     # IBKR genera el extracto Flex de madrugada: se intenta cada media hora hasta las 10:30.
     "ibkr_manana": (op_ibkr_manana, "*/30 7-10 * * 1-5"),
     "ibkr_envio": (op_ibkr_envio, "0 11 * * 1-5"),
+    # A las 10:05 (después del intento de las 10:00 de la mañana): casi una hora para abrir sesión.
+    "ibkr_gateway": (op_ibkr_gateway, "5 10 * * 1-5"),
     "avisos_urgentes": (op_avisos_urgentes, "*/10 * * * *"),
     "resumen_diario": (op_resumen_diario, "0 21 * * 1-5"),
     "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),
@@ -138,7 +148,7 @@ def build_jobs() -> list[dg.JobDefinition]:
 
 MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual")
 BACKUP = ("copia_seguridad", "prueba_restauracion")
-IBKR = ("ibkr_manana", "ibkr_envio")
+IBKR = ("ibkr_manana", "ibkr_envio", "ibkr_gateway")
 
 
 def paused() -> set[str]:
