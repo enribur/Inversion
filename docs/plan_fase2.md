@@ -595,3 +595,7 @@ no cuenta para el Deflated Sharpe.
     sábado 12 a las 05:00 no recuperó la sesión (reautenticación semanal de IBKR): el titular tuvo que volver
     a entrar antes del lunes; el aviso de las 10:05 lo habría detectado, pero no llegó a dispararse; (3) la
     crítica declarada sigue en pie: dos sesiones no son dos semanas.
+- **Cierre de la Fase 2 (decisión del titular, 2026-12-14):** la fase se cierra el **2026-12-16 a primera hora**, con
+  la conciliación final del simulacro que hace la importación de la mañana sobre el extracto Flex del 15 (paso 5).
+  El titular pidió cerrar el 15; no es posible con el extracto (IBKR lo genera de madrugada), y descartó una
+  conciliación improvisada contra el Gateway el mismo 15. Si la conciliación del 16 no cuadra, la fase no se cierra.
