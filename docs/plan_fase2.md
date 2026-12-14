@@ -578,3 +578,20 @@ no cuenta para el Deflated Sharpe.
     operación de la subcuenta, que empieza tras el simulacro); por eso, aunque se cumpla, la puerta queda
     «superada con criterio acortado», no superada sin más. La Fase 2 sigue sin poder cerrarse antes de la
     conciliación final del 2.5 (2026-12-16).
+- **Resultado de la puerta del 2.6 (2026-12-14): superada con criterio acortado.**
+  - **Copias:** volumen APFS cifrado del disco externo creado por el titular el 14-12. Primera copia
+    completa a las 11:35 (volcado verificado con `pg_restore --list` y sha256; raw con 133.100 ficheros) y
+    restauración de prueba a las 11:37 con los recuentos del manifiesto iguales (8 movimientos del libro, 37
+    envíos, 7 decisiones de riesgo, 1 plan, 1.454 ensayos). Desde entonces, copia diaria a las 03:30 y
+    restauración los domingos a las 05:00.
+  - **Simulacros de fallo:** disco sin marca (14-12, 11:25: el trabajo falla sin copiar nada, alerta urgente,
+    correo a las 11:30 y `/fail` a la señal de vida); IB Gateway cerrado (14-12, 12:09: aviso lanzado a mano,
+    alerta urgente, correo a las 12:10; el titular volvió a abrir sesión); reinicio de Dagster (10-12: los
+    horarios siguieron sin fallos).
+  - **Ventana sin intervención (11 y 14-12):** ninguna acción manual sobre el sistema; conciliaciones del
+    simulacro sin diferencias; avisos de las 10:05 con sesión; ninguna alerta que no correspondiera.
+  - **Salvedades:** (1) los simulacros de disco y Gateway se hicieron el 14 tras la ventana, no el 10-11 como
+    estaba escrito, porque el volumen no existía hasta entonces; (2) el reinicio automático del Gateway del
+    sábado 12 a las 05:00 no recuperó la sesión (reautenticación semanal de IBKR): el titular tuvo que volver
+    a entrar antes del lunes; el aviso de las 10:05 lo habría detectado, pero no llegó a dispararse; (3) la
+    crítica declarada sigue en pie: dos sesiones no son dos semanas.
