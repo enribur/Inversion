@@ -27,7 +27,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
@@ -357,6 +357,24 @@ class Fill:
     commission_currency: str
     at: datetime
     isin: str = ""
+    proceeds: float | None = None  # importe de IBKR (Flex `proceeds`, con signo): se contrasta
+
+
+CENT = Decimal("0.01")
+
+
+def cents(x: float) -> Decimal:
+    """Al céntimo con el medio hacia arriba, sobre el decimal escrito (no sobre el binario): IBKR
+    redondea así el importe de cada ejecución (133,515 € → 133,52 €). `round(137.515, 2)` da
+    137.51 porque el binario es 137.51499…: el libro quedó con un céntimo de más en caja frente
+    al bróker (simulacro, compra del 2026-12-09)."""
+    return Decimal(repr(float(x))).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def fill_money(f: Fill) -> Decimal:
+    """Importe de una ejecución (títulos × precio) al céntimo, como lo apunta IBKR."""
+    return (Decimal(repr(float(f.shares))) * Decimal(repr(float(f.price)))).quantize(
+        CENT, rounding=ROUND_HALF_UP)  # fmt: skip
 
 
 def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, int],
@@ -383,8 +401,14 @@ def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, in
                for f in fs):  # fmt: skip
             raise ValueError(f"{ref}: ejecución o comisión fuera de {currency}")
         qty = sum(f.shares for f in fs)
-        gross = sum(f.shares * f.price for f in fs)
-        fee = sum(f.commission for f in fs)
+        money = [fill_money(f) for f in fs]
+        for f, m in zip(fs, money, strict=True):  # el extracto manda: si no cuadra, no se apunta
+            if f.proceeds is not None and cents(abs(f.proceeds)) != m:
+                raise ValueError(f"{ref}: importe de IBKR {abs(f.proceeds):.2f} € distinto del "
+                                 f"calculado {m} € (ejecución {f.exec_id})")  # fmt: skip
+        gross = sum(money, Decimal(0))
+        fee = sum((Decimal(repr(float(f.commission))) for f in fs), Decimal(0)).quantize(
+            CENT, rounding=ROUND_HALF_UP)  # fmt: skip
         at = max(f.at for f in fs)
         at = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC)  # se guarda en UTC
         buy = sides.pop() > 0
@@ -395,10 +419,10 @@ def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, in
                 Kind.COMPRA if buy else Kind.VENTA,
                 at.astimezone(MARKET_TZ).date(),
                 known_at,
-                round(-(gross + fee) if buy else gross - fee, 2),
+                float(-(gross + fee) if buy else gross - fee),
                 iid_of[con],
                 qty,
-                fee_eur=round(fee, 2),
+                fee_eur=float(fee),
                 executed_at=at,
                 note="IBKR " + ",".join(sorted(f.exec_id for f in fs)),
             )

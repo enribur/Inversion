@@ -29,14 +29,15 @@ NOW = datetime(2027, 3, 3, 7, 30, tzinfo=UTC)
 
 def trade(ref: str, con: int, side: str, qty: float, price: float, fee: float, when: str,
           exec_id: str, isin: str = "", ccy: str = "EUR", level: str = "EXECUTION",
-          cat: str = "STK") -> str:  # fmt: skip
+          cat: str = "STK", proceeds: float | None = None) -> str:  # fmt: skip
     q = qty if side == "BUY" else -qty
+    money = "" if proceeds is None else f'proceeds="{proceeds}" '
     return (
         f'<Trade accountId="{ACCT}" currency="{ccy}" assetCategory="{cat}" symbol="S{con}" '
         f'conid="{con}" isin="{isin or f"IE{con:010d}"}" tradeDate="{when[:8]}" '
         f'dateTime="{when}" quantity="{q}" tradePrice="{price}" ibCommission="{-fee}" '
         f'ibCommissionCurrency="{ccy}" buySell="{side}" orderReference="{ref}" '
-        f'ibExecID="{exec_id}" levelOfDetail="{level}" transactionType="ExchTrade"/>'
+        f'ibExecID="{exec_id}" levelOfDetail="{level}" {money}transactionType="ExchTrade"/>'
     )
 
 
@@ -320,3 +321,26 @@ def test_ibkr_config_accepts_only_this_machine(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("IBKR_HOST", "192.168.1.20")
     with pytest.raises(ValueError, match="local"):
         load_ibkr_config()
+
+
+def test_each_fill_is_rounded_to_the_cent_half_up_like_ibkr() -> None:
+    """Caso real del simulacro (2026-12-09): 1 título a 133,515 € con 4 € de comisión. IBKR apunta
+    133,52 € (redondeo de cada ejecución, el medio hacia arriba); con `round()` en binario salía
+    133,51 € y la caja del libro quedó un céntimo por encima de la del bróker."""
+    xml = statement_xml(
+        DAY, {101: 2}, {"EUR": 0.0},
+        [trade("o1@2027-03-02", 101, "BUY", 1, 133.515, 4.0, "20270302;113500", "E1",
+               proceeds=-133.52),
+         trade("o1@2027-03-02", 101, "BUY", 1, 127.675, 0.0, "20270302;113501", "E2",
+               proceeds=-127.68)])  # fmt: skip
+    [buy] = F.to_events(F.parse(xml), "ibkr", IID, NOW)
+    assert (buy.cash_eur, buy.fee_eur) == (-265.2, 4.0)  # 133,52 + 127,68 + 4: exacto
+
+
+def test_a_fill_whose_amount_differs_from_ibkr_is_not_recorded() -> None:
+    xml = statement_xml(
+        DAY, {101: 1}, {"EUR": 0.0},
+        [trade("o1@2027-03-02", 101, "BUY", 1, 133.515, 4.0, "20270302;113500", "E1",
+               proceeds=-133.51)])  # fmt: skip
+    with pytest.raises(ValueError, match="distinto del calculado"):
+        F.to_events(F.parse(xml), "ibkr", IID, NOW)

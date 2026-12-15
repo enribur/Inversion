@@ -362,3 +362,16 @@ def test_fills_enter_the_ledger_once_per_auction_with_the_order_reference() -> N
 def test_foreign_or_unexplained_fills_are_refused(bad: Any) -> None:
     with pytest.raises(ValueError):
         fills_to_events([bad], "paper", {1000: 1}, datetime.now(UTC))
+
+
+@pytest.mark.parametrize(("price", "money"), [(133.515, "133.52"), (127.675, "127.68"),
+                                             (151.047, "151.05"), (1.005, "1.01"),
+                                             (0.125, "0.13"), (331.5, "331.50")])  # fmt: skip
+def test_fill_money_rounds_half_up_on_the_written_decimal(price: float, money: str) -> None:
+    from decimal import Decimal
+
+    from inversion.broker.ibkr import Fill, fill_money
+
+    f = Fill("e", "r@1", 1, 1, 1.0, price, 0.0, "EUR", "EUR", datetime.now(UTC))
+    assert fill_money(f) == Decimal(money)
+    assert round(137.515, 2) == 137.51  # el fallo de antes: el binario de 137,515 es 137,51499…

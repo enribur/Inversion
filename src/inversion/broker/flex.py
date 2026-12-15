@@ -244,7 +244,9 @@ def parse(data: bytes, allowed_prefixes: Iterable[str] = ("DU",)) -> Statement:
                           currency=t.get("currency", ""),
                           commission_currency=t.get("ibCommissionCurrency", ""),
                           at=_datetime(t.get("dateTime"), "dateTime"),
-                          isin=t.get("isin", "")))  # fmt: skip
+                          isin=t.get("isin", ""),
+                          proceeds=(_num(t.get("proceeds"), "proceeds")
+                                    if t.get("proceeds") not in (None, "") else None)))  # fmt: skip
 
     txs = []
     for x in _section(st, "CashTransactions"):
