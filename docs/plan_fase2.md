@@ -636,7 +636,21 @@ no cuenta para el Deflated Sharpe.
     saltada, una orden con Xetra cerrada); (2) ejecuciones parciales (hoy una parcial cuenta como orden completa)
     y reintento de una orden rechazada dentro de su ventana, con validación frente al motor; (3) límites cerca del
     mercado (aviso 2161 de IBKR, con validación); (4) impuesto por operación antes del bloque español.
-  - **Pendiente menor:** hora de las alertas de la decisión (`decision_as_of`, en el pasado) y huecos del resumen
-    diario (21:00-24:00, fin de semana, reintento si falla el SMTP); `known_at` de los flujos virtuales;
-    `datos.antiguedad_maxima_sesiones` de `config/operacion.yaml` no se lee; tolerancia de caja de la
-    conciliación (1 €) frente al «al céntimo» (cambiarla exige autorización del titular: `config/`).
+  - **Pendientes menores, resueltos el 2026-12-16 (c88207c):** las alertas de la decisión llevan la hora real; el
+    resumen diario cubre desde el último enviado (21:00-24:00, fin de semana, día sin correo);
+    `datos.antiguedad_maxima_sesiones` se lee. `known_at` de los flujos virtuales: se mantiene la fecha de
+    decisión (son de una regla fija, conocidos de antemano; con la hora de la recuperación la decisión de los
+    días siguientes no los vería). Queda la tolerancia de caja (1 €; cambiarla exige autorización: `config/`).
+  - **Operación (2026-12-16):** cada correo de alerta trae, por tipo, qué ha pasado y qué hacer (un test exige
+    guía para cada tipo que el código da); el domingo a las 19:00, comprobación en solo lectura de la sesión
+    de IB Gateway para el lunes y aviso 30 días antes de que caduque el token del Flex.
+- **Tercera revisión independiente (2026-12-16): datos y point-in-time.** Sin lookahead en el camino de decisión
+  (API PIT, reglas de `known_at`, divisas, hora de decisión). Las 5 ETFs del sistema no están afectadas por lo
+  hallado (comprobado en la base). Corregido: la ventana incremental de la ingesta partía de fechas ex futuras
+  (43 instrumentos, uno con fecha del año 2701) y dejaba sin descargar dividendos (4b3ebeb). **Pendiente antes de
+  usar acciones individuales** (selección de valores, bloque español): (1) un split corregido por EODHD que cambia
+  de tipo se aplicaría dos veces (hoy no hay ninguno, comprobado); (2) lo que EODHD retira no se retira nunca;
+  (3) un símbolo reutilizado en la lista de activos mezcla dos valores y pierde el deslistado; (5b) limpiar el
+  dato del año 2701. **Pendiente para el núcleo actual:** (4) los controles de calidad no están programados (la
+  última ejecución fue el 2026-12-02; los bloqueos del mercado son de entonces) y los bloqueos no caducan si el
+  proveedor corrige; menores: mes recién cerrado con huecos al final, un registro raro que bloquea un dataset.
