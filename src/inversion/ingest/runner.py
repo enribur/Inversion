@@ -15,7 +15,7 @@ es el instante de descarga (cota superior exacta) y la marca es `ok`.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import sqlalchemy as sa
@@ -33,10 +33,16 @@ from inversion.raw.store import RawStore
 log = get_logger(__name__)
 
 
-def last_valid_from(conn: sa.Connection, adapter: DatasetAdapter) -> date | None:
+def last_valid_from(conn: sa.Connection, adapter: DatasetAdapter,
+                    today: date | None = None) -> date | None:  # fmt: skip
+    """Último dato ya guardado, sin contar fechas futuras: un dividendo anunciado con fecha ex
+    dentro de meses (o una fecha absurda del proveedor, como una del año 2701) dejaba la ventana
+    incremental en el futuro y los dividendos intermedios no se descargaban nunca (tercera
+    revisión independiente 2026-12-16, 5)."""
     table = metadata.tables[adapter.table]
     stmt = sa.select(sa.func.max(table.c.valid_from)).where(
-        *[table.c[col] == value for col, value in adapter.watermark_filter().items()]
+        *[table.c[col] == value for col, value in adapter.watermark_filter().items()],
+        table.c.valid_from <= (today or datetime.now(UTC).date()),
     )
     result = conn.execute(stmt).scalar_one_or_none()
     return result if isinstance(result, date) else None
