@@ -112,3 +112,42 @@ def test_the_check_runs_at_10_05_on_weekdays_and_waits_for_the_ibkr_setup(
     job = {j.name: j for j in OP.build_jobs()}["ibkr_gateway"]
     assert job.tags["inversion/broker"] == "ibkr"
     assert job.execute_in_process().success and seen == ["eng"]
+
+
+SUN = datetime(2026, 12, 20, 18, 0, tzinfo=UTC)  # domingo, 19:00 en Madrid
+FAR = {GW.TOKEN_EXPIRY_ENV: "2027-12-01"}
+
+
+def test_on_sunday_a_gateway_without_session_warns_before_monday() -> None:
+    """IBKR pide volver a iniciar sesión cada semana; el domingo a las 19:00 se comprueba (solo
+    lectura) y, si no hay sesión, se avisa con margen para el lunes (el 2026-12-12 el reinicio del
+    sábado no la conservó)."""
+    eng = _db()
+    GW.weekly(eng, SUN, probe=_down, cfg=replace(CFG, drill=False), env=FAR)
+    [(acc, level, kind, msg)] = _alerts(eng)
+    assert (acc, level, kind) == ("ibkr_paper", "urgente", "broker_caido")
+    assert "21-12-2026" in msg  # la próxima sesión, el lunes
+    eng2 = _db()
+    assert "con sesión" in GW.weekly(eng2, SUN, probe=lambda c: None, cfg=CFG, env=FAR)
+    assert not _alerts(eng2)
+
+
+@pytest.mark.parametrize(
+    ("env", "alerted"),
+    [({GW.TOKEN_EXPIRY_ENV: "2027-12-01"}, False), ({GW.TOKEN_EXPIRY_ENV: "2027-01-10"}, True),
+     ({}, True), ({GW.TOKEN_EXPIRY_ENV: "10/01/2027"}, True)],
+)  # fmt: skip
+def test_the_flex_token_expiry_is_announced_a_month_ahead_once_a_week(
+    env: dict[str, str], alerted: bool
+) -> None:
+    eng = _db()
+    GW.weekly(eng, SUN, probe=lambda c: None, cfg=replace(CFG, drill=False), env=env)
+    GW.weekly(eng, SUN.replace(hour=19), probe=lambda c: None, cfg=replace(CFG, drill=False),
+              env=env)  # fmt: skip
+    kinds = [k for _, _, k, _ in _alerts(eng)]
+    assert kinds == (["flex_token"] if alerted else [])
+
+
+def test_the_weekly_check_is_scheduled_on_sunday_evening() -> None:
+    by = {s.name: s.cron_schedule for s in OP.build_schedules(OP.build_jobs())}
+    assert by["ibkr_semana_horario"] == "0 19 * * 0"

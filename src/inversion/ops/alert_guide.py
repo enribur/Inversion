@@ -107,6 +107,12 @@ GUIDES: dict[str, Guide] = {
         "El Risk Engine ha vetado un cambio y mantiene los objetivos anteriores.",
         "Es el sistema protegiéndose con sus límites. Si se repite varios días, avísame.",
     ),
+    "flex_token": Guide(
+        "El token del extracto diario de IBKR (Flex) caduca pronto, o falta su fecha.",
+        "Renuévalo en el Portal de IBKR (Informes → Configuración → Flex Web Service), cambia "
+        "IBKR_FLEX_TOKEN en .env y pon la nueva fecha en IBKR_FLEX_TOKEN_CADUCA (aaaa-mm-dd). "
+        "No me pegues el token: escríbelo tú en .env.",
+    ),
     "sin_envio": Guide(
         "El envío de hoy no ha salido.",
         "Las órdenes se reintentan en la siguiente sesión de su ventana. " + AVISAME,

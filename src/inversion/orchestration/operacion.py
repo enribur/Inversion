@@ -74,6 +74,11 @@ def op_ibkr_gateway(context: dg.OpExecutionContext) -> None:
 
 
 @dg.op
+def op_ibkr_semana(context: dg.OpExecutionContext) -> None:
+    context.log.info(f"IB Gateway (semana): {GW.weekly(_engine(context), datetime.now(UTC))}")
+
+
+@dg.op
 def op_avisos_urgentes(context: dg.OpExecutionContext) -> None:
     n = N.dispatch_urgent(_engine(context), N.SmtpMailer.from_env(), datetime.now(UTC))
     context.log.info(f"avisos urgentes enviados: {n}")
@@ -119,6 +124,7 @@ JOBS = {
     "ibkr_envio": (op_ibkr_envio, "0 11 * * 1-5"),
     # A las 10:05 (después del intento de las 10:00 de la mañana): casi una hora para abrir sesión.
     "ibkr_gateway": (op_ibkr_gateway, "5 10 * * 1-5"),
+    "ibkr_semana": (op_ibkr_semana, "0 19 * * 0"),  # domingo: sesión del Gateway y token
     "avisos_urgentes": (op_avisos_urgentes, "*/10 * * * *"),
     "resumen_diario": (op_resumen_diario, "0 21 * * 1-5"),
     "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),
@@ -149,7 +155,7 @@ def build_jobs() -> list[dg.JobDefinition]:
 
 MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual")
 BACKUP = ("copia_seguridad", "prueba_restauracion")
-IBKR = ("ibkr_manana", "ibkr_envio", "ibkr_gateway")
+IBKR = ("ibkr_manana", "ibkr_envio", "ibkr_gateway", "ibkr_semana")
 
 
 def paused() -> set[str]:

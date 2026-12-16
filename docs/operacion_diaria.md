@@ -18,6 +18,12 @@ al terminar, la subcuenta del sistema.
 | 21:00 L-V | resumen_diario | email con el día |
 | día 1, 08:00 | resumen_mensual | email con el mes |
 | domingo 05:00 | prueba_restauracion | restaura la última copia en una base temporal y la comprueba |
+| 10:05 L-V | ibkr_gateway | comprueba (solo lectura) que IB Gateway tiene la sesión iniciada antes del envío |
+| domingo 19:00 | ibkr_semana | comprueba la sesión de IB Gateway para el lunes (IBKR pide iniciarla cada semana) y avisa 30 días antes de que caduque el token del Flex |
+
+Pon en `.env` la fecha de caducidad del token del Flex (no es secreta), con una línea
+`IBKR_FLEX_TOKEN_CADUCA=aaaa-mm-dd`; sin ella, el aviso del domingo te lo recordará. Cada correo
+de alerta trae, por tipo, qué ha pasado y qué hacer.
 
 Las claves van solo en `.env` (permisos 600), que no está en git. Claude no las ve ni las escribe.
 
