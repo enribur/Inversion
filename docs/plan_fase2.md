@@ -599,3 +599,19 @@ no cuenta para el Deflated Sharpe.
   la conciliación final del simulacro que hace la importación de la mañana sobre el extracto Flex del 15 (paso 5).
   El titular pidió cerrar el 15; no es posible con el extracto (IBKR lo genera de madrugada), y descartó una
   conciliación improvisada contra el Gateway el mismo 15. Si la conciliación del 16 no cuadra, la fase no se cierra.
+- **Conciliación final del simulacro (2026-12-16):** el Flex del 15 se importó a las 07:00 (las cuatro ventas del
+  paso 5 por SMART, 3 € cada una, en gettex, BME y Borsa Italiana); sin posiciones ni en el extracto ni en el libro;
+  alerta «simulacro_fin»: 10 ejecuciones, 35 € de comisiones, −20,4 pb frente al cierre de media. Ninguna otra
+  alerta ni congelación; copia de las 03:30 correcta. **La caja no cuadró al céntimo:** −0,01 € en todas las
+  conciliaciones desde el 09, por un fallo nuestro, no de IBKR: la compra de SXRP a 133,515 € se redondeó con
+  `round()` sobre el binario (133,51) y IBKR redondea cada ejecución con el medio hacia arriba (133,52).
+  - **Corrección (aprobada por el titular el 2026-12-15, hecha el 16):** cálculo de cada ejecución en decimal con
+    el medio hacia arriba y contraste con el importe del Flex, que si difiere no se apunta y avisa (eb6937c, 694
+    tests; los 10 importes reales del simulacro coinciden con el cálculo nuevo, solo SXRP difería con el antiguo);
+    desplegado; en el libro, solo altas: anulación de `sim-1-SXRP.XETRA@2026-12-09` y alta de
+    `…@2026-12-09#c1` a −137,52 €, conocidas el 16 (lo conocido antes no cambia). Reconciliación de solo lectura
+    de las sesiones 09, 10, 11, 14 y 15 tras la corrección: **caja +0,00 € y posiciones exactas todos los días.**
+  - **Salvedad:** el «al céntimo» se alcanzó tras corregir un fallo del sistema, no durante la semana de prueba.
+  - Visto al verificar: el resumen del simulacro (y otros lectores del libro: colchón medido, IRPF ya pagado,
+    órdenes ejecutadas) cuentan también los movimientos anulados; sin efecto hoy (la única anulación es esta y el
+    simulacro ya cerró), pendiente de corregir con tests.

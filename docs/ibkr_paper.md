@@ -82,6 +82,16 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
   XETRA según dónde ejecute. El modelo de costes suponía 3 € (`costes.yaml`, `ibkr_fija`).
   Decidido el mismo día (preregistro 2.7e, aprobado por el titular): ver «Envío por SMART» abajo.
 
+## Importes de ejecución al céntimo (desde el 2026-12-16)
+
+- IBKR redondea el importe de **cada ejecución** al céntimo con el medio hacia arriba (`tradeMoney`):
+  1 × 133,515 € = 133,52 €. El sistema hacía `round()` sobre el binario (133,51499… → 133,51) y el
+  libro del simulacro tuvo 1 céntimo de más desde el 09. Ahora cada ejecución se calcula en decimal
+  sobre el número escrito, con el medio hacia arriba, y se contrasta con el importe del Flex
+  (`proceeds`): si difiere, no se apunta nada y salta una alerta urgente «flex».
+- El apunte erróneo se corrigió con altas (anulación más el apunte bueno, referencia `…#c1`); la
+  reconciliación de las cinco sesiones del simulacro quedó a +0,00 €.
+
 ## Envío por SMART (desde el 2026-12-09, preregistro 2.7e)
 
 - **Qué cambia:** las órdenes salen con `exchange=SMART` y la bolsa del sistema (XETRA o BME) como
