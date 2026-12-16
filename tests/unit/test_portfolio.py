@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from inversion.backtest.config import load_tax
 from inversion.db.schema import instrument, portfolio_event
-from inversion.portfolio.ledger import Event, Kind, append, load, replay
+from inversion.portfolio.ledger import Event, Kind, append, load, load_all, replay
 from inversion.portfolio.performance import (
     MissingPrice,
     drawdown,
@@ -208,6 +208,44 @@ def test_append_refuses_a_book_that_could_not_be_replayed_and_cancellation_repai
             append(conn, [ev("x2", Kind.ANULACION, D2, 0.0, reverses="nada")], TAX)
         with pytest.raises(ValueError, match="descubierto"):  # anular la aportación: descubierto
             append(conn, [ev("x3", Kind.ANULACION, D2, 0.0, reverses="a1")], TAX)
+
+
+def test_load_gives_the_live_book_without_cancelled_rows_point_in_time() -> None:
+    """Lo que lee el sistema (`load`) no trae ni el anulado ni la anulación, salvo que la anulación
+    se conociera después del momento pedido; `load_all` lo trae todo. Así ningún lector (IRPF ya
+    pagado, órdenes ejecutadas, colchón, resúmenes) cuenta un movimiento que no ocurrió."""
+    eng = _engine()
+    later = T0 + timedelta(days=3)
+    with eng.begin() as conn:
+        append(conn, [ev("a1", Kind.APORTACION, D1, 1000.0),
+                      ev("c1", Kind.COMPRA, D2, -137.51, instrument_id=1, qty=1, fee_eur=4.0),
+                      ev("t1", Kind.IMPUESTO, D2, -10.0)], TAX)  # fmt: skip
+        append(
+            conn,
+            [
+                ev("x1", Kind.ANULACION, D2, 0.0, reverses="c1", known_at=later),
+                ev(
+                    "c1#c1",
+                    Kind.COMPRA,
+                    D2,
+                    -137.52,
+                    instrument_id=1,
+                    qty=1,
+                    fee_eur=4.0,
+                    known_at=later,
+                ),
+                ev("x2", Kind.ANULACION, D2, 0.0, reverses="t1", known_at=later),
+            ],
+            TAX,
+        )
+        before = load(conn, A, T0 + timedelta(days=1))
+        now = load(conn, A, later)
+        everything = load_all(conn, A, later)
+    assert {e.ref for e in before} == {"a1", "c1", "t1"}  # la anulación aún no se conocía
+    assert {e.ref for e in now} == {"a1", "c1#c1"}
+    assert not any(e.kind == Kind.ANULACION for e in now)
+    assert {e.ref for e in everything} == {"a1", "c1", "t1", "x1", "c1#c1", "x2"}
+    assert sum(e.cash_eur for e in now) == pytest.approx(replay(everything, TAX).cash)
 
 
 def test_amounts_roundtrip_through_the_database() -> None:

@@ -214,8 +214,16 @@ def append(conn: sa.Connection, events: Sequence[Event], tax_cfg: TaxConfig) -> 
 
 
 def load(conn: sa.Connection, account: str, as_of: datetime) -> list[Event]:
-    """Movimientos de la cuenta conocidos hasta `as_of` (anulaciones incluidas), en orden
-    determinista; `replay` y `valuations` descartan los anulados."""
+    """El libro vigente de la cuenta conocido hasta `as_of`, en orden determinista: SIN los
+    movimientos anulados ni las anulaciones (si la anulación se conoció después de `as_of`, el
+    original sigue: punto en el tiempo). Todo lector del libro (caja, impuestos, órdenes
+    ejecutadas, colchón, resúmenes) ve así lo mismo que `replay`; antes cada uno tenía que
+    acordarse de filtrar y varios no lo hacían (2026-12-16). Con las anulaciones: `load_all`."""
+    return ordered(load_all(conn, account, as_of))
+
+
+def load_all(conn: sa.Connection, account: str, as_of: datetime) -> list[Event]:
+    """Todas las filas conocidas hasta `as_of`, anulaciones y anulados incluidos (auditoría)."""
     rows = conn.execute(sa.select(portfolio_event).where(
         portfolio_event.c.account == account,
         portfolio_event.c.known_at <= as_of)).mappings().all()  # fmt: skip

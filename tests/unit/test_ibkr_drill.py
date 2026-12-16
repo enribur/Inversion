@@ -197,3 +197,39 @@ def test_an_uncertain_send_is_never_resent_blindly(drill: Any) -> None:
         assert "incierto" in (K.freeze_state(conn, D.ACCOUNT) or ("", ""))[1]
         assert D._sent_days(conn) == []
     assert not ex.pos or all(q == 0 for q in ex.pos.values())
+
+
+def test_a_corrected_execution_is_counted_once_in_the_summary(drill: Any) -> None:
+    """Corregir una ejecución con altas (anulación más el apunte bueno, como el céntimo del
+    2026-12-09) no cambia el número de ejecuciones ni las comisiones del resumen: el anulado no
+    cuenta (antes salían 11 ejecuciones y 39 € en vez de 10 y 35 €)."""
+    from datetime import timedelta
+
+    from inversion.portfolio.ledger import Event, Kind, append
+
+    (market, days, ctx, arch), _cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _cycle(db, ex, days[:9], arch)
+    at = datetime.combine(days[8], time(23, 0), MAD)
+    with db.connect() as conn:
+        before = D.summary(load(conn, D.ACCOUNT, at), ctx)
+        buy = next(e for e in load(conn, D.ACCOUNT, at) if e.kind == Kind.COMPRA)
+    later = at + timedelta(hours=1)
+    fix = [
+        Event(
+            D.ACCOUNT,
+            "anula-" + buy.ref,
+            Kind.ANULACION,
+            buy.valid_from,
+            later,
+            0.0,
+            reverses=buy.ref,
+        ),
+        replace(buy, ref=buy.ref + "#c1", known_at=later, cash_eur=buy.cash_eur - 0.01),
+    ]
+    with db.begin() as conn:
+        assert append(conn, fix, ctx.tax_cfg) == 2
+    with db.connect() as conn:
+        after = D.summary(load(conn, D.ACCOUNT, later), ctx)
+    count = re.compile(r"(\d+) ejecuciones, comisiones ([\d.]+) €")
+    assert count.search(after).groups() == count.search(before).groups()  # type: ignore[union-attr]
