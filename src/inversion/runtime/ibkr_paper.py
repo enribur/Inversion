@@ -56,12 +56,16 @@ def is_virtual(e: Event) -> bool:
     return e.kind in (Kind.APORTACION, Kind.IMPUESTO) and e.ref.startswith(VIRTUAL_REFS)
 
 
-def virtual_offset(events: list[Event], cushion: float) -> Any:
-    """(fecha) → lo que la caja del bróker tiene de más sobre la del libro: el colchón ficticio
-    menos los flujos virtuales con fecha valor hasta esa fecha."""
+def virtual_offset(events: list[Event], cushion: float,
+                   income: Callable[[Any], float] | None = None) -> Any:  # fmt: skip
+    """(fecha) → lo que la caja del bróker tiene de más sobre la del libro: el colchón ficticio,
+    más lo que ha ganado (intereses, `income`), menos los flujos virtuales con fecha valor hasta
+    esa fecha."""
 
     def offset(day: Any) -> float:
-        return cushion - sum(e.cash_eur for e in events if is_virtual(e) and e.valid_from <= day)
+        extra = income(day) if income is not None else 0.0
+        return cushion + extra - sum(e.cash_eur for e in events
+                                     if is_virtual(e) and e.valid_from <= day)  # fmt: skip
 
     return offset
 
@@ -74,8 +78,10 @@ def measured_offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> An
     days = [e.valid_from for e in events if is_virtual(e)]
     if not days:
         return None
-    first = archive.load(min(days), cfg.allowed_prefixes)
-    return virtual_offset(events, float(F.cash_in(first, cfg.currency)))
+    start = min(days)
+    first = archive.load(start, cfg.allowed_prefixes)
+    return virtual_offset(events, float(F.cash_in(first, cfg.currency)),
+                          lambda day: cushion_income(archive, cfg, start, day))  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -120,28 +126,58 @@ DRILL_PREFIX = "sim-"  # referencias de las órdenes del simulacro (runtime.ibkr
 
 def flex_events(engine: sa.Engine, now: datetime, account: str, day: Any, st: F.Statement,
                 ctx: Any, cfg: Any, drill: bool = False) -> list[Event] | Waiting:  # fmt: skip
-    """Los movimientos del extracto para el libro de `account`; lo que no sabe apuntar, aviso.
-    Las ejecuciones del simulacro (referencia «sim-…») van a su libro y el resto a la subcuenta;
-    los movimientos de caja, solo a la subcuenta."""
+    """Los movimientos del extracto para el libro de `account`.
+
+    - Las ejecuciones del simulacro (referencia «sim-…») van a su libro y el resto a la
+      subcuenta; los movimientos de caja, solo a la subcuenta.
+    - Una ejecución que no cuadra con IBKR: no se apunta nada del extracto y alerta urgente.
+    - Un movimiento de caja no admitido se aparta (alerta urgente con el detalle) y el resto
+      del día sí se apunta; si la caja no cuadra por él, la conciliación de las 11:00 congela.
+    - Subcuenta virtual: un ingreso real (el saldo ficticio inicial) es del colchón y se aparta
+      con aviso; los intereses de la caja, también del colchón, se apartan sin aviso y se suman
+      al desfase (`cushion_income`).
+    - La misma alerta no se repite en cada reintento de la mañana."""
     mine = [f for f in st.fills if f.order_ref.startswith(DRILL_PREFIX) == drill]
     st = replace(st, fills=tuple(mine), cash_txs=() if drill else st.cash_txs)
 
-    def alert(msg: str) -> Waiting:
+    def alert(msg: str) -> None:
         with engine.begin() as conn:
-            K.raise_alert(conn, account, "urgente", "flex", msg, now)
-        return Waiting(msg)
+            K.raise_alert_once(conn, account, "urgente", "flex", msg, now)
 
     isin_of = {iid: ctx.market.info[iid].isin_on(day) for iid in ctx.ids.values()}
     try:
-        events = F.to_events(st, account, F.instrument_map(st, isin_of), now, cfg.currency)
+        quiet = F.INTEREST if cfg.virtual else ()
+        events, pending = F.split_events(st, account, F.instrument_map(st, isin_of), now,
+                                         cfg.currency, quiet)  # fmt: skip
     except (ValueError, F.FlexUnsupported) as err:
-        return alert(f"extracto Flex del {day} sin apuntar: {err}; revisión manual")
-    if cfg.virtual and any(e.kind == Kind.APORTACION for e in events):
+        msg = f"extracto Flex del {day} sin apuntar: {err}; revisión manual"
+        alert(msg)
+        return Waiting(msg)
+    if cfg.virtual:
         # Con subcuenta virtual, un ingreso real (p. ej., el saldo ficticio inicial de la cuenta
         # paper) es del colchón, no del sistema: apuntarlo le haría invertirlo.
-        return alert(f"extracto Flex del {day} con un ingreso en la cuenta paper de subcuenta "
-                     "virtual; revisión manual")  # fmt: skip
+        real_in = [e for e in events if e.kind == Kind.APORTACION]
+        events = [e for e in events if e.kind != Kind.APORTACION]
+        pending += [f"ingreso real de {e.cash_eur:.2f} € en la cuenta paper de subcuenta virtual "
+                    f"({e.ref}): es del colchón" for e in real_in]  # fmt: skip
+    if pending:
+        alert(f"extracto Flex del {day}: apartado sin apuntar (revisión manual): "
+              + "; ".join(pending))  # fmt: skip
     return events
+
+
+def cushion_income(archive: F.FlexArchive, cfg: Any, first: date, day: date) -> float:
+    """Intereses de la caja de la cuenta paper desde el primer día de la subcuenta hasta `day`:
+    son del colchón ficticio (no del sistema) y se suman a su desfase; sin ellos, la caja del
+    bróker se separaría del libro cada mes (revisión independiente 2026-12-16, 3)."""
+    total = 0.0
+    for d in sessions_between(first, day):
+        try:
+            st = archive.load(d, cfg.allowed_prefixes)
+        except F.FlexError:
+            continue
+        total += sum(x.amount for x in st.cash_txs if x.kind in F.INTEREST and x.day > first)
+    return round(total, 2)
 
 
 CATCH_UP_PER_RUN = 3  # IBKR admite 10 peticiones Flex por minuto y cada extracto lleva 2 o más

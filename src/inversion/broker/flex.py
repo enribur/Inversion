@@ -337,45 +337,72 @@ def instrument_map(st: Statement, isin_of: Mapping[int, str | None]) -> dict[int
 
 DEPOSIT, DIVIDEND, WITHHOLDING, FEES = (
     "Deposits/Withdrawals", "Dividends", "Withholding Tax", "Other Fees")  # fmt: skip
+INTEREST = ("Broker Interest Received", "Broker Interest Paid")  # intereses de la caja
 
 
 def to_events(st: Statement, account: str, iid_of: Mapping[int, int], known_at: datetime,
               currency: str = "EUR") -> list[Event]:  # fmt: skip
-    """Movimientos del libro del extracto. Lo no admitido (retiradas, intereses, otra divisa,
-    tipos desconocidos) → `FlexUnsupported`: se decide a mano antes de apuntarlo."""
+    """Movimientos del libro del extracto; cualquier movimiento no admitido → `FlexUnsupported`
+    (todo o nada). La importación diaria usa `split_events`, que aparta solo lo no admitido."""
+    events, pending = split_events(st, account, iid_of, known_at, currency)
+    if pending:
+        raise FlexUnsupported("; ".join(pending))
+    return events
+
+
+def split_events(st: Statement, account: str, iid_of: Mapping[int, int], known_at: datetime,
+                 currency: str = "EUR",
+                 set_aside: Iterable[str] = ()) -> tuple[list[Event], list[str]]:  # fmt: skip
+    """(movimientos del libro, movimientos de caja apartados con su motivo).
+
+    Las ejecuciones son todo o nada (una que no cuadra con IBKR → error, no se apunta nada). Un
+    movimiento de caja no admitido (retirada, intereses, otra divisa, tipo desconocido, dividendo
+    incoherente) se APARTA: no entra en el libro y se revisa a mano, pero ya no impide apuntar
+    el resto del día (antes bloqueaba el extracto entero y ese día no se recuperaba: revisión
+    independiente 2026-12-16, 3). `set_aside`: tipos que se apartan sin aviso porque no son del
+    sistema (los intereses del colchón de la subcuenta virtual)."""
     events = aggregate_fills(st.fills, account, iid_of, known_at, currency)
+    pending: list[str] = []
+    quiet = set(set_aside)
     divs: dict[tuple[int, date, str], list[CashTx]] = defaultdict(list)
     for x in st.cash_txs:
+        if x.kind in quiet:
+            continue
         if x.currency != currency:
-            raise FlexUnsupported(f"movimiento {x.tx_id} en {x.currency}")
-        if x.kind == DEPOSIT:
+            pending.append(f"movimiento {x.tx_id} en {x.currency}")
+        elif x.kind == DEPOSIT:
             if x.amount <= 0:
-                raise FlexUnsupported(f"retirada {x.tx_id}: el sistema no la contempla")
-            events.append(Event(account, f"ibkr-tx-{x.tx_id}", Kind.APORTACION, x.day, known_at,
-                                x.amount, note="IBKR aportación"))  # fmt: skip
+                pending.append(f"retirada {x.tx_id}: el sistema no la contempla")
+            else:
+                events.append(Event(account, f"ibkr-tx-{x.tx_id}", Kind.APORTACION, x.day,
+                                    known_at, x.amount, note="IBKR aportación"))  # fmt: skip
         elif x.kind in (DIVIDEND, WITHHOLDING):
             if x.con_id is None or x.con_id not in iid_of:
-                raise FlexUnsupported(f"{x.kind} {x.tx_id} de un contrato ajeno al sistema")
-            divs[(x.con_id, x.day, x.action_id)].append(x)
+                pending.append(f"{x.kind} {x.tx_id} de un contrato ajeno al sistema")
+            else:
+                divs[(x.con_id, x.day, x.action_id)].append(x)
         elif x.kind == FEES:
             if x.amount >= 0:
-                raise FlexUnsupported(f"comisión {x.tx_id} con importe positivo")
-            events.append(Event(account, f"ibkr-tx-{x.tx_id}", Kind.COMISION, x.day, known_at,
-                                x.amount, note="IBKR comisión"))  # fmt: skip
+                pending.append(f"comisión {x.tx_id} con importe positivo")
+            else:
+                events.append(Event(account, f"ibkr-tx-{x.tx_id}", Kind.COMISION, x.day,
+                                    known_at, x.amount, note="IBKR comisión"))  # fmt: skip
         else:
-            raise FlexUnsupported(f"movimiento de caja «{x.kind}» ({x.tx_id}) no admitido")
+            pending.append(f"movimiento de caja «{x.kind}» ({x.tx_id}, {x.amount:+.2f} "
+                           f"{x.currency}) no admitido")  # fmt: skip
     for (con, day, action), xs in sorted(divs.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         gross = sum(x.amount for x in xs if x.kind == DIVIDEND)
         withheld = -sum(x.amount for x in xs if x.kind == WITHHOLDING)
         if gross <= 0 or withheld < 0:
-            raise FlexUnsupported(f"dividendo de {con} del {day}: importes incoherentes "
-                                  "(¿una corrección?): se revisa a mano")  # fmt: skip
+            pending.append(f"dividendo de {con} del {day}: importes incoherentes "
+                           "(¿una corrección?)")  # fmt: skip
+            continue
         isin = next((x.isin for x in xs if x.isin), "")
         events.append(Event(account, f"ibkr-div-{con}-{day}-{action or 'na'}", Kind.DIVIDENDO,
                             day, known_at, gross - withheld, iid_of[con],
                             withheld_eur=withheld, domestic=isin[:2] == "ES",
                             note="IBKR dividendo"))  # fmt: skip
-    return events
+    return events, pending
 
 
 # --- Archivo ------------------------------------------------------------------------------------

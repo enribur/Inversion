@@ -391,3 +391,22 @@ def test_a_fill_that_does_not_add_up_with_ibkr_is_never_recorded(kw: dict, match
                **args)])  # fmt: skip
     with pytest.raises(ValueError, match=match):
         F.to_events(F.parse(xml), "ibkr", IID, NOW)
+
+
+def test_an_unknown_cash_row_is_set_aside_and_the_fills_still_count() -> None:
+    """Un movimiento de caja no admitido (intereses fuera de la subcuenta virtual, una retirada)
+    se aparta con su motivo; las ejecuciones del día sí se apuntan. `to_events` (todo o nada)
+    sigue negándose (revisión independiente 2026-12-16, 3)."""
+    xml = statement_xml(
+        DAY, {101: 1}, {"EUR": 0.0},
+        [trade("o1@2027-03-02", 101, "BUY", 1, 50.0, 3.0, "20270302;113500", "E1")],
+        [cash_tx("T1", "Broker Interest Received", 12.5, "20270302"),
+         cash_tx("T2", "Deposits/Withdrawals", -100.0, "20270302")])  # fmt: skip
+    st = F.parse(xml)
+    events, pending = F.split_events(st, "ibkr", IID, NOW)
+    assert [e.kind for e in events] == [Kind.COMPRA] and events[0].cash_eur == -53.0
+    assert len(pending) == 2 and "Broker Interest" in pending[0] and "retirada" in pending[1]
+    quiet, rest = F.split_events(st, "ibkr", IID, NOW, set_aside=F.INTEREST)
+    assert quiet == events and len(rest) == 1
+    with pytest.raises(F.FlexUnsupported):
+        F.to_events(st, "ibkr", IID, NOW)

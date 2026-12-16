@@ -72,6 +72,20 @@ def raise_alert(conn: sa.Connection, account: str, level: str, kind: str, messag
                                        at=at))  # fmt: skip
 
 
+def raise_alert_once(conn: sa.Connection, account: str, level: str, kind: str, message: str,
+                     at: datetime, within: timedelta = timedelta(hours=20)) -> bool:  # fmt: skip
+    """Como `raise_alert`, salvo que la misma alerta (cuenta, tipo y texto) ya saliera en las
+    últimas `within` horas: la mañana reintenta cada media hora y repetía el mismo aviso urgente
+    hasta 8 veces (revisión independiente 2026-12-16, 11). Devuelve si la dio de alta."""
+    seen = conn.execute(sa.select(sa.func.count()).select_from(alert).where(
+        alert.c.account == account, alert.c.kind == kind, alert.c.message == message,
+        alert.c.at > at - within, alert.c.at <= at)).scalar()  # fmt: skip
+    if seen:
+        return False
+    raise_alert(conn, account, level, kind, message, at)
+    return True
+
+
 TOTAL, RISK = "congelar", "congelar_riesgo"
 
 

@@ -70,6 +70,13 @@ class FakeExchange:
             self.txs.append(cash_tx(f"D{self.seq}", "Deposits/Withdrawals", deposit,
                                     day.strftime("%Y%m%d")))  # fmt: skip
 
+    def credit(self, kind: str, amount: float) -> None:
+        """Un movimiento de caja de IBKR hoy (p. ej., intereses): cambia la caja del bróker."""
+        assert self.today is not None
+        self.seq += 1
+        self.cash += amount
+        self.txs.append(cash_tx(f"X{self.seq}", kind, amount, self.today.strftime("%Y%m%d")))
+
     def close(self) -> None:
         day = self.today
         assert day is not None
@@ -191,7 +198,8 @@ def virtual(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 def _run(db: sa.Engine, ex: FakeExchange, days: list[date], arch: FlexArchive,
          repeat: int = 1, deposits: bool = True,
-         skip: frozenset[date] = frozenset()) -> list[Any]:  # fmt: skip
+         skip: frozenset[date] = frozenset(),
+         credits: dict[date, tuple[str, float]] | None = None) -> list[Any]:  # fmt: skip
     ib, outs, prev = FakeIB(ex), list[Any](), None
 
     def fetch(day: date) -> bytes:  # IBKR entrega el extracto de la fecha pedida
@@ -201,6 +209,8 @@ def _run(db: sa.Engine, ex: FakeExchange, days: list[date], arch: FlexArchive,
         first = prev is None
         due = (100.0 if first else 250.0) if first_session_of_month(d, prev) else 0.0
         ex.open(d, due if deposits else 0.0)
+        if credits and d in credits:
+            ex.credit(*credits[d])
         if prev is not None and d not in skip:  # `skip`: ni mañana ni envío ese día
             assert prev in ex.eod
             for _ in range(repeat):
@@ -337,17 +347,43 @@ def test_a_gap_beyond_the_tolerance_in_the_virtual_subaccount_freezes(virtual: A
 
 def test_a_real_deposit_in_the_virtual_subaccount_is_not_booked(virtual: Any) -> None:
     """Un ingreso en el extracto (p. ej., el saldo ficticio inicial) es del colchón: no se apunta
-    (el sistema lo invertiría) y se avisa."""
+    (el sistema lo invertiría), se avisa una vez y el resto del día sigue (antes bloqueaba el
+    extracto entero)."""
     market, days, _ctx, arch = virtual
     db, ex = _db(), FakeExchange(market, cash=0.0)
     ex.open(days[0], CUSHION)
     ex.close()
-    out = IB.morning(db, datetime.combine(days[1], time(7, 30), MAD),
-                     fetch=lambda _d: ex.eod[days[0]], archive=arch)  # fmt: skip
-    assert isinstance(out, IB.Waiting) and "revisión manual" in out.reason
+    for minute in (30, 59):  # dos intentos de la mañana: una sola alerta
+        IB.morning(db, datetime.combine(days[1], time(7, minute), MAD),
+                   fetch=lambda _d: ex.eod[days[0]], archive=arch)  # fmt: skip
     with db.connect() as conn:
-        assert conn.execute(sa.select(sa.func.count()).select_from(portfolio_event)).scalar() == 0
-        assert conn.execute(sa.select(alert.c.kind)).scalars().all() == ["flex"]
+        refs = conn.execute(sa.select(portfolio_event.c.ref)).scalars().all()
+        alerts = conn.execute(sa.select(alert.c.kind, alert.c.message)).all()
+    assert not [r for r in refs if r.startswith("ibkr-tx-")]
+    assert [k for k, _ in alerts] == ["flex"] and "colchón" in alerts[0][1]
+
+
+def test_interest_on_the_paper_cushion_is_the_cushions_and_reconciles(virtual: Any) -> None:
+    """IBKR abona intereses sobre el saldo ficticio: no son del sistema (no entran en el libro)
+    y se suman al desfase del colchón, así que la conciliación sigue cuadrando al céntimo y no
+    hay alerta (revisión independiente 2026-12-16, 3)."""
+    market, days, _ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    credit = {days[25]: ("Broker Interest Received", 1234.56)}
+    outs = _run(db, ex, days[:32], arch, deposits=False, credits=credit)
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+        kinds = conn.execute(sa.select(alert.c.kind)).scalars().all()
+        events = load(conn, IB.ACCOUNT, datetime.combine(days[31], time(23, 0), MAD))
+    assert not frozen, (frozen, outs)
+    assert "flex" not in kinds
+    assert not [e for e in events if e.cash_eur == 1234.56]
+    offset = IB.measured_offset(events, arch, IB.load_ibkr_config())
+    state = replay([e for e in events if e.valid_from <= days[30]], _ctx.tax_cfg)
+    broker = parse(ex.eod[days[30]]).cash["EUR"]
+    assert round(broker - offset(days[30]), 2) == round(state.cash, 2)
+
 
 
 def test_a_missed_morning_is_caught_up_and_its_fills_reach_the_book(virtual: Any) -> None:
