@@ -428,3 +428,32 @@ def test_the_statement_is_requested_for_the_exact_session() -> None:
     F.fetch("tok", "q", http=http, day=date(2027, 1, 18))
     assert "fd=20270118" in seen[0] and "td=20270118" in seen[0]
     assert "fd=" not in seen[1]
+
+
+def test_a_caught_up_first_session_of_the_month_still_books_the_contribution(
+        virtual: Any) -> None:  # fmt: skip
+    """Si el día recuperado era la primera sesión del mes, la aportación virtual de ese mes se
+    apunta igual (segunda revisión independiente 2026-12-16, 9)."""
+    market, days, _ctx, arch = virtual
+    m = next(i for i in range(2, len(days) - 3) if days[i].month != days[i - 1].month)
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _run(db, ex, days[: m + 3], arch, deposits=False, skip=frozenset({days[m + 1]}))
+    with db.connect() as conn:
+        refs = conn.execute(sa.select(portfolio_event.c.ref)).scalars().all()
+    assert f"aportacion-{days[m]}" in refs
+
+
+def test_a_submit_that_cannot_reconcile_raises_an_urgent_alert(virtual: Any) -> None:
+    """Sin el extracto del primer día de la subcuenta no hay colchón ni conciliación: no sale
+    nada y, ahora, con alerta urgente (antes solo quedaba en el registro)."""
+    market, days, _ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _run(db, ex, days[:6], arch, deposits=False)
+    for p in arch.root.glob(f"{days[0]}*.xml"):
+        p.unlink()
+    out = IB.submit_window(db, datetime.combine(days[6], time(11, 0), MAD), client=FakeIB(ex),
+                           archive=arch)  # fmt: skip
+    assert isinstance(out, IB.Waiting)
+    with db.connect() as conn:
+        kinds = conn.execute(sa.select(alert.c.kind)).scalars().all()
+    assert "envio_bloqueado" in kinds

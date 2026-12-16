@@ -180,6 +180,15 @@ def cushion_income(archive: F.FlexArchive, cfg: Any, first: date, day: date) -> 
     return round(total, 2)
 
 
+def _virtual_flows(conn: sa.Connection, account: str, ctx: Any, day: date, now: datetime) -> int:
+    """Flujos del titular de la subcuenta virtual del día `day` (aportación de la primera sesión
+    del mes, IRPF), como en la sombra."""
+    known = load(conn, account, now)
+    first = min((e.valid_from for e in known), default=day)
+    prev = previous_session(day) if known and previous_session(day) >= first else None
+    return len(owner_flows(conn, account, ctx, day, prev, first.year, INITIAL, MONTHLY))
+
+
 CATCH_UP_PER_RUN = 3  # IBKR admite 10 peticiones Flex por minuto y cada extracto lleva 2 o más
 
 
@@ -215,6 +224,8 @@ def catch_up(engine: sa.Engine, now: datetime, account: str, day: date, cfg: Any
                 K.freeze(conn, account, f"importación Flex del {d} (recuperada) rechazada: {err}",
                          now)  # fmt: skip
                 return Waiting(f"importación del {d} rechazada: {err}")
+            if cfg.virtual:  # la aportación del mes no se pierde si ese día era el primero
+                _virtual_flows(conn, account, ctx, d, now)
     if len(missing) > CATCH_UP_PER_RUN:
         return Waiting(f"recuperados {CATCH_UP_PER_RUN} de {len(missing)} días sin importar; "
                        "sigue en el próximo intento")  # fmt: skip
@@ -290,10 +301,7 @@ def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[da
             K.freeze(conn, account, f"importación Flex del {day} rechazada: {err}", now)
             return Waiting(f"importación rechazada: {err}")
         if cfg.virtual:  # flujos del titular de la subcuenta, como en la sombra
-            known = load(conn, account, now)
-            first = min((e.valid_from for e in known), default=day)
-            prev = previous_session(day) if known and previous_session(day) >= first else None
-            n += len(owner_flows(conn, account, ctx, day, prev, first.year, INITIAL, MONTHLY))
+            n += _virtual_flows(conn, account, ctx, day, now)
         out = run_day(conn, account, system, ctx, day, clock=now, known_by=now)
     return Imported(day, n, out)
 
@@ -339,8 +347,11 @@ def _submit_window(engine: sa.Engine, now: datetime, account: str, client: Any,
             try:
                 offset = (measured_offset(load(conn, account, now), archive, cfg)
                           if cfg.virtual else None)  # fmt: skip
-            except F.FlexError as err:
-                return Waiting(f"sin el extracto del primer día de la subcuenta: {err}")
+            except F.FlexError as err:  # sin colchón no hay conciliación: no sale nada, y se
+                msg = f"envío sin salir: sin el extracto del primer día de la subcuenta ({err})"
+                with engine.begin() as c2:  # avisa (antes solo quedaba en el registro de Dagster)
+                    K.raise_alert_once(c2, account, "urgente", "envio_bloqueado", msg, now)
+                return Waiting(msg)
             broker = IbkrBroker(client, cfg, list(system.instruments.values()), archive=archive,
                                 isins=isins, cash_offset=offset, session=today)  # fmt: skip
             out = submit_plan(conn, account, system, broker, ctx.market, ctx.ids, today, prev, now,
