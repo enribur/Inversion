@@ -92,6 +92,20 @@ Lo hace el titular; Claude no ve ni introduce credenciales, ni toca la doble aut
 - El apunte erróneo se corrigió con altas (anulación más el apunte bueno, referencia `…#c1`); la
   reconciliación de las cinco sesiones del simulacro quedó a +0,00 €.
 
+## Importación y envío robustos (desde el 2026-12-16)
+
+- **Extracto por fecha:** la mañana pide a Flex la sesión exacta (`fd` = `td`), no el «último día
+  hábil» de la consulta; si quedó alguna sesión sin importar, la recupera antes de decidir (hasta 3
+  por intento, por el límite de 10 peticiones por minuto de IBKR).
+- **Movimientos de caja no admitidos** (intereses fuera de la subcuenta, retiradas, tipos nuevos):
+  se apartan con alerta urgente «flex» y el resto del día se apunta. Si descuadran la caja, la
+  conciliación de las 11:00 congela y se revisan a mano.
+- **Intereses de la cuenta paper:** son del colchón ficticio; no entran en el libro y se suman al
+  desfase de la subcuenta (`cushion_income`).
+- **Órdenes:** una orden del día caducada se consulta al bróker antes de reenviarla (si sigue viva,
+  aviso «orden_viva» y no se duplica); con su bolsa cerrada (Xetra el 24 y 31 de diciembre) no sale
+  ese día.
+
 ## Envío por SMART (desde el 2026-12-09, preregistro 2.7e)
 
 - **Qué cambia:** las órdenes salen con `exchange=SMART` y la bolsa del sistema (XETRA o BME) como

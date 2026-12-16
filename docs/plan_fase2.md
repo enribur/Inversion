@@ -614,4 +614,29 @@ no cuenta para el Deflated Sharpe.
   - **Salvedad:** el «al céntimo» se alcanzó tras corregir un fallo del sistema, no durante la semana de prueba.
   - Visto al verificar: el resumen del simulacro (y otros lectores del libro: colchón medido, IRPF ya pagado,
     órdenes ejecutadas) cuentan también los movimientos anulados; sin efecto hoy (la única anulación es esta y el
-    simulacro ya cerró), pendiente de corregir con tests.
+    simulacro ya cerró). **Corregido el mismo día** (db05e9d): `load` devuelve el libro vigente.
+- **Revisiones independientes antes del cierre (2026-12-16, plan aprobado por el titular):** dos revisores sin
+  código propio (ejecución, Flex, libro y conciliación; Risk Engine, guardarraíles, correo y copias), cada hallazgo
+  comprobado y corregido con un test que fallaba antes (716 tests; desplegado c95a58f):
+  - Flex por fecha exacta (`fd` = `td`, probado contra IBKR con el extracto del 15) y recuperación de las sesiones
+    sin importar (con la aportación virtual del mes); antes un festivo de EE. UU. o una mañana perdida dejaban
+    ejecuciones fuera del libro para siempre.
+  - Un movimiento de caja no admitido se aparta con alerta y el resto del día se apunta; los intereses de la caja
+    de la cuenta paper son del colchón (sumados a su desfase).
+  - Cada ejecución contrastada con IBKR: importe con signo, neto (`netCash`), comisión al céntimo por ejecución;
+    comisión devuelta o impuesto por operación no se apuntan. Extractos aleatorios (hypothesis) contra el neto en
+    céntimos enteros: hallado y corregido que una venta con comisión mayor que el importe se rechazaba.
+  - Sin órdenes duplicadas: una orden caducada se consulta al bróker antes de reenviarla; con su bolsa cerrada
+    (Xetra el 24 y 31 de diciembre) espera a la sesión siguiente.
+  - Alertas que faltaban: envío que no puede conciliar, abstención o veto del Risk Engine (la sombra tuvo una sin
+    aviso), sensor de fallos con la base caída (la señal externa sale antes). Rechazos ya revisados al descongelar
+    no recongelan. La misma alerta no se repite en cada reintento. Copias: un directorio de datos ausente falla.
+  - **Pendiente, condición previa a la primera orden de la subcuenta** (con 100 € y el umbral de 500 €, meses):
+    (1) simulacro de repaso con el código final en paper (precio con medio céntimo, rechazo, anulación, mañana
+    saltada, una orden con Xetra cerrada); (2) ejecuciones parciales (hoy una parcial cuenta como orden completa)
+    y reintento de una orden rechazada dentro de su ventana, con validación frente al motor; (3) límites cerca del
+    mercado (aviso 2161 de IBKR, con validación); (4) impuesto por operación antes del bloque español.
+  - **Pendiente menor:** hora de las alertas de la decisión (`decision_as_of`, en el pasado) y huecos del resumen
+    diario (21:00-24:00, fin de semana, reintento si falla el SMTP); `known_at` de los flujos virtuales;
+    `datos.antiguedad_maxima_sesiones` de `config/operacion.yaml` no se lee; tolerancia de caja de la
+    conciliación (1 €) frente al «al céntimo» (cambiarla exige autorización del titular: `config/`).
