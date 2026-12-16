@@ -14,5 +14,5 @@ subcuenta_virtual:              # la cuenta paper nace con 1.000.000 EUR fictici
   activa: true                  # el sistema opera una subcuenta de 100 € + 250 €/mes dentro; el colchón es la
                                 # caja del extracto Flex del primer día de la subcuenta (se mide, no se fija)
 simulacro:                      # simulacro de órdenes de 5 sesiones (puerta del 2.5; plan aprobado 2026-12-08)
-  activo: true                  # mientras dure, la subcuenta del sistema espera; termina solo (alerta
+  activo: false                 # terminado el 2026-12-15 (desactivado con autorización del titular, 16-12). Mientras dure, la subcuenta del sistema espera; termina solo (alerta
                                 # «simulacro_fin») y después la subcuenta arranca con su colchón medido

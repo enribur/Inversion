@@ -26,4 +26,4 @@ kill_switches:
   rechazos_ventana: 20
   hombre_muerto_horas: 36           # sin señal de vida del proceso diario en 36 h: ninguna orden nueva
   ventana_reintento_sesiones: 5     # un plan no enviado (bróker caído) se reintenta hasta 5 sesiones (caducidad del motor)
-  conciliacion: {titulos: 0.0, caja_eur: 1.0}
+  conciliacion: {titulos: 0.0, caja_eur: 0.01}
