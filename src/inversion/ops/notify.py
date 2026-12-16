@@ -27,6 +27,7 @@ import sqlalchemy as sa
 
 from inversion.backtest.config import load_tax
 from inversion.db.schema import alert, notification, order_plan, order_submission, portfolio_event
+from inversion.ops import alert_guide as G
 from inversion.ops import mail_html as H
 from inversion.ops.mail_html import AccountView, AlertView
 from inversion.portfolio.ledger import Event, Kind, load, ordered, replay
@@ -106,13 +107,21 @@ def dispatch_urgent(engine: sa.Engine, mailer: Mailer, now: datetime) -> int:
     if not new:
         return 0
     views = [_alert_view(r) for r in new]
-    body = "\n\n".join(f"{a.at} · {H.label(a.account)} · {a.kind}\n{a.message}" for a in views)
+    body = "\n\n".join(f"{a.at} · {H.label(a.account)} · {G.guide(a.kind).what}\n{a.message}"
+                       for a in views)  # fmt: skip
     mailer.send(f"{PREFIX} URGENTE: {len(new)} alerta{'s' if len(new) > 1 else ''}",
-                body + "\n\nRevisa el panel de Dagster y el registro de alertas.",
-                H.urgent_html(views))  # fmt: skip
+                body + "\n\n" + _todo_text(views), H.urgent_html(views))  # fmt: skip
     with engine.begin() as conn:
         _mark(conn, [f"alerta:{r.id}" for r in new], now)
     return len(new)
+
+
+def _todo_text(views: Sequence[AlertView], levels: Sequence[str] = ("urgente", "aviso",
+               "info")) -> str:  # fmt: skip
+    kinds = H.kinds_by_severity(views, levels)
+    if not kinds:
+        return ""
+    return "Qué hacer:\n" + "\n".join(f"- {G.guide(k).what} {G.guide(k).todo}" for k in kinds)
 
 
 def _alert_view(r: Any) -> AlertView:
@@ -210,10 +219,12 @@ def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, kicker: str
     parts = [title, head, ""]
     parts += _account_lines(views) or ["Sin cuentas con movimientos."]
     parts += ["", f"Alertas ({len(rows)}):"]
-    parts += [f"  {a.at} [{a.level}] {H.label(a.account)} · {a.kind}: {a.message}"
+    parts += [f"  {a.at} [{a.level}] {H.label(a.account)} · {G.guide(a.kind).what} {a.message}"
               for a in alerts]  # fmt: skip
     if not rows:
         parts.append("  ninguna")
+    if todo := _todo_text(alerts, ("urgente", "aviso")):
+        parts += ["", todo]
     mailer.send(f"{PREFIX} {title} · {head}", "\n".join(parts),
                 H.digest_html(kicker, heading, views, alerts, period))  # fmt: skip
     with engine.begin() as conn:

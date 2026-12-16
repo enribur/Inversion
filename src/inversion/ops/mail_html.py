@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import date
 from html import escape
 
+from inversion.ops.alert_guide import guide
+
 LABELS = {
     "sombra": "Cartera del sistema",
     "ibkr_prueba": "Simulacro IBKR",
@@ -243,7 +245,9 @@ def alert_rows(alerts: Sequence[AlertView]) -> str:
             f'font-weight:700;letter-spacing:.5px;padding:2px 8px;border-radius:10px;">{tag}</span>'
             f'<span style="font-size:12px;color:#5F6368;"> &nbsp;{escape(x.at)} · '
             f"{escape(label(x.account))}</span>"
-            f'<div style="font-size:14px;color:#202124;margin-top:6px;line-height:1.4;">'
+            f'<div style="font-size:14px;font-weight:600;color:#202124;margin-top:6px;'
+            f'line-height:1.4;">{escape(guide(x.kind).what)}</div>'
+            f'<div style="font-size:13px;color:#3C4043;margin-top:2px;line-height:1.4;">'
             f"{escape(brief(x.message))}</div></td></tr>"
         )
     spacer = '<tr><td style="height:8px;font-size:0;">&nbsp;</td></tr>'
@@ -275,16 +279,37 @@ def digest_html(kicker: str, title: str, accounts: Sequence[AccountView],
         '<div style="color:#5F6368;">Sin cuentas con movimientos.</div>')  # fmt: skip
     head = status(alerts)[2]
     return _page(_header(kicker, title) + _band(alerts) + cards + alert_rows(alerts)
-                 + _footer(FOOTER), f"{head} · {title}")  # fmt: skip
+                 + todo_card(alerts, ("urgente", "aviso")) + _footer(FOOTER),
+                 f"{head} · {title}")  # fmt: skip
+
+
+def kinds_by_severity(alerts: Sequence[AlertView], levels: Sequence[str] = ("urgente", "aviso",
+                      "info")) -> list[str]:  # fmt: skip
+    """Los tipos de alerta presentes, sin repetir, los más graves primero."""
+    ranked = sorted(enumerate(alerts), key=lambda t: (SEVERITY.get(t[1].level, 3), t[0]))
+    out: list[str] = []
+    for _, x in ranked:
+        if x.level in levels and x.kind not in out:
+            out.append(x.kind)
+    return out
+
+
+def todo_card(alerts: Sequence[AlertView], levels: Sequence[str] = ("urgente", "aviso",
+              "info")) -> str:  # fmt: skip
+    """«Qué hacer», un apartado por tipo de alerta (antes, un texto genérico igual para todas)."""
+    kinds = kinds_by_severity(alerts, levels)
+    if not kinds:
+        return ""
+    items = "".join(
+        f'<div style="margin-top:10px;"><div style="font-size:14px;font-weight:600;'
+        f'color:#202124;">{escape(guide(k).what)}</div><div style="font-size:14px;'
+        f'color:#202124;line-height:1.5;margin-top:2px;">{escape(guide(k).todo)}</div></div>'
+        for k in kinds
+    )
+    return _card(f'<div style="font-size:15px;font-weight:700;">Qué hacer</div>{items}')
 
 
 def urgent_html(alerts: Sequence[AlertView]) -> str:
-    todo = _card(
-        '<div style="font-size:15px;font-weight:700;">Qué hacer</div>'
-        '<div style="font-size:14px;color:#202124;margin-top:6px;line-height:1.5;">'
-        "Abre el panel de Dagster y el registro de alertas. Si el sistema ha congelado una "
-        "cuenta, no opera hasta que lo revises.</div>"
-    )
     return _page(_header("INVERSIÓN · AVISO URGENTE", "Hay que mirar algo") + _band(alerts)
-                 + alert_rows(alerts) + todo + _footer(FOOTER),
+                 + alert_rows(alerts) + todo_card(alerts) + _footer(FOOTER),
                  status(alerts)[2])  # fmt: skip
