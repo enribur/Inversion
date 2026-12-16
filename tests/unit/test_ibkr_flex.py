@@ -410,3 +410,15 @@ def test_an_unknown_cash_row_is_set_aside_and_the_fills_still_count() -> None:
     assert quiet == events and len(rest) == 1
     with pytest.raises(F.FlexUnsupported):
         F.to_events(st, "ibkr", IID, NOW)
+
+
+def test_the_archive_never_overwrites_an_earlier_version(tmp_path: Path) -> None:
+    """Tres versiones del mismo día, dos generadas a la misma hora: las tres se conservan
+    (antes la tercera pisaba a la segunda: revisión independiente 2026-12-16, 10)."""
+    arch = F.FlexArchive(tmp_path)
+    v = [statement_xml(DAY, cash={"EUR": float(c)}, generated="20270303;010000") for c in (1, 2)]
+    v.append(statement_xml(DAY, cash={"EUR": 3.0}, generated="20270303;020000"))
+    for x in v:
+        arch.save(x)
+    kept = sorted(p.read_bytes() for p in tmp_path.glob("*.xml"))
+    assert kept == sorted(v)

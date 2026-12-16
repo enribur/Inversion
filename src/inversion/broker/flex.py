@@ -420,7 +420,12 @@ class FlexArchive:
         path = self.root / f"{st.to_date.isoformat()}.xml"
         if path.exists() and path.read_bytes() != data:
             older = parse(path.read_bytes(), allowed_prefixes)
-            path.rename(path.with_name(f"{st.to_date}_{older.generated_at:%Y%m%dT%H%M%S}.xml"))
+            keep = path.with_name(f"{st.to_date}_{older.generated_at:%Y%m%dT%H%M%S}.xml")
+            n = 1
+            while keep.exists() and keep.read_bytes() != path.read_bytes():  # nunca se pisa una
+                keep = path.with_name(f"{keep.stem.split('~')[0]}~{n}.xml")  # versión guardada
+                n += 1
+            path.rename(keep)
         tmp = path.with_suffix(".part")
         tmp.write_bytes(data)
         tmp.chmod(0o600)

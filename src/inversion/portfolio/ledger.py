@@ -89,7 +89,11 @@ class Event:
         signs = {Kind.APORTACION: 1, Kind.COMPRA: -1, Kind.VENTA: 1, Kind.COMISION: -1,
                  Kind.IMPUESTO: -1}  # fmt: skip
         sign = signs.get(self.kind)
-        if sign is not None and self.cash_eur * sign < 0:
+        # En una venta manda el importe bruto (neto + gastos): una venta pequeña con comisión
+        # mayor que el importe deja el neto en negativo y es real (IBKR la apunta así; hallado
+        # con extractos aleatorios, 2026-12-16).
+        signed = self.cash_eur + self.fee_eur if self.kind == Kind.VENTA else self.cash_eur
+        if sign is not None and signed * sign < 0:
             raise ValueError(f"{self.ref}: {self.kind} con efecto en caja de signo erróneo")
         if self.kind == Kind.DIVIDENDO and self.domestic is None:
             raise ValueError(f"{self.ref}: dividendo sin indicar si es nacional")
