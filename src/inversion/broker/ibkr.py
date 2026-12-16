@@ -41,6 +41,7 @@ from inversion.runtime.submit import Ack, BrokerDown, BrokerSnapshot
 MARKET_TZ = ZoneInfo("Europe/Madrid")  # XETRA y Madrid: la fecha de la sesión
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 DEAD = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
+LIVE = frozenset({"ApiPending", "PendingSubmit", "PreSubmitted", "Submitted"})  # aún trabajando
 
 
 ROUTE = "SMART"  # preregistro 2.7e (titular, 2026-12-09): 3-3,75 € por orden frente a 4 € directa
@@ -267,7 +268,8 @@ class IbkrBroker:
         filled = float(getattr(t.orderStatus, "filled", 0) or 0)
         if t.orderStatus.status in DEAD and filled <= 0:
             return Ack("rechazada", str(t.order.permId or t.order.orderId), t.orderStatus.status)
-        return Ack("enviada", str(t.order.permId or t.order.orderId))
+        return Ack("enviada", str(t.order.permId or t.order.orderId), t.orderStatus.status,
+                   live=t.orderStatus.status in LIVE)  # fmt: skip
 
     def _build(self, order: Mapping[str, Any]) -> tuple[Any, Any, float] | Ack:
         """El contrato con su ruta y la orden de IBKR, o el rechazo de lo que el sistema no envía.

@@ -60,6 +60,8 @@ class FakeExchange:
     trades: list[str] = field(default_factory=list)
     txs: list[str] = field(default_factory=list)
     eod: dict[date, bytes] = field(default_factory=dict)
+    held: set[int] = field(default_factory=set)  # permId de órdenes que IBKR mantiene vivas
+    no_fill: set[date] = field(default_factory=set)  # días sin ejecuciones (mercado sin cruce)
     seq: int = 0
 
     def open(self, day: date, deposit: float = 0.0) -> None:
@@ -81,7 +83,7 @@ class FakeExchange:
         day = self.today
         assert day is not None
         for d, contract, order in self.placed:
-            if d != day or order.orderType != "LMT":
+            if d != day or order.orderType != "LMT" or day in self.no_fill:
                 continue
             con, qty, side = contract.conId, float(order.totalQuantity), order.action
             px = round(self.market.bars[con][day].close, 2)
@@ -152,11 +154,16 @@ class FakeIB:
         return NS(order=order, orderStatus=NS(status="PreSubmitted", filled=0), log=[])
 
     def trades(self) -> list[Any]:
+        """Órdenes vivas: las de hoy (una orden del día caduca al cierre, como en IBKR) y las que
+        el bróker retiene (`ex.held`, p. ej., un día con su bolsa cerrada)."""
         return [NS(order=o, orderStatus=NS(status="Submitted", filled=0))
-                for _, _, o in self.ex.placed]  # fmt: skip
+                for d, _, o in self.ex.placed
+                if d == self.ex.today or o.permId in self.ex.held]  # fmt: skip
 
     def reqCompletedOrders(self, apiOnly: bool) -> list[Any]:
-        return []
+        return [NS(order=o, orderStatus=NS(status="Cancelled", filled=0))
+                for d, _, o in self.ex.placed
+                if d != self.ex.today and o.permId not in self.ex.held]  # fmt: skip
 
     def sleep(self, secs: float) -> None:
         return None
@@ -457,3 +464,57 @@ def test_a_submit_that_cannot_reconcile_raises_an_urgent_alert(virtual: Any) -> 
     with db.connect() as conn:
         kinds = conn.execute(sa.select(alert.c.kind)).scalars().all()
     assert "envio_bloqueado" in kinds
+
+
+def _placed_on(ex: FakeExchange, day: date) -> list[str]:
+    return [o.orderRef.split("@")[0] for d, _, o in ex.placed if d == day]
+
+
+def test_an_order_the_broker_still_holds_is_not_sent_again(world: Any) -> None:
+    """Una orden del día que IBKR sigue teniendo viva al día siguiente (p. ej., retenida por una
+    bolsa cerrada) no se reenvía: se pregunta antes y se avisa. Antes se daba por caducada y se
+    mandaba otra: dos órdenes vivas (revisión independiente 2026-12-16, 1)."""
+    market, days, _ctx, arch = world
+    ref_ex = FakeExchange(market)
+    _run(_db(), ref_ex, days[:60], FlexArchive(arch.root.parent / "ref"))
+    k = next(i for i in range(2, 58) if _placed_on(ref_ex, days[i]))
+    again = set(_placed_on(ref_ex, days[k]))
+    def run(held: bool) -> tuple[FakeExchange, sa.Engine]:
+        db, ex = _db(), FakeExchange(market, no_fill={days[k]})  # el día k no se ejecuta nada
+        _run(db, ex, days[: k + 1], FlexArchive(arch.root.parent / f"h{held}"))
+        if held:  # IBKR las mantiene vivas pasado su día
+            ex.held |= {o.permId for d, _, o in ex.placed if d == days[k]}
+        _run(db, ex, days[k : k + 2], FlexArchive(arch.root.parent / f"h{held}"))
+        return ex, db
+
+    plain, _ = run(held=False)
+    assert again & set(_placed_on(plain, days[k + 1]))  # sin retener: se reenvían (caducaron)
+    ex, db = run(held=True)
+    assert not again & set(_placed_on(ex, days[k + 1]))
+    with db.connect() as conn:
+        assert "orden_viva" in conn.execute(sa.select(alert.c.kind)).scalars().all()
+
+
+def test_orders_wait_while_their_exchange_is_closed(
+        world: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """Con Xetra cerrada y Madrid abierta (24 y 31 de diciembre), las órdenes de Xetra no salen
+    ese día y salen en la sesión siguiente de su ventana."""
+    import inversion.runtime.submit as S
+    from inversion.calendar.exchanges import exchange_sessions as real
+
+    market, days, _ctx, arch = world
+    ref_ex = FakeExchange(market)
+    _run(_db(), ref_ex, days[:60], FlexArchive(arch.root.parent / "ref"))
+    xetra = {s for s, i in SYM.items() if market.info[i].exchange == "XETRA"}
+    k = next(i for i in range(2, 58)
+             if any(c.conId in {SYM[s] for s in xetra} for d, c, _ in ref_ex.placed
+                    if d == days[i]))  # fmt: skip
+    shut = days[k]
+    monkeypatch.setattr(S, "exchange_sessions", lambda ex, a, b: [
+        d for d in real(ex, a, b) if not (ex == "XETRA" and d == shut)])
+    db, ex = _db(), FakeExchange(market)
+    outs = _run(db, ex, days[: k + 2], arch)
+    placed_shut = [c.conId for d, c, _ in ex.placed if d == shut]
+    assert not {SYM[s] for s in xetra} & set(placed_shut)
+    assert any(isinstance(o, SubmitOutcome) and o.closed for o in outs)
+    assert any(c.conId in {SYM[s] for s in xetra} for d, c, _ in ex.placed if d == days[k + 1])

@@ -39,7 +39,12 @@ import sqlalchemy as sa
 
 from inversion.backtest.engine import decision_as_of
 from inversion.backtest.market import Market
-from inversion.calendar.exchanges import nth_session_after, sessions_between, sessions_since
+from inversion.calendar.exchanges import (
+    exchange_sessions,
+    nth_session_after,
+    sessions_between,
+    sessions_since,
+)
 from inversion.db.schema import order_submission, risk_decision
 from inversion.guard import killswitch as K
 from inversion.guard.verifier import Verdict, cost_of, load_rules, verify
@@ -57,6 +62,7 @@ class Ack:
     status: str  # enviada | rechazada
     broker_id: str | None = None
     detail: str = ""
+    live: bool | None = None  # `find`: la orden sigue viva en el bróker (None: no se sabe)
 
 
 @dataclass(frozen=True)
@@ -81,6 +87,7 @@ class SubmitOutcome:
     reasons: list[str] = field(default_factory=list)
     adjusted: dict[str, tuple[float, float]] = field(default_factory=dict)  # ref → (plan, enviada)
     deferred: list[str] = field(default_factory=list)  # compras que esperan a sus ventas (I2)
+    closed: list[str] = field(default_factory=list)  # su bolsa no abre hoy: esperan
 
 
 def run_verifier(payload: dict[str, Any], separate_process: bool = True) -> Verdict:
@@ -333,13 +340,34 @@ def submit_plan(
     for r in unknown:  # el bróker dice que no la tiene: se puede (re)enviar
         status.pop(r)
     # Una orden del día enviada en una sesión anterior y sin ejecutar ha caducado: se reenvía hoy
-    # con los mismos títulos y el límite sobre el último cierre.
+    # con los mismos títulos y el límite sobre el último cierre. Antes se pregunta al bróker: si
+    # la sigue teniendo viva (p. ej., la retuvo un día con su bolsa cerrada), reenviarla la
+    # duplicaría (revisión independiente 2026-12-16, 1).
     for o in orders:
         if status.get(o["ref"]) == "enviada":
             rec = _recorded(conn, account, o["ref"]) or {}
             if str(rec.get("good_till", day)) < str(day):
+                try:
+                    found = broker.find(str(rec.get("broker_ref", o["ref"])))
+                except BrokerDown as err:
+                    return block(f"bróker caído al consultar {o['ref']}: {err}; reintento en la "
+                                 "siguiente ventana", "urgente", "broker_caido")  # fmt: skip
+                if found is not None and found.live:
+                    K.raise_alert(conn, account, "aviso", "orden_viva", f"{o['ref']}: la orden "
+                                  f"del {rec.get('good_till')} sigue viva en el bróker; no se "
+                                  "reenvía", now)  # fmt: skip
+                    continue
                 status.pop(o["ref"])
                 o["qty"] = float(rec.get("qty", o["qty"]))
+    # Bolsa cerrada hoy (Xetra el 24 y el 31 de diciembre, con Madrid abierta): esas órdenes no
+    # salen hoy (IBKR podría retenerlas o ejecutarlas en otro mercado) y esperan a la sesión
+    # siguiente de su ventana.
+    iid_of = {s: ids[c] for c, s in system.instruments.items()}
+    shut = [o for o in orders if not exchange_sessions(market.info[iid_of[o["symbol"]]].exchange,
+                                                       day, day)]  # fmt: skip
+    if shut:
+        out.closed = [o["ref"] for o in shut]
+        orders = [o for o in orders if o not in shut]
     sent = [r for r, st in status.items() if st in ("enviada", "rechazada")]
     pending = [r for r in sent if status[r] == "enviada" and r not in filled]
     _size_to_limit(orders, status, sent, pending, conn, account, snap.cash, state, events,
