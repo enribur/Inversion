@@ -132,9 +132,10 @@ def backup(
     digest = _sha(dump)
     files = linked = 0
     for label, src in raw_dirs:
-        if src.is_dir():
-            f, ln = snapshot_dir(src, base / label, day)
-            files, linked = files + f, linked + ln
+        if not src.is_dir():  # antes se omitía en silencio y la copia salía «OK» sin esos datos
+            raise RuntimeError(f"copia incompleta: falta el directorio {label} ({src})")
+        f, ln = snapshot_dir(src, base / label, day)
+        files, linked = files + f, linked + ln
     manifest = {"day": day.isoformat(), "dump": dump.name, "sha256": digest, "counts": counts,
                 "raw_files": files}  # fmt: skip
     (base / "db" / f"{name}-{day.isoformat()}.json").write_text(json.dumps(manifest, indent=1))
@@ -157,6 +158,10 @@ def prune(base: Path, today: date) -> list[str]:
     removed: list[str] = []
     dumps = {date.fromisoformat(p.stem[-10:]): p for p in (base / "db").glob("*-????-??-??.dump")}
     keep = _keep(list(dumps), today)
+    for p in (base / "db").glob("*.dump.part"):  # restos de copias que fallaron a medias
+        if not p.name.endswith(f"{today.isoformat()}.dump.part"):
+            p.unlink()
+            removed.append(p.name)
     for d, p in dumps.items():
         if d not in keep:
             for q in (p, p.with_suffix(".json")):

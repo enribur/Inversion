@@ -339,3 +339,22 @@ def test_retention_keeps_14_daily_and_the_first_of_each_month_for_a_year(tmp_pat
     firsts = [d for d in left if d.day == 1]
     assert len(firsts) in (12, 13) and min(firsts) >= days[-1] - timedelta(days=31 * 12)
     assert len(left) <= 14 + 13
+
+
+def test_a_missing_data_directory_fails_the_backup_instead_of_an_empty_ok(tmp_path: Path) -> None:
+    """Sin el directorio de datos brutos (volumen no montado en el contenedor), la copia falla:
+    antes salía «OK» con 0 ficheros (segunda revisión independiente 2026-12-16, 7)."""
+    (tmp_path / B.MARKER).write_text("")
+    with pytest.raises(RuntimeError, match="falta el directorio raw"):
+        B.backup(_ledger_db(), URL, date(2027, 3, 2), [("raw", tmp_path / "no_existe")],
+                 tmp_path, _fake_pg([]))  # fmt: skip
+
+
+def test_leftovers_of_failed_dumps_are_pruned(tmp_path: Path) -> None:
+    (tmp_path / "db").mkdir()
+    old = tmp_path / "db" / "inversion-2027-03-01.dump.part"
+    today = tmp_path / "db" / "inversion-2027-03-05.dump.part"  # la de hoy puede estar en curso
+    old.write_text("x")
+    today.write_text("x")
+    B.prune(tmp_path, date(2027, 3, 5))
+    assert not old.exists() and today.exists()
