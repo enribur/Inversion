@@ -7,7 +7,6 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from datetime import datetime, time
-from functools import partial
 from typing import Any
 
 import pytest
@@ -43,7 +42,7 @@ def _cycle(db: sa.Engine, ex: FakeExchange, days: list[Any], arch: Any,
     for d in days:
         ex.open(d)
         if prev is not None:
-            fetch = partial(bytes, ex.eod[prev])
+            fetch = (lambda p: lambda _d: bytes(ex.eod[p]))(prev)
             outs.append(IB.morning(db, datetime.combine(d, time(7, 30), MAD), fetch=fetch,
                                    archive=arch))  # fmt: skip
             outs.append(IB.submit_window(db, datetime.combine(d, time(11, 0), MAD), client=ib,

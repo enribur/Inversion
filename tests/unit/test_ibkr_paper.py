@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace as NS
 from typing import Any
@@ -191,17 +190,22 @@ def virtual(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def _run(db: sa.Engine, ex: FakeExchange, days: list[date], arch: FlexArchive,
-         repeat: int = 1, deposits: bool = True) -> list[Any]:  # fmt: skip
+         repeat: int = 1, deposits: bool = True,
+         skip: frozenset[date] = frozenset()) -> list[Any]:  # fmt: skip
     ib, outs, prev = FakeIB(ex), list[Any](), None
+
+    def fetch(day: date) -> bytes:  # IBKR entrega el extracto de la fecha pedida
+        return bytes(ex.eod[day])
+
     for d in days:
         first = prev is None
         due = (100.0 if first else 250.0) if first_session_of_month(d, prev) else 0.0
         ex.open(d, due if deposits else 0.0)
-        if prev is not None:
-            statement = ex.eod[prev]
+        if prev is not None and d not in skip:  # `skip`: ni mañana ni envío ese día
+            assert prev in ex.eod
             for _ in range(repeat):
                 outs.append(IB.morning(db, datetime.combine(d, time(7, 30), MAD),
-                                       fetch=partial(bytes, statement), archive=arch))  # fmt: skip
+                                       fetch=fetch, archive=arch))  # fmt: skip
                 outs.append(IB.submit_window(db, datetime.combine(d, time(11, 0), MAD),
                                              client=ib, archive=arch))  # fmt: skip
         ex.close()
@@ -255,11 +259,11 @@ def test_a_late_statement_waits_and_only_the_last_try_alerts(world: Any) -> None
     ex.open(days[1])
     ex.close()
     now = datetime.combine(days[2], time(7, 30), MAD)
-    stale = IB.morning(db, now, fetch=lambda: ex.eod[days[0]], archive=arch)  # aún el de antes
+    stale = IB.morning(db, now, fetch=lambda _d: ex.eod[days[0]], archive=arch)  # aún el de antes
     assert isinstance(stale, IB.Waiting) and "no del" in stale.reason
     with db.connect() as conn:
         assert conn.execute(sa.select(sa.func.count()).select_from(alert)).scalar() == 0
-    IB.morning(db, now, fetch=lambda: ex.eod[days[0]], archive=arch, last_try=True)
+    IB.morning(db, now, fetch=lambda _d: ex.eod[days[0]], archive=arch, last_try=True)
     with db.connect() as conn:
         assert conn.execute(sa.select(alert.c.kind)).scalars().all() == ["flex"]
         assert conn.execute(sa.select(sa.func.count()).select_from(risk_decision)).scalar() == 0
@@ -283,7 +287,7 @@ def test_a_foreign_trade_in_the_statement_freezes_nothing_but_is_not_booked(worl
     ex.trades.append(trade("manual", 1, "BUY", 1, 10.0, 1.0, "20270104;113500", "X1"))
     ex.close()
     out = IB.morning(db, datetime.combine(days[1], time(7, 30), MAD),
-                     fetch=lambda: ex.eod[days[0]], archive=arch)  # fmt: skip
+                     fetch=lambda _d: ex.eod[days[0]], archive=arch)  # fmt: skip
     assert isinstance(out, IB.Waiting) and "revisión manual" in out.reason
     with db.connect() as conn:
         assert conn.execute(sa.select(sa.func.count()).select_from(portfolio_event)).scalar() == 0
@@ -325,7 +329,7 @@ def test_a_gap_beyond_the_tolerance_in_the_virtual_subaccount_freezes(virtual: A
     ex.open(days[40])
     ex.close()
     IB.morning(db, datetime.combine(days[41], time(7, 30), MAD),
-               fetch=partial(bytes, ex.eod[days[40]]), archive=arch)  # fmt: skip
+               fetch=lambda d: bytes(ex.eod[d]), archive=arch)  # fmt: skip
     out = IB.submit_window(db, datetime.combine(days[41], time(11, 0), MAD), client=FakeIB(ex),
                            archive=arch)  # fmt: skip
     assert isinstance(out, SubmitOutcome) and out.blocked == "reconciliación fallida"
@@ -339,8 +343,52 @@ def test_a_real_deposit_in_the_virtual_subaccount_is_not_booked(virtual: Any) ->
     ex.open(days[0], CUSHION)
     ex.close()
     out = IB.morning(db, datetime.combine(days[1], time(7, 30), MAD),
-                     fetch=lambda: ex.eod[days[0]], archive=arch)  # fmt: skip
+                     fetch=lambda _d: ex.eod[days[0]], archive=arch)  # fmt: skip
     assert isinstance(out, IB.Waiting) and "revisión manual" in out.reason
     with db.connect() as conn:
         assert conn.execute(sa.select(sa.func.count()).select_from(portfolio_event)).scalar() == 0
         assert conn.execute(sa.select(alert.c.kind)).scalars().all() == ["flex"]
+
+
+def test_a_missed_morning_is_caught_up_and_its_fills_reach_the_book(virtual: Any) -> None:
+    """Una mañana que no corre (o un extracto que IBKR entrega con otra fecha) justo después de
+    una sesión con ejecuciones: al día siguiente el extracto de esa sesión se pide por su fecha y
+    entra en el libro antes de decidir. Antes no se importaba nunca y la conciliación congelaba
+    (revisión independiente 2026-12-16, 2)."""
+    market, days, _ctx, arch = virtual
+    ref_db, ref_ex = _db(), FakeExchange(market, cash=CUSHION)
+    _run(ref_db, ref_ex, days, arch, deposits=False)
+    k = next(i for i in range(5, len(days) - 4) if parse(ref_ex.eod[days[i]]).fills)
+    arch2 = FlexArchive(arch.root.parent / "otra")
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    outs = _run(db, ex, days[: k + 4], arch2, deposits=False, skip=frozenset({days[k + 1]}))
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+        events = load(conn, IB.ACCOUNT, datetime.combine(days[k + 3], time(23, 0), MAD))
+    assert not frozen, (frozen, outs)
+    booked = {e.ref for e in events if e.valid_from == days[k]}
+    assert {f.order_ref for f in parse(ex.eod[days[k]]).fills} <= booked
+    sub = [o for o in outs if isinstance(o, SubmitOutcome)]
+    assert not [o for o in sub if o.blocked == "reconciliación fallida"]
+
+
+def test_the_statement_is_requested_for_the_exact_session() -> None:
+    """Con fecha, la petición a Flex lleva fd = td = esa sesión (sustituyen al «último día
+    hábil» de la consulta, que puede ser otro día)."""
+    seen: list[str] = []
+    xml = statement_xml(date(2027, 1, 18))
+
+    def http(url: str) -> bytes:
+        seen.append(url)
+        if "SendRequest" in url:
+            return (b"<FlexStatementResponse><Status>Success</Status>"
+                    b"<ReferenceCode>1</ReferenceCode><Url>https://ndcdyn.interactivebrokers.com/x/GetStatement</Url>"
+                    b"</FlexStatementResponse>")  # fmt: skip
+        return xml
+
+    from inversion.broker import flex as F
+
+    F.fetch("tok", "q", http=http, day=date(2027, 1, 18))
+    assert "fd=20270118" in seen[0] and "td=20270118" in seen[0]
+    assert "fd=" not in seen[1]

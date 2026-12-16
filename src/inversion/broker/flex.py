@@ -83,8 +83,14 @@ def _secure_xml(data: bytes) -> ET.Element:
 
 def fetch(token: str | None = None, query_id: str | None = None, http: Http = _http_get,
           sleep: Callable[[float], None] = time.sleep, wait_s: float = 300.0,
-          poll_s: float = 10.0, base_url: str = BASE_URL) -> bytes:  # fmt: skip
-    """Descarga el extracto de la consulta `query_id`. Los errores nunca incluyen el token."""
+          poll_s: float = 10.0, base_url: str = BASE_URL,
+          day: date | None = None) -> bytes:  # fmt: skip
+    """Descarga el extracto de la consulta `query_id`. Los errores nunca incluyen el token.
+
+    Con `day`, el de esa sesión exactamente (`fd` = `td`, que sustituyen al periodo de la
+    consulta): el «último día hábil» de IBKR puede no ser la sesión que espera el sistema (p. ej.,
+    un festivo de EE. UU. con Madrid abierta) y ese día no se recuperaría nunca (revisión
+    independiente 2026-12-16, 2)."""
     token = token if token is not None else os.environ.get("IBKR_FLEX_TOKEN", "")
     query_id = query_id if query_id is not None else os.environ.get("IBKR_FLEX_QUERY", "")
     if not token or not query_id:
@@ -96,7 +102,10 @@ def fetch(token: str | None = None, query_id: str | None = None, http: Http = _h
         except (urllib.error.URLError, TimeoutError, OSError) as err:
             raise FlexError(f"Flex sin respuesta: {type(err).__name__}") from None
 
-    q = urllib.parse.urlencode({"t": token, "q": query_id, "v": "3"})
+    params = {"t": token, "q": query_id, "v": "3"}
+    if day is not None:
+        params |= {"fd": f"{day:%Y%m%d}", "td": f"{day:%Y%m%d}"}
+    q = urllib.parse.urlencode(params)
     root = _secure_xml(get(f"{base_url}/SendRequest?{q}"))
     if root.findtext("Status") != "Success":
         raise FlexError(f"Flex rechazó la petición: código {root.findtext('ErrorCode')} "
@@ -396,6 +405,11 @@ class FlexArchive:
         if not path.is_file():
             raise FlexError(f"sin extracto Flex del {day}: la importación de la mañana no lo trajo")
         return parse(path.read_bytes(), allowed_prefixes)
+
+
+def fetch_day(day: date) -> bytes:
+    """El extracto Flex de la sesión `day` (con el token y la consulta de `.env`)."""
+    return fetch(day=day)
 
 
 def default_archive() -> FlexArchive:

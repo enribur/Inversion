@@ -416,7 +416,7 @@ def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, in
                                  f"calculado {sign * m:+} € (ejecución {f.exec_id})")  # fmt: skip
             if f.net_cash is not None and cents(f.net_cash) != sign * m - c:
                 raise ValueError(f"{ref}: neto de IBKR {f.net_cash:+.2f} € distinto del "
-                                 f"calculado {sign * m - c:+} € (ejecución {f.exec_id})")  # fmt: skip
+                                 f"calculado {sign * m - c:+} € ({f.exec_id})")  # fmt: skip
         gross = sum(money, Decimal(0))
         fee = sum(fees, Decimal(0))
         at = max(f.at for f in fs)

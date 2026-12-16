@@ -123,7 +123,7 @@ def _reconcile(conn: sa.Connection, now: datetime, day: date, ctx: Any, archive:
     return diffs, state.positions(), round(cash - state.cash, 2)
 
 
-def morning(engine: sa.Engine, now: datetime, fetch: Callable[[], bytes] = F.fetch,
+def morning(engine: sa.Engine, now: datetime, fetch: Callable[[date], bytes] = F.fetch_day,
             archive: F.FlexArchive | None = None, last_try: bool = False) -> str:  # fmt: skip
     """Importa el extracto de la sesión anterior al libro del simulacro; tras el paso 5, la
     conciliación final y el cierre."""

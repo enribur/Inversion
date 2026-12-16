@@ -28,14 +28,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import sqlalchemy as sa
 
 from inversion.broker import flex as F
 from inversion.broker.ibkr import IbkrBroker, connect, load_ibkr_config
-from inversion.calendar.exchanges import is_session, previous_session
+from inversion.calendar.exchanges import is_session, previous_session, sessions_between
 from inversion.db.schema import risk_decision
 from inversion.guard import killswitch as K
 from inversion.portfolio.ledger import Event, Kind, append, load
@@ -93,7 +93,7 @@ class Imported:
 
 
 def statement_of(engine: sa.Engine, now: datetime, account: str, day: Any, cfg: Any,
-                 fetch: Callable[[], bytes], archive: F.FlexArchive,
+                 fetch: Callable[[date], bytes], archive: F.FlexArchive,
                  last_try: bool) -> F.Statement | Waiting:  # fmt: skip
     """El extracto Flex de `day`, descargado y archivado; si aún no está, espera (y en el último
     intento de la mañana, alerta)."""
@@ -104,7 +104,7 @@ def statement_of(engine: sa.Engine, now: datetime, account: str, day: Any, cfg: 
         return Waiting(msg)
 
     try:
-        data = fetch()
+        data = fetch(day)
         st = F.parse(data, cfg.allowed_prefixes)
     except (BrokerDown, F.FlexUnsupported) as err:
         return alert(f"extracto Flex del {day}: {err}") if last_try else Waiting(str(err))
@@ -144,6 +144,47 @@ def flex_events(engine: sa.Engine, now: datetime, account: str, day: Any, st: F.
     return events
 
 
+CATCH_UP_PER_RUN = 3  # IBKR admite 10 peticiones Flex por minuto y cada extracto lleva 2 o más
+
+
+def catch_up(engine: sa.Engine, now: datetime, account: str, day: date, cfg: Any,
+             fetch: Callable[[date], bytes], archive: F.FlexArchive,
+             last_try: bool) -> Waiting | None:  # fmt: skip
+    """Sesiones entre la última decidida y `day` sin decidir (una mañana que no corrió, un
+    extracto que llegó tarde): su extracto se descarga por fecha (o se toma del archivo) y su
+    actividad entra en el libro antes de decidir `day`, en orden. Sin ellas, sus ejecuciones no
+    entraban nunca y la conciliación congelaba (revisión independiente 2026-12-16, 2). La
+    decisión de esos días no se rehace: lo pasado no se decide con lo sabido después."""
+    with engine.connect() as conn:
+        last = conn.execute(sa.select(sa.func.max(risk_decision.c.day)).where(
+            risk_decision.c.account == account)).scalar()  # fmt: skip
+    if last is None or previous_session(day) <= last:
+        return None
+    missing = [d for d in sessions_between(last, previous_session(day)) if d > last]
+    for d in missing[:CATCH_UP_PER_RUN]:
+        try:
+            st: F.Statement | Waiting = archive.load(d, cfg.allowed_prefixes)
+        except F.FlexError:
+            st = statement_of(engine, now, account, d, cfg, fetch, archive, last_try)
+        if isinstance(st, Waiting):
+            return Waiting(f"recuperando el {d}: {st.reason}")
+        _system, ctx = build_context(engine, now.astimezone(UTC).date(), now)
+        events = flex_events(engine, now, account, d, st, ctx, cfg)
+        if isinstance(events, Waiting):
+            return events
+        with engine.begin() as conn:
+            try:
+                append(conn, events, ctx.tax_cfg)
+            except ValueError as err:
+                K.freeze(conn, account, f"importación Flex del {d} (recuperada) rechazada: {err}",
+                         now)  # fmt: skip
+                return Waiting(f"importación del {d} rechazada: {err}")
+    if len(missing) > CATCH_UP_PER_RUN:
+        return Waiting(f"recuperados {CATCH_UP_PER_RUN} de {len(missing)} días sin importar; "
+                       "sigue en el próximo intento")  # fmt: skip
+    return None
+
+
 LOCK_KEY = 25_000_001  # bloqueo consultivo de PostgreSQL de la cuenta paper de IBKR
 
 
@@ -167,7 +208,8 @@ def exclusive(engine: sa.Engine) -> Iterator[bool]:
 
 
 def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
-            fetch: Callable[[], bytes] = F.fetch, archive: F.FlexArchive | None = None,
+            fetch: Callable[[date], bytes] = F.fetch_day,
+            archive: F.FlexArchive | None = None,
             last_try: bool = False) -> Any:  # fmt: skip
     with exclusive(engine) as mine:
         if not mine:
@@ -175,7 +217,7 @@ def morning(engine: sa.Engine, now: datetime, account: str = ACCOUNT,
         return _morning(engine, now, account, fetch, archive, last_try)
 
 
-def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[], bytes],
+def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[date], bytes],
              archive: F.FlexArchive | None, last_try: bool) -> Any:  # fmt: skip
     today = now.astimezone(UTC).date()
     if not is_session(today):
@@ -195,6 +237,9 @@ def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[],
             risk_decision.c.account == account, risk_decision.c.day == day)).scalar()  # fmt: skip
     if done:
         return Waiting(f"{day}: extracto ya importado y día decidido")
+    behind = catch_up(engine, now, account, day, cfg, fetch, archive, last_try)
+    if behind is not None:
+        return behind
     st = statement_of(engine, now, account, day, cfg, fetch, archive, last_try)
     if isinstance(st, Waiting):
         return st
