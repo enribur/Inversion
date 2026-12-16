@@ -358,3 +358,21 @@ def test_leftovers_of_failed_dumps_are_pruned(tmp_path: Path) -> None:
     today.write_text("x")
     B.prune(tmp_path, date(2027, 3, 5))
     assert not old.exists() and today.exists()
+
+
+def test_the_daily_digest_picks_up_alerts_after_the_previous_one() -> None:
+    """Las alertas de después del resumen de las 21:00, las del fin de semana o las de un día en
+    que el correo falló salen en el siguiente resumen (antes no salían en ninguno)."""
+    db = _db()
+    m = FakeMailer()
+    fri = datetime(2027, 3, 5, 20, 0, tzinfo=UTC)  # viernes, 21:00 en Madrid
+    assert N.daily_digest(db, m, date(2027, 3, 5), fri)
+    _alert(db, "aviso", "tarde del viernes", fri + timedelta(hours=2))
+    _alert(db, "aviso", "domingo", fri + timedelta(days=2))
+    mon = fri + timedelta(days=3)
+    assert N.daily_digest(db, m, date(2027, 3, 8), mon)
+    body = m.sent[-1][1]
+    assert "tarde del viernes" in body and "domingo" in body and "Alertas (2)" in body
+    _alert(db, "aviso", "martes", mon + timedelta(hours=1))
+    assert N.daily_digest(db, m, date(2027, 3, 9), mon + timedelta(days=1))
+    assert "domingo" not in m.sent[-1][1] and "martes" in m.sent[-1][1]  # sin repetir

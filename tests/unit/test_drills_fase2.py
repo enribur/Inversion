@@ -524,3 +524,18 @@ def test_rejections_already_reviewed_at_a_thaw_do_not_freeze_again(s: Setup) -> 
                 account=A, order_ref=f"n{n}", day=s.today, status="rechazada",
                 recorded_at=t0 + timedelta(hours=2)))  # fmt: skip
         assert K.rejections(conn, A, since, CFG)
+
+
+def test_the_configured_price_age_reaches_the_context(tmp_path: Any) -> None:
+    """`datos.antiguedad_maxima_sesiones` de config/operacion.yaml se lee (antes se ignoraba y
+    regía siempre 0); un valor no entero o negativo no arranca."""
+    import shutil
+
+    shutil.copy(config_dir() / "operacion.yaml", tmp_path / "operacion.yaml")
+    assert K.load_guard_config(tmp_path).max_age_sessions == 0
+    for bad in ("-1", "1.5", "true"):
+        text = (config_dir() / "operacion.yaml").read_text("utf-8")
+        (tmp_path / "operacion.yaml").write_text(
+            text.replace("antiguedad_maxima_sesiones: 0", f"antiguedad_maxima_sesiones: {bad}"))
+        with pytest.raises(ValueError, match="antiguedad"):
+            K.load_guard_config(tmp_path)

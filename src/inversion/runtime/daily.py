@@ -235,7 +235,8 @@ def run_day(
             for c in ctx.ids:
                 if any(b.startswith(f"{c}:") for b in bad):
                     dates.pop(c, None)
-            K.raise_alert(conn, account, "urgente", "datos_corruptos", "; ".join(bad), now)
+            K.raise_alert(conn, account, "urgente", "datos_corruptos", "; ".join(bad),
+                          clock or now)  # hora real: con la de decisión no salía en el resumen
     # Calendario publicado de cada bolsa, con las sesiones futuras conocidas (así un festivo local
     # no parece un calendario desactualizado). No sale de los días con precio: en el backtest
     # incluirían barras futuras y un hueco de datos pasaría por festivo (auditoría 2026-12-08, D2).
@@ -281,6 +282,6 @@ def run_day(
     if ctx.guard is not None:
         loss = _daily_loss(events, ctx, day, ctx.guard)
         if loss and not K.frozen(conn, account):
-            K.freeze(conn, account, loss, now, K.RISK)
+            K.freeze(conn, account, loss, clock or now, K.RISK)
         K.heartbeat(conn, account, clock or now)
     return DayOutcome(day, dd, decision, plan)

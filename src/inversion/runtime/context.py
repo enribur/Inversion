@@ -39,5 +39,7 @@ def build_context(engine: sa.Engine, today: date, now: datetime | None = None,
     months = pd.period_range(pd.Period(today, "M") - months_back, pd.Period(today, "M"), freq="M")
     tables = {f"{y:04d}-{m:02d}": s for (y, m), s in
               monthly_tables(rets, list(system.steps), system.horizon, months).items()}  # fmt: skip
-    ctx = Context(market, reader, ids, load_costs(), load_tax(), tables, guard=load_guard_config())
+    guard = load_guard_config()
+    ctx = Context(market, reader, ids, load_costs(), load_tax(), tables, guard=guard,
+                  max_age_sessions=guard.max_age_sessions)  # fmt: skip
     return system, ctx

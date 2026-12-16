@@ -232,11 +232,29 @@ def _digest(engine: sa.Engine, mailer: Mailer, key: str, title: str, kicker: str
     return True
 
 
+GAP_MAX = timedelta(days=7)
+
+
+def _since_last_daily(engine: sa.Engine, day: date) -> datetime:
+    """Desde el último resumen diario enviado (antes, solo el día natural: las alertas de 21:00 a
+    24:00, las del fin de semana y las de un día sin correo no salían en ningún resumen). Sin
+    resumen previo, o si es de hace más de una semana, desde el comienzo del día."""
+    floor = datetime.combine(day, time(0), MAD)
+    with engine.connect() as conn:
+        last = conn.execute(sa.select(sa.func.max(notification.c.at))
+                            .where(notification.c.key.like("diario:%"))).scalar()  # fmt: skip
+    if last is None:
+        return floor
+    last = _aware(last)
+    return last if floor - GAP_MAX <= last < floor + timedelta(days=1) else floor
+
+
 def daily_digest(engine: sa.Engine, mailer: Mailer, day: date, now: datetime) -> bool:
-    start = datetime.combine(day, time(0), MAD)
+    start = _since_last_daily(engine, day)
+    end = max(now, datetime.combine(day, time(0), MAD) + timedelta(days=1))
     return _digest(engine, mailer, f"diario:{day}", f"Resumen del {day:%d-%m-%Y}",
                    "INVERSIÓN · RESUMEN DIARIO", H.long_date(day, year=False).capitalize(),
-                   start, start + timedelta(days=1), now, "hoy")  # fmt: skip
+                   start, end, now, "hoy")  # fmt: skip
 
 
 def monthly_digest(engine: sa.Engine, mailer: Mailer, month: date, now: datetime) -> bool:

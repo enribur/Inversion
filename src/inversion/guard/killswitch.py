@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -47,6 +48,7 @@ class GuardConfig:
     jump: float
     limit_price: float
     retry_sessions: int
+    max_age_sessions: int = 0  # datos.antiguedad_maxima_sesiones: antigüedad admitida del precio
 
 
 def load_guard_config(directory: Path | None = None) -> GuardConfig:
@@ -60,7 +62,17 @@ def load_guard_config(directory: Path | None = None) -> GuardConfig:
         qty_tol=float(k["conciliacion"]["titulos"]), cash_tol=float(k["conciliacion"]["caja_eur"]),
         jump=float(v["salto_maximo_cierre"]), limit_price=float(v["limite_precio"]),
         retry_sessions=int(k["ventana_reintento_sesiones"]),
+        max_age_sessions=_max_age(doc),
     )  # fmt: skip
+
+
+def _max_age(doc: dict[str, Any]) -> int:
+    """`datos.antiguedad_maxima_sesiones` (antes no se leía: el código usaba siempre 0; segunda
+    revisión independiente 2026-12-16, 8). Entero ≥ 0; un valor ilegible no arranca."""
+    v = (doc.get("datos") or {}).get("antiguedad_maxima_sesiones", 0)
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise ValueError(f"datos.antiguedad_maxima_sesiones: entero ≥ 0, no {v!r}")
+    return v
 
 
 # --- Registro -----------------------------------------------------------------------------------
