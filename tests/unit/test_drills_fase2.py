@@ -162,6 +162,8 @@ def test_drill_datos_desactualizados(s: Setup) -> None:
     with s.db.begin() as conn:
         out = run_day(conn, A, SYS, ctx, day)
     assert out.decision.abstain and out.plan is None
+    # y se avisa (antes la abstención quedaba solo en la tabla: segunda revisión 2026-12-16, 2)
+    assert [a["kind"] for a in s.rows(alert)] == ["abstencion"]
 
 
 def test_drill_datos_corruptos(s: Setup) -> None:
@@ -500,3 +502,25 @@ def test_without_the_flex_statement_nothing_is_sent_to_ibkr(s: Setup) -> None:
     ib, s.broker = _ibkr(s, flex=False)
     out = s.submit()
     assert out.blocked and not out.sent and not ib.placed, out
+
+
+def test_rejections_already_reviewed_at_a_thaw_do_not_freeze_again(s: Setup) -> None:
+    """El titular descongela tras revisar los rechazos: esos no vuelven a congelar en el envío
+    siguiente (antes se contaban 20 sesiones y la cuenta se recongelaba a diario); los nuevos,
+    sí (segunda revisión independiente 2026-12-16, 1)."""
+    t0 = decision_as_of(s.today)
+    since = s.days[0]
+    with s.db.begin() as conn:
+        for n in range(CFG.max_rejections):
+            conn.execute(order_submission.insert().values(
+                account=A, order_ref=f"r{n}", day=s.today, status="rechazada",
+                recorded_at=t0))  # fmt: skip
+        assert K.rejections(conn, A, since, CFG)
+        K.freeze(conn, A, "tasa de rechazos", t0)
+        K.unfreeze(conn, A, "titular", "revisados", t0 + timedelta(hours=1))
+        assert K.rejections(conn, A, since, CFG) is None
+        for n in range(CFG.max_rejections):
+            conn.execute(order_submission.insert().values(
+                account=A, order_ref=f"n{n}", day=s.today, status="rechazada",
+                recorded_at=t0 + timedelta(hours=2)))  # fmt: skip
+        assert K.rejections(conn, A, since, CFG)

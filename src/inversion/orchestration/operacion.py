@@ -19,6 +19,7 @@ avisa a la señal de vida externa con `/fail`.
 
 import os
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import dagster as dg
 
@@ -179,11 +180,21 @@ def build_schedules(jobs: list[dg.JobDefinition]) -> list[dg.ScheduleDefinition]
 def fallo_de_trabajo(context: dg.RunFailureSensorContext) -> None:
     """Un trabajo falló: alerta urgente (sale por email) y `/fail` a la señal de vida externa (por
     si el fallo es el propio correo)."""
-    from inversion.orchestration.definitions import _engine as eng
-
     run = context.dagster_run
     msg = f"falló el trabajo {run.job_name} (ejecución {run.run_id[:8]}): " + (
         context.failure_event.message or "sin detalle")[:500]  # fmt: skip
-    with eng("INVERSION_DATABASE_URL").begin() as conn:
-        K.raise_alert(conn, "sistema", "urgente", "dagster", msg, datetime.now(UTC))
-    context.log.info(f"señal de vida (fallo): {H.ping('fail')}")
+    report_failure(msg, context.log)
+
+
+def report_failure(msg: str, log: Any) -> None:
+    """Primero la señal externa (`/fail`): si el fallo es la propia base de datos, la alerta no
+    se puede escribir y la señal tiene que salir igual (segunda revisión independiente
+    2026-12-16, 4); después, la alerta urgente (sale por email)."""
+    from inversion.orchestration.definitions import _engine as eng
+
+    log.info(f"señal de vida (fallo): {H.ping('fail')}")
+    try:
+        with eng("INVERSION_DATABASE_URL").begin() as conn:
+            K.raise_alert(conn, "sistema", "urgente", "dagster", msg, datetime.now(UTC))
+    except Exception as err:
+        log.error(f"alerta sin escribir en la base ({type(err).__name__}): {msg}")

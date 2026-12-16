@@ -33,6 +33,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any, Protocol
 
 import sqlalchemy as sa
@@ -114,10 +115,14 @@ def _status(conn: sa.Connection, account: str) -> dict[str, str]:
 
 def _record(conn: sa.Connection, account: str, ref: str, day: date, status: str,
             detail: str = "", broker_id: str | None = None,
-            order: Mapping[str, Any] | None = None) -> None:  # fmt: skip
+            order: Mapping[str, Any] | None = None,
+            at: datetime | None = None) -> None:  # fmt: skip
+    """`at`: el reloj del envío (el mismo que el de las congelaciones; si no, la hora de la
+    base)."""
+    values: dict[str, Any] = {"recorded_at": at} if at is not None else {}
     conn.execute(order_submission.insert().values(
         account=account, order_ref=ref, day=day, status=status, detail=detail, broker_id=broker_id,
-        order=dict(order) if order is not None else None))  # fmt: skip
+        order=dict(order) if order is not None else None, **values))  # fmt: skip
 
 
 def _recorded(conn: sa.Connection, account: str, ref: str) -> dict[str, Any] | None:
@@ -224,6 +229,7 @@ def submit_plan(
     """`durable`: hace duradero lo registrado hasta ese momento (en producción, `conn.commit` con
     una conexión sin `begin()` exterior); en la simulación del gemelo, una función vacía."""
     out = SubmitOutcome(day)
+    _rec = partial(_record, at=now)
 
     def block(why: str, level: str = "aviso", kind: str = "sin_envio") -> SubmitOutcome:
         out.blocked = why
@@ -312,7 +318,7 @@ def submit_plan(
         held_back = [o for o in orders if o["side"] > 0 and o["symbol"] not in liquid]
         for o in held_back:
             if status.get(o["ref"]) is None:
-                _record(conn, account, o["ref"], day, "vetada", f"congelado sin riesgo nuevo: "
+                _rec(conn, account, o["ref"], day, "vetada", f"congelado sin riesgo nuevo: "
                         f"{fz[1]}", None, o)  # fmt: skip
         orders = [o for o in orders if o not in held_back]
         K.raise_alert(conn, account, "urgente", "congelado_riesgo",
@@ -332,7 +338,7 @@ def submit_plan(
                 return block(f"bróker caído al consultar {o['ref']}: {err}; reintento en la "
                              "siguiente ventana", "urgente", "broker_caido")  # fmt: skip
             if found is not None:
-                _record(conn, account, o["ref"], day, found.status, "recuperada del bróker tras "
+                _rec(conn, account, o["ref"], day, found.status, "recuperada del bróker tras "
                         "un envío incierto", found.broker_id, rec or o)  # fmt: skip
                 status[o["ref"]] = found.status
     durable()
@@ -405,14 +411,14 @@ def submit_plan(
     if not verdict.ok:
         for o in orders:
             if o["ref"] not in sent:
-                _record(conn, account, o["ref"], day, "vetada", "; ".join(verdict.reasons), None, o)
+                _rec(conn, account, o["ref"], day, "vetada", "; ".join(verdict.reasons), None, o)
         out.reasons = verdict.reasons
         return block("el verificador rechaza el lote: " + "; ".join(verdict.reasons), "urgente",
                      "verificador")  # fmt: skip
     by_ref = {o["ref"]: o for o in orders}
     for ref in verdict.send:
         o = by_ref[ref]
-        _record(conn, account, ref, day, "enviando", "", None, o)
+        _rec(conn, account, ref, day, "enviando", "", None, o)
         durable()  # antes de llamar al bróker: un fallo a partir de aquí no borra el intento
         try:
             ack = broker.submit(o)
@@ -424,7 +430,7 @@ def submit_plan(
             K.raise_alert(conn, account, "urgente", "broker_caido", out.blocked, now)
             durable()
             return out
-        _record(conn, account, ref, day, ack.status, ack.detail, ack.broker_id, o)
+        _rec(conn, account, ref, day, ack.status, ack.detail, ack.broker_id, o)
         durable()
         if ack.status == "enviada":
             out.sent.append(ref)

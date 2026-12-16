@@ -244,6 +244,13 @@ def run_day(
                 for c, i in ctx.ids.items()}  # fmt: skip
     decision = risk.decide(day, dd, ctx.s_tables.get(month), dates, sessions)
     save(conn, account, decision)
+    if ctx.guard is not None and (decision.abstain or decision.vetoes):  # no en el backtest
+        # El Risk Engine se abstiene o veta: sin plan nuevo, así que el resumen no lo mostraba y
+        # nadie se enteraba (segunda revisión independiente 2026-12-16, 2). Una vez al día.
+        what = decision.abstain or "; ".join(decision.vetoes)
+        K.raise_alert_once(conn, account, "aviso", "abstencion" if decision.abstain else "veto",
+                           f"{day}: el Risk Engine {'se abstiene' if decision.abstain else 'veta'}"
+                           f": {what}", clock or now)  # fmt: skip
     plan = None
     ps = plan_state(conn, account)
     base_month = (ps.month or "").split("+")[0] or None

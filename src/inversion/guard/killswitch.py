@@ -201,9 +201,18 @@ def daily_loss(day_return: float, weights: Mapping[str, float], returns: pd.Data
 
 
 def rejections(conn: sa.Connection, account: str, since: date, cfg: GuardConfig) -> str | None:
-    n = conn.execute(sa.select(sa.func.count()).where(
+    """Rechazos del bróker en la ventana, solo los posteriores al último `descongelar`: los que
+    ya revisó el titular al descongelar no vuelven a congelar la cuenta en cada envío (segunda
+    revisión independiente 2026-12-16, 1)."""
+    thawed = conn.execute(sa.select(sa.func.max(guard_event.c.at)).where(
+        guard_event.c.account == account,
+        guard_event.c.kind == "descongelar")).scalar()  # fmt: skip
+    q = sa.select(sa.func.count()).where(
         order_submission.c.account == account, order_submission.c.status == "rechazada",
-        order_submission.c.day >= since)).scalar() or 0  # fmt: skip
+        order_submission.c.day >= since)  # fmt: skip
+    if thawed is not None:
+        q = q.where(order_submission.c.recorded_at > thawed)
+    n = conn.execute(q).scalar() or 0
     if n >= cfg.max_rejections:
         return f"tasa de rechazos: {n} órdenes rechazadas por el bróker desde el {since}"
     return None

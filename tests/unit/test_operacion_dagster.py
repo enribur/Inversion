@@ -57,3 +57,24 @@ def test_the_ibkr_morning_alerts_only_on_its_last_try() -> None:
     by = {s.name: s.cron_schedule for s in OP.build_schedules(OP.build_jobs())}
     assert by["ibkr_manana_horario"] == "*/30 7-10 * * 1-5"  # último intento: 10:30
     assert by["ibkr_envio_horario"] == "0 11 * * 1-5"
+
+
+def test_a_failure_pings_outside_even_when_the_database_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con PostgreSQL caído la alerta no se puede escribir: la señal externa `/fail` sale antes y
+    sale igual (segunda revisión independiente 2026-12-16, 4)."""
+    import inversion.orchestration.definitions as D
+
+    calls: list[str] = []
+    monkeypatch.setattr(OP.H, "ping", lambda status="ok": calls.append(f"ping:{status}") or "x")
+
+    def down(_url: str) -> Any:
+        raise ConnectionError("base de datos caída")
+
+    monkeypatch.setattr(D, "_engine", down)
+    logged: list[str] = []
+    log = type("L", (), {"info": lambda self, m: logged.append(m),
+                         "error": lambda self, m: logged.append("E:" + m)})()  # fmt: skip
+    OP.report_failure("falló x", log)
+    assert calls == ["ping:fail"] and any(m.startswith("E:") for m in logged)
