@@ -10,6 +10,7 @@ from __future__ import annotations
 import stat
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -29,9 +30,22 @@ NOW = datetime(2027, 3, 3, 7, 30, tzinfo=UTC)
 
 def trade(ref: str, con: int, side: str, qty: float, price: float, fee: float, when: str,
           exec_id: str, isin: str = "", ccy: str = "EUR", level: str = "EXECUTION",
-          cat: str = "STK", proceeds: float | None = None) -> str:  # fmt: skip
+          cat: str = "STK", proceeds: float | str | None = "ibkr",
+          net_cash: float | str | None = "ibkr", taxes: float = 0.0) -> str:  # fmt: skip
+    """Una ejecución como la escribe IBKR: por defecto con `proceeds` y `netCash` calculados
+    como él (cada ejecución al céntimo, el medio hacia arriba; comisión en negativo); None los
+    omite y un número los fuerza (para probar un extracto que no cuadra)."""
     q = qty if side == "BUY" else -qty
+    sgn = Decimal(-1) if side == "BUY" else Decimal(1)
+    gross = sgn * (Decimal(repr(float(qty))) * Decimal(repr(float(price)))).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP)  # fmt: skip
+    if proceeds == "ibkr":
+        proceeds = float(gross)
+    if net_cash == "ibkr":
+        net_cash = float(gross - Decimal(repr(float(fee))) + Decimal(repr(float(taxes))))
     money = "" if proceeds is None else f'proceeds="{proceeds}" '
+    money += "" if net_cash is None else f'netCash="{net_cash}" '
+    money += f'taxes="{taxes}" '
     return (
         f'<Trade accountId="{ACCT}" currency="{ccy}" assetCategory="{cat}" symbol="S{con}" '
         f'conid="{con}" isin="{isin or f"IE{con:010d}"}" tradeDate="{when[:8]}" '
@@ -343,4 +357,37 @@ def test_a_fill_whose_amount_differs_from_ibkr_is_not_recorded() -> None:
         [trade("o1@2027-03-02", 101, "BUY", 1, 133.515, 4.0, "20270302;113500", "E1",
                proceeds=-133.51)])  # fmt: skip
     with pytest.raises(ValueError, match="distinto del calculado"):
+        F.to_events(F.parse(xml), "ibkr", IID, NOW)
+
+
+def test_the_fee_is_rounded_per_fill_like_the_amount() -> None:
+    """Dos parciales con 1,235 y 1,765 € de comisión: IBKR carga cada una al céntimo (1,24 +
+    1,77 = 3,01); sumarlas antes de redondear daba 3,00 (revisión independiente 2026-12-16, 6)."""
+    xml = statement_xml(
+        DAY, {101: 2}, {"EUR": 0.0},
+        [trade("o1@2027-03-02", 101, "BUY", 1, 100.0, 1.235, "20270302;113500", "E1",
+               net_cash=-101.24),
+         trade("o1@2027-03-02", 101, "BUY", 1, 100.0, 1.765, "20270302;113501", "E2",
+               net_cash=-101.77)])  # fmt: skip
+    [buy] = F.to_events(F.parse(xml), "ibkr", IID, NOW)
+    assert (buy.cash_eur, buy.fee_eur) == (-203.01, 3.01)
+
+
+@pytest.mark.parametrize(
+    ("kw", "match"),
+    [({"fee": -1.0}, "comisión positiva"),  # ibCommission="1": devolución, no un gasto
+     ({"taxes": -0.2}, "impuesto por operación"),
+     ({"proceeds": 133.52}, "distinto del calculado"),  # compra con importe positivo: signo
+     ({"net_cash": -137.51}, "neto de IBKR")],
+)  # fmt: skip
+def test_a_fill_that_does_not_add_up_with_ibkr_is_never_recorded(kw: dict, match: str) -> None:
+    """El extracto manda: comisión devuelta, impuesto por operación, signo del importe o neto que
+    no cuadran → no se apunta nada de ese extracto y se revisa a mano (antes la comisión se
+    apuntaba en valor absoluto y el signo del importe no se miraba)."""
+    args = {"fee": 4.0, **kw}
+    xml = statement_xml(
+        DAY, {101: 1}, {"EUR": 0.0},
+        [trade("o1@2027-03-02", 101, "BUY", 1, 133.515, exec_id="E1", when="20270302;113500",
+               **args)])  # fmt: skip
+    with pytest.raises(ValueError, match=match):
         F.to_events(F.parse(xml), "ibkr", IID, NOW)

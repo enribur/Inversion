@@ -235,18 +235,27 @@ def parse(data: bytes, allowed_prefixes: Iterable[str] = ("DU",)) -> Statement:
         if t.get("assetCategory") != "STK" or t.get("buySell") not in ("BUY", "SELL"):
             raise FlexUnsupported(f"operación {t.get('ibExecID')}: {t.get('assetCategory')} "
                                   f"{t.get('buySell')} no admitida")  # fmt: skip
-        fills.append(Fill(exec_id=t.get("ibExecID", ""), order_ref=t.get("orderReference", ""),
+        exec_id = t.get("ibExecID", "")
+        fee = _num(t.get("ibCommission") or "0", "ibCommission")
+        if fee > 0:  # IBKR da el cargo en negativo: en positivo es una devolución, no un gasto
+            raise FlexUnsupported(f"operación {exec_id}: comisión positiva ({fee}), ¿devolución?")
+        if t.get("taxes") not in (None, "") and _num(t.get("taxes"), "taxes") != 0:
+            # El 0,2 % de las compras de españolas: el libro aún no lo separa (bloque español)
+            raise FlexUnsupported(f"operación {exec_id}: impuesto por operación no contemplado")
+        fills.append(Fill(exec_id=exec_id, order_ref=t.get("orderReference", ""),
                           con_id=int(t.get("conid", 0)),
                           side=1 if t.get("buySell") == "BUY" else -1,
                           shares=abs(_num(t.get("quantity"), "quantity")),
                           price=_num(t.get("tradePrice"), "tradePrice"),
-                          commission=abs(_num(t.get("ibCommission"), "ibCommission")),
+                          commission=-fee + 0.0,
                           currency=t.get("currency", ""),
                           commission_currency=t.get("ibCommissionCurrency", ""),
                           at=_datetime(t.get("dateTime"), "dateTime"),
                           isin=t.get("isin", ""),
                           proceeds=(_num(t.get("proceeds"), "proceeds")
-                                    if t.get("proceeds") not in (None, "") else None)))  # fmt: skip
+                                    if t.get("proceeds") not in (None, "") else None),
+                          net_cash=(_num(t.get("netCash"), "netCash")
+                                    if t.get("netCash") not in (None, "") else None)))  # fmt: skip
 
     txs = []
     for x in _section(st, "CashTransactions"):

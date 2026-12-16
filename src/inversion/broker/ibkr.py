@@ -358,6 +358,7 @@ class Fill:
     at: datetime
     isin: str = ""
     proceeds: float | None = None  # importe de IBKR (Flex `proceeds`, con signo): se contrasta
+    net_cash: float | None = None  # Flex `netCash` (importe + comisión + impuestos, con signo)
 
 
 CENT = Decimal("0.01")
@@ -401,17 +402,25 @@ def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, in
                for f in fs):  # fmt: skip
             raise ValueError(f"{ref}: ejecución o comisión fuera de {currency}")
         qty = sum(f.shares for f in fs)
+        buy = sides.pop() > 0
+        sign = Decimal(-1) if buy else Decimal(1)  # efecto en caja: la compra la resta
         money = [fill_money(f) for f in fs]
-        for f, m in zip(fs, money, strict=True):  # el extracto manda: si no cuadra, no se apunta
-            if f.proceeds is not None and cents(abs(f.proceeds)) != m:
-                raise ValueError(f"{ref}: importe de IBKR {abs(f.proceeds):.2f} € distinto del "
-                                 f"calculado {m} € (ejecución {f.exec_id})")  # fmt: skip
+        # Comisión al céntimo POR EJECUCIÓN, como el importe (antes se sumaba y se redondeaba
+        # después: con parciales podía faltar un céntimo por ejecución); en positivo = cargo.
+        fees = [cents(f.commission) for f in fs]
+        for f, m, c in zip(fs, money, fees, strict=True):  # el extracto manda: si no cuadra,
+            if c < 0:  # no se apunta (revisión independiente 2026-12-16, 6 y 7)
+                raise ValueError(f"{ref}: comisión negativa (¿devolución?) en {f.exec_id}")
+            if f.proceeds is not None and cents(f.proceeds) != sign * m:
+                raise ValueError(f"{ref}: importe de IBKR {f.proceeds:+.2f} € distinto del "
+                                 f"calculado {sign * m:+} € (ejecución {f.exec_id})")  # fmt: skip
+            if f.net_cash is not None and cents(f.net_cash) != sign * m - c:
+                raise ValueError(f"{ref}: neto de IBKR {f.net_cash:+.2f} € distinto del "
+                                 f"calculado {sign * m - c:+} € (ejecución {f.exec_id})")  # fmt: skip
         gross = sum(money, Decimal(0))
-        fee = sum((Decimal(repr(float(f.commission))) for f in fs), Decimal(0)).quantize(
-            CENT, rounding=ROUND_HALF_UP)  # fmt: skip
+        fee = sum(fees, Decimal(0))
         at = max(f.at for f in fs)
         at = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC)  # se guarda en UTC
-        buy = sides.pop() > 0
         out.append(
             Event(
                 account,
