@@ -151,3 +151,12 @@ def test_the_flex_token_expiry_is_announced_a_month_ahead_once_a_week(
 def test_the_weekly_check_is_scheduled_on_sunday_evening() -> None:
     by = {s.name: s.cron_schedule for s in OP.build_schedules(OP.build_jobs())}
     assert by["ibkr_semana_horario"] == "0 19 * * 0"
+
+
+def test_dagster_receives_the_token_expiry_date() -> None:
+    """La fecha de caducidad está en .env pero Dagster solo ve las variables que docker-compose
+    le pasa (2026-12-16: el aviso decía «falta» con la fecha ya en .env)."""
+    from pathlib import Path
+
+    compose = (Path(__file__).parents[2] / "docker-compose.yml").read_text("utf-8")
+    assert f"{GW.TOKEN_EXPIRY_ENV}: ${{{GW.TOKEN_EXPIRY_ENV}:-}}" in compose
