@@ -62,3 +62,17 @@ def test_human_decision_kind_is_checked_in_the_database(engine: sa.Engine) -> No
         conn.execute(human_decision.insert().values(
             at=datetime(2026, 12, 17, tzinfo=UTC), kind="capricho", summary="s", reason="r",
             recorded_by="claude"))  # fmt: skip
+
+
+def test_panel_engine_cannot_write(engine: sa.Engine) -> None:
+    """Hito 3.3: la conexión del panel abre transacciones de solo lectura."""
+    from inversion.panel.data import read_only_engine
+
+    assert URL
+    ro = read_only_engine(URL)
+    with ro.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM human_decision")).scalar() is not None
+    with pytest.raises(sa.exc.DBAPIError, match="read-only"), ro.begin() as conn:
+        record_human(conn, at=datetime(2026, 12, 17, tzinfo=UTC), kind="otro", summary="s",
+                     reason="r")  # fmt: skip
+    ro.dispose()

@@ -84,3 +84,23 @@ services:
     command: dagster-daemon run -w workspace.yaml
     ports: []
 
+  # Panel de solo lectura (hito 3.3, D1: solo en el Mac). Misma imagen; la base se abre en
+  # transacciones de solo lectura y no recibe ni claves del bróker ni del correo.
+  panel:
+    image: inversion-dagster:local
+    restart: unless-stopped
+    command: >
+      streamlit run /app/src/inversion/panel/app.py --server.address 0.0.0.0 --server.port 8501
+      --server.headless true --browser.gatherUsageStats false
+    working_dir: /app
+    environment:
+      INVERSION_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-inversion}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-inversion}
+      TZ: Europe/Madrid
+    volumes:
+      - ./config:/app/config:ro
+    ports:
+      - "127.0.0.1:8501:8501"   # solo accesible desde la propia máquina
+    depends_on:
+      db:
+        condition: service_healthy
+
