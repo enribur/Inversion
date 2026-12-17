@@ -1,0 +1,30 @@
+# Puerta de la Fase 3 — informe (BORRADOR, abierto el 2026-12-17)
+
+Puerta de §12: procesos operativos estables y banco de pruebas listo, medidos como fija docs/plan_fase3.md §0.1-0.2
+(decisión D5: ventana de 4 semanas con un cierre de mes dentro). Este informe se completa al terminar la ventana
+(14-1-2027) y lo cierra el titular; hasta entonces es un borrador con lo que ya consta.
+
+## Criterios y estado
+
+| Criterio (plan §0) | Evidencia prevista | Estado al 17-12 |
+|---|---|---|
+| 4 semanas seguidas sin intervención manual en la operación diaria (salvo el inicio de sesión semanal de IB Gateway) | Diario de decisiones (`human_decision` de tipo `operacion`), alertas y ejecuciones de Dagster del 18-12 al 14-1 | Ventana abierta el 18-12 |
+| Un cierre de mes completo: aportación virtual, decisión mensual, informe mensual enviado y conciliación diaria al céntimo en cada sesión | Libro de las dos cuentas, `risk_decision` del 4-1, correo del 1-1 (`informe:2026-12`), conciliación de cada mañana | Pendiente (cierre de diciembre) |
+| Simulacro de recuperación completa: restaurar la copia en una base vacía y ejecutar sobre ella una mañana y su conciliación | `ops/recovery_drill.py`; trabajo `simulacro_recuperacion` (miércoles 12:30) | **Superado** el 17-12 (copia del 17-12, esquema 0014 → 0017, decisión y libro iguales en las dos cuentas, sin congelar). Falta el simulacro manual del 5-1 con la decisión mensual |
+| Controles de calidad programados y sin bloqueos pendientes de revisar | Trabajo `calidad_datos`; incidencias abiertas de severidad bloqueo | Programado desde el 17-12. Ningún bloqueo en las 5 ETFs del sistema (71 avisos). Abiertos: 104.858 bloqueos en 1.213 valores del universo de acciones, casi todos en precios (cierre ajustado sospechoso, cierre fuera del rango OHLC), que no se usan hasta la Fase 6. Hay que decidir antes del cierre cómo se «revisan» (criterio y muestreo), porque uno a uno no es viable |
+| Banco de pruebas listo: motor con datos PIT, batería A0 preregistrada (casos, métricas, umbrales y parte oculta) y una ejecución de referencia completa con un agente real, registrada | `src/inversion/agent/`, `a0/bateria.yaml` con huellas, `agent_run`/`agent_call`/`agent_result` y MLflow | Motor y batería hechos (d576e4b); ejecución de referencia con Claude **pendiente de la clave** en `.env` |
+| Revisión independiente del código de la fase | Informe del revisor y correcciones | Lanzada el 17-12 |
+
+## Hallazgos durante la fase
+
+- **Recuperación**: restaurar una copia anterior a una migración no sirve al código nuevo; el procedimiento migra
+  ahora la base restaurada y la imagen lleva las migraciones (5ea2ade).
+- **Banco del agente**: con el objetivo de renta variable en el mínimo de su banda (30 %), el Risk Engine anula casi
+  cualquier freno a las compras de renta variable. No es un fallo del banco: limita lo que un freno podrá aportar en
+  la Fase 4 con la mezcla actual.
+- **Competencia del agente**: sin potencia estadística (2 decisiones de tipo 1 con resultado); se medirá en el shadow
+  de la Fase 4 (§16.6).
+
+## Veredicto
+
+Pendiente (14-1-2027).
