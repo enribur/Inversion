@@ -383,6 +383,8 @@ def now_utc() -> datetime:
 
 def news(engine: sa.Engine, now: datetime, days: int = 3, topic: str | None = None) -> Table:
     """Noticias de los últimos días (solo lectura del titular; el sistema no las usa)."""
+    from inversion.providers.news import SOURCE_NAMES
+
     q = (sa.select(news_item.c.published_at, news_item.c.topic, news_item.c.title,
                    news_item.c.sentiment, news_item.c.source, news_item.c.url)
          .where(news_item.c.published_at >= now - timedelta(days=days))
@@ -398,7 +400,7 @@ def news(engine: sa.Engine, now: datetime, days: int = 3, topic: str | None = No
                 "Tema": r.topic,
                 "Titular": r.title,
                 "Tono": None if r.sentiment is None else round(float(r.sentiment), 2),
-                "Fuente": "BCE" if r.source == "bce" else "EODHD",
+                "Fuente": SOURCE_NAMES.get(r.source, r.source),
                 "Enlace": r.url,
             }
             for r in rows

@@ -4,6 +4,8 @@ Fuentes:
 - EODHD (incluida en nuestro plan): `/api/news` por tema (`t`) o por índice (`s`), con la polaridad
   de sentimiento del proveedor (ESTIMACIÓN suya, no nuestra).
 - BCE: comunicados oficiales por RSS (gratuito).
+- Prensa económica española por RSS público: Expansión (mercados y economía) y Cinco Días
+  (portada). elEconomista rechaza la descarga automática (403): se respeta y no se usa.
 
 SOLO para que las lea el titular. Ningún módulo de decisión las usa (test en
 tests/unit/test_news.py). Se guarda titular, enlace, temas y sentimiento; no el texto: menos
@@ -28,6 +30,18 @@ from inversion.db.schema import news_item
 USER_AGENT = "inversion-data-client/0.1"
 EODHD_URL = "https://eodhd.com/api/news"
 ECB_RSS = "https://www.ecb.europa.eu/rss/press.html"
+# (fuente, tema, enlace) de los RSS; la fuente cabe en news_item.source (16).
+RSS = (
+    ("bce", "BCE (oficial)", ECB_RSS),
+    ("expansion", "Expansión · mercados", "https://e00-expansion.uecdn.es/rss/mercados.xml"),
+    ("expansion", "Expansión · economía", "https://e00-expansion.uecdn.es/rss/economia.xml"),
+    (
+        "cincodias",
+        "Cinco Días",
+        "https://feeds.elpais.com/mrss-s/pages/ep/site/cincodias.elpais.com/portada",
+    ),
+)
+SOURCE_NAMES = {"eodhd": "EODHD", "bce": "BCE", "expansion": "Expansión", "cincodias": "Cinco Días"}
 # Temas y índices elegidos para una cartera de ETFs (los ETFs no tienen noticias propias).
 TOPICS = ("ECB", "interest rates", "inflation", "recession")
 SYMBOLS = {"GSPC.INDX": "S&P 500", "STOXX50E.INDX": "Euro Stoxx 50", "IBEX.INDX": "IBEX 35",
@@ -81,7 +95,7 @@ def parse_eodhd(payload: Any, topic: str) -> list[News]:
     return out
 
 
-def parse_ecb_rss(xml_text: str) -> list[News]:
+def parse_rss(xml_text: str, source: str = "bce", topic: str = "BCE (oficial)") -> list[News]:
     out = []
     try:
         root = ET.fromstring(xml_text)
@@ -95,7 +109,7 @@ def parse_ecb_rss(xml_text: str) -> list[News]:
         except (TypeError, ValueError):
             continue
         if url and title and when.tzinfo:
-            out.append(News("bce", url, when, title, "BCE (oficial)", None, None))
+            out.append(News(source, url, when, title, topic, None, None))
     return out
 
 
@@ -103,7 +117,13 @@ def fetch_all(api_key: str | None, get: Getter | None = None) -> tuple[list[News
     """(noticias, errores). Un fallo de una consulta no tumba las demás: se anota y se sigue."""
 
     def _get(url: str, params: Mapping[str, str]) -> Any:
-        r = httpx.get(url, params=dict(params), headers={"User-Agent": USER_AGENT}, timeout=30)
+        r = httpx.get(
+            url,
+            params=dict(params),
+            headers={"User-Agent": USER_AGENT},
+            timeout=30,
+            follow_redirects=True,
+        )
         r.raise_for_status()
         return r.json() if url == EODHD_URL else r.text
 
@@ -115,7 +135,7 @@ def fetch_all(api_key: str | None, get: Getter | None = None) -> tuple[list[News
         queries += [({"t": t}, t) for t in TOPICS]
         queries += [({"s": s}, name) for s, name in SYMBOLS.items()]
     else:
-        errors.append("EODHD sin clave: solo el BCE")
+        errors.append("EODHD sin clave: solo los RSS")
     for q, topic in queries:
         try:
             payload = g(EODHD_URL, {**q, "limit": str(PER_QUERY), "fmt": "json",
@@ -123,10 +143,11 @@ def fetch_all(api_key: str | None, get: Getter | None = None) -> tuple[list[News
             items += parse_eodhd(payload, topic)
         except Exception as e:
             errors.append(f"eodhd {topic}: {type(e).__name__}")
-    try:
-        items += parse_ecb_rss(str(g(ECB_RSS, {})))
-    except Exception as e:
-        errors.append(f"bce: {type(e).__name__}")
+    for source, topic, url in RSS:
+        try:
+            items += parse_rss(str(g(url, {})), source, topic)
+        except Exception as e:  # una fuente caída no para las demás
+            errors.append(f"{topic}: {type(e).__name__}")
     return items, errors
 
 

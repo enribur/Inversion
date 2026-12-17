@@ -31,14 +31,14 @@ def test_parsing_keeps_only_safe_dated_titled_items() -> None:
     got = NW.parse_eodhd(EODHD, "ECB")
     assert [n.url for n in got] == ["https://x.test/a"]
     assert got[0].title == "Wells Fargo cuts\\ntarget" and got[0].sentiment == -0.38
-    ecb = NW.parse_ecb_rss(RSS)
+    ecb = NW.parse_rss(RSS)
     assert len(ecb) == 1 and ecb[0].published_at.utcoffset() is not None
-    assert NW.parse_eodhd({"error": "x"}, "t") == [] and NW.parse_ecb_rss("<no xml") == []
+    assert NW.parse_eodhd({"error": "x"}, "t") == [] and NW.parse_rss("<no xml") == []
 
 
 def test_fetch_survives_a_failing_source_and_store_deduplicates() -> None:
     def get(url: str, params: dict[str, str]) -> object:
-        if url == NW.ECB_RSS:
+        if url in {u for _s, _t, u in NW.RSS}:
             return RSS
         if params.get("t") == "inflation":
             raise RuntimeError("caído")
@@ -50,7 +50,8 @@ def test_fetch_survives_a_failing_source_and_store_deduplicates() -> None:
     news_item.create(eng)
     now = datetime(2026, 12, 17, 20, tzinfo=UTC)
     with eng.begin() as conn:
-        assert NW.store(conn, items, now) == 2  # un enlace de EODHD (repetido por tema) y el BCE
+        # Un enlace de EODHD (repetido por tema) y el del RSS en cada una de sus 3 fuentes.
+        assert NW.store(conn, items, now) == 4
         assert NW.store(conn, items, now) == 0
 
 

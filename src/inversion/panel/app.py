@@ -129,7 +129,7 @@ def page_operacion() -> None:
 
 
 def page_noticias() -> None:
-    from inversion.providers.news import SYMBOLS, TOPICS
+    from inversion.providers.news import RSS, SYMBOLS, TOPICS
 
     eng, _ = engines()
     now = datetime.now(UTC)
@@ -140,7 +140,7 @@ def page_noticias() -> None:
     )
     c1, c2 = st.columns(2)
     days = c1.slider("Días", 1, 14, 3)
-    topics = ["(todos)", "BCE (oficial)", *TOPICS, *SYMBOLS.values()]
+    topics = ["(todos)", *dict.fromkeys(r[1] for r in RSS), *TOPICS, *SYMBOLS.values()]
     topic = c2.selectbox("Tema", topics)
     t = D.news(eng, now, days, None if topic == "(todos)" else topic)
     st.subheader(t.title)
