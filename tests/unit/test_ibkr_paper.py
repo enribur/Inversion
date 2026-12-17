@@ -338,7 +338,8 @@ def test_the_virtual_subaccount_trades_and_reconciles_inside_a_big_paper_account
 
 
 def test_a_gap_beyond_the_tolerance_in_the_virtual_subaccount_freezes(virtual: Any) -> None:
-    """Tolerancia de la conciliación: 1 € (config/operacion.yaml); 1,01 € de más congela."""
+    """Una desviación mayor que la tolerancia (config/operacion.yaml) congela: ya en la mañana,
+    con el extracto (2026-12-17), y el envío de las 11:00 no sale."""
     market, days, _ctx, arch = virtual
     db, ex = _db(), FakeExchange(market, cash=CUSHION)
     _run(db, ex, days[:40], arch, deposits=False)
@@ -349,7 +350,31 @@ def test_a_gap_beyond_the_tolerance_in_the_virtual_subaccount_freezes(virtual: A
                fetch=lambda d: bytes(ex.eod[d]), archive=arch)  # fmt: skip
     out = IB.submit_window(db, datetime.combine(days[41], time(11, 0), MAD), client=FakeIB(ex),
                            archive=arch)  # fmt: skip
-    assert isinstance(out, SubmitOutcome) and out.blocked == "reconciliación fallida"
+    assert isinstance(out, SubmitOutcome) and out.blocked is not None
+    assert out.blocked.startswith("congelado: reconciliación fallida") and not out.sent
+
+
+def test_a_gap_is_caught_each_morning_even_without_orders(virtual: Any) -> None:
+    """La conciliación del envío solo corre con órdenes; con 100 € no las habrá en meses. La de
+    la mañana, con el extracto, congela el mismo día haya plan o no, y una sola vez aunque el
+    descuadre siga (2026-12-17)."""
+    market, days, _ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _run(db, ex, days[:40], arch, deposits=False)
+    with db.connect() as conn:
+        assert K.frozen(conn, IB.ACCOUNT) is None  # 40 mañanas cuadradas al céntimo
+    ex.cash -= 0.02  # dos céntimos fuera del libro + colchón (tolerancia 0,01)
+    for i in (40, 41):
+        ex.open(days[i])
+        ex.close()
+        IB.morning(db, datetime.combine(days[i + 1], time(7, 30), MAD),
+                   fetch=lambda d: bytes(ex.eod[d]), archive=arch)  # fmt: skip
+    with db.connect() as conn:
+        reason = K.frozen(conn, IB.ACCOUNT)
+        freezes = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind == K.TOTAL)).scalars().all()  # fmt: skip
+    assert reason is not None and "caja" in reason and f"extracto del {days[40]}" in reason
+    assert len(freezes) == 1
 
 
 def test_a_real_deposit_in_the_virtual_subaccount_is_not_booked(virtual: Any) -> None:

@@ -38,7 +38,7 @@ from inversion.broker.ibkr import IbkrBroker, connect, load_ibkr_config
 from inversion.calendar.exchanges import is_session, previous_session, sessions_between
 from inversion.db.schema import risk_decision
 from inversion.guard import killswitch as K
-from inversion.portfolio.ledger import Event, Kind, append, load
+from inversion.portfolio.ledger import Event, Kind, append, load, replay
 from inversion.runtime.context import build_context
 from inversion.runtime.daily import DayOutcome, run_day
 from inversion.runtime.shadow import INITIAL, MONTHLY
@@ -82,6 +82,41 @@ def measured_offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> An
     first = archive.load(start, cfg.allowed_prefixes)
     return virtual_offset(events, float(F.cash_in(first, cfg.currency)),
                           lambda day: cushion_income(archive, cfg, start, day))  # fmt: skip
+
+
+def reconcile_statement(conn: sa.Connection, account: str, day: date, st: F.Statement, ctx: Any,
+                        cfg: Any, archive: F.FlexArchive, now: datetime) -> list[str]:  # fmt: skip
+    """Libro con fecha valor hasta `day` frente al extracto Flex de `day` (posiciones por ISIN y
+    caja menos el colchón). La conciliación del envío de las 11:00 solo corre si hay órdenes, y
+    con 100 € y el umbral de 500 € no las habrá en meses: sin esto, un descuadre (un ingreso por
+    error, unos intereses mal atribuidos) no se veía hasta la primera orden (2026-12-17). Si no
+    cuadra, congela la cuenta (una vez: un descuadre que sigue no repite la alerta cada mañana)."""
+    events = [e for e in load(conn, account, now) if e.valid_from <= day]
+    if cfg.virtual:
+        try:
+            offset = measured_offset(events, archive, cfg)
+        except F.FlexError as err:
+            K.raise_alert_once(conn, account, "urgente", "envio_bloqueado",
+                               f"conciliación diaria imposible: sin el extracto del primer día de "
+                               f"la subcuenta ({err})", now)  # fmt: skip
+            return [f"sin colchón medido: {err}"]
+        if offset is None:  # la subcuenta aún no ha empezado: nada que conciliar
+            return []
+        cushion = float(offset(day))
+    else:
+        cushion = 0.0
+    isin_of = {iid: ctx.market.info[iid].isin_on(day) for iid in ctx.ids.values()}
+    con_to_iid = F.instrument_map(st, isin_of)
+    snap = F.snapshot(st, day, lambda c: str(con_to_iid[c]) if c in con_to_iid else f"IB:{c}",
+                      cfg.currency)  # fmt: skip
+    state = replay(events, ctx.tax_cfg)
+    ledger_pos = {str(i): q for i, q in state.positions().items()}
+    diffs = K.reconcile(ledger_pos, state.cash, snap.positions, round(snap.cash - cushion, 2),
+                        ctx.guard)  # fmt: skip
+    if diffs and K.frozen(conn, account) is None:
+        K.freeze(conn, account, f"reconciliación fallida (extracto del {day}): "
+                 + "; ".join(diffs), now)  # fmt: skip
+    return diffs
 
 
 @dataclass(frozen=True)
@@ -302,6 +337,8 @@ def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[da
             return Waiting(f"importación rechazada: {err}")
         if cfg.virtual:  # flujos del titular de la subcuenta, como en la sombra
             n += _virtual_flows(conn, account, ctx, day, now)
+        if ctx.guard is not None:  # cada mañana, haya plan o no (el envío concilia si hay órdenes)
+            reconcile_statement(conn, account, day, st, ctx, cfg, archive, now)
         out = run_day(conn, account, system, ctx, day, clock=now, known_by=now)
     return Imported(day, n, out)
 
