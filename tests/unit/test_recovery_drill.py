@@ -52,8 +52,16 @@ def test_never_drops_or_uses_the_production_database(monkeypatch: pytest.MonkeyP
 
 def test_refuses_while_the_order_drill_uses_the_broker(monkeypatch: pytest.MonkeyPatch) -> None:
     url = "postgresql://u:p@localhost:5432/inversion"
+    import inversion.runtime.ibkr_drill as D
+
     monkeypatch.setattr(R, "load_ibkr_config", lambda: SimpleNamespace(drill=True))
+    monkeypatch.setattr(D, "active", lambda engine, cfg: True)
     with pytest.raises(RuntimeError, match="bróker"):
         R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 17, 12, tzinfo=UTC))
+    # programado para más adelante (ronda 2 con `desde` futuro) o ya terminado: no lo impide
+    monkeypatch.setattr(D, "active", lambda engine, cfg: False)
+    with pytest.raises(Exception) as other:
+        R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 17, 12, tzinfo=UTC))
+    assert "bróker" not in str(other.value)
     with pytest.raises(RuntimeError, match="sesión"):
         R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 19, 12, tzinfo=UTC))

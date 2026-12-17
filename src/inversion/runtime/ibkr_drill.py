@@ -13,6 +13,12 @@ ficticio, por el adaptador real, la ejecución en paper, la importación del Fle
 | 4 | reenvío de esa orden y consulta por su referencia | reenvío, idempotencia (`find`) |
 | 5 | venta de todas las posiciones (cierre − 3 %) | cierre completo |
 
+Ronda 2 (`simulacro.ronda: 2`, el repaso con el código final; condición 1 de la primera orden de la
+subcuenta): el mismo guion en la cuenta `ibkr_repaso`, desde la sesión `simulacro.desde`, y en el
+paso 3 la orden fuera de mercado se anula y se comprueba que IBKR la da por anulada. Mientras dura,
+la subcuenta espera; lo que el repaso deja en la caja (comisiones, diferencias de precio) se suma
+al desfase de la subcuenta (`cash_effect`), que ya había medido su colchón.
+
 Cada mañana importa el extracto de la sesión anterior al libro de `ibkr_prueba`; cada paso empieza
 conciliando (posiciones exactas; caja con el colchón medido, como la subcuenta). La mañana tras el
 paso 5, si todo cuadra y no quedan posiciones, termina con la alerta «simulacro_fin» y un resumen
@@ -28,6 +34,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from datetime import UTC, date, datetime
+from functools import partial
 from typing import Any
 
 import sqlalchemy as sa
@@ -42,52 +49,84 @@ from inversion.runtime.context import build_context
 from inversion.runtime.submit import BrokerDown
 
 ACCOUNT = "ibkr_prueba"
+# Ronda 2: simulacro de repaso con el código final (condición 1 de la primera orden de la
+# subcuenta), en su propia cuenta del libro.
+ACCOUNTS = {1: ACCOUNT, 2: "ibkr_repaso"}
+
+
+def account_of(cfg: Any) -> str:
+    return ACCOUNTS[int(getattr(cfg, "drill_round", 1))]
+
+
 DEPOSIT = 2000.0  # aportación virtual del simulacro (los 5 ETF a 1 título: ~950 € en dic. 2026)
 DONE = "simulacro_fin"
 STEPS = 5
 BAND = 0.03  # el collar del verificador: límites a ± 3 % del último cierre
 
 
-def completed(conn: sa.Connection) -> bool:
+def cash_effect(conn: sa.Connection, now: datetime, tax_cfg: Any,
+                account: str = ACCOUNTS[2]) -> Callable[[date], float]:  # fmt: skip
+    """(día) → lo que el repaso ha movido en la caja de la cuenta paper con fecha valor hasta ese
+    día, sin su aportación virtual: comisiones, compras y ventas. La subcuenta ya funcionaba
+    cuando empieza el repaso, así que su colchón medido no lo incluye (ibkr_paper.measured_offset).
+    El primer simulacro (ronda 1) fue antes del arranque de la subcuenta: ya está en el colchón."""
+    events = load(conn, account, now)
+
+    def effect(day: date) -> float:
+        upto = [e for e in events if e.valid_from <= day]
+        if not upto:
+            return 0.0
+        deposits = sum(e.cash_eur for e in upto if e.kind == Kind.APORTACION)
+        return float(replay(upto, tax_cfg).cash) - deposits
+
+    return effect
+
+
+def completed(conn: sa.Connection, account: str = ACCOUNT) -> bool:
     q = sa.select(sa.func.count()).select_from(alert).where(
-        alert.c.account == ACCOUNT, alert.c.kind == DONE)  # fmt: skip
+        alert.c.account == account, alert.c.kind == DONE)  # fmt: skip
     return bool(conn.execute(q).scalar())
 
 
 def active(engine: sa.Engine, cfg: Any) -> bool:
     if not cfg.drill:
         return False
+    start = getattr(cfg, "drill_from", None)
+    if start is not None and datetime.now(UTC).date() < start:
+        return False
     with engine.connect() as conn:
-        return not completed(conn)
+        return not completed(conn, account_of(cfg))
 
 
-def _sent_days(conn: sa.Connection) -> list[date]:
+def _sent_days(conn: sa.Connection, account: str = ACCOUNT) -> list[date]:
     """Sesiones con algún paso enviado (al menos una orden aceptada por IBKR)."""
     q = sa.select(order_submission.c.day).where(
-        order_submission.c.account == ACCOUNT, order_submission.c.status == "enviada"
+        order_submission.c.account == account, order_submission.c.status == "enviada"
     ).distinct()  # fmt: skip
     return sorted(conn.execute(q).scalars().all())
 
 
-def _uncertain(conn: sa.Connection) -> list[str]:
+def _uncertain(conn: sa.Connection, account: str = ACCOUNT) -> list[str]:
     """Órdenes cuyo último estado es «enviando»: el envío se cortó sin saber si llegó a IBKR."""
     rows = conn.execute(sa.select(order_submission.c.order_ref, order_submission.c.day,
                                   order_submission.c.status).where(
-        order_submission.c.account == ACCOUNT).order_by(order_submission.c.id)).all()  # fmt: skip
+        order_submission.c.account == account).order_by(order_submission.c.id)).all()  # fmt: skip
     last = {(ref, day): st for ref, day, st in rows}
     return [f"{ref}@{day}" for (ref, day), st in last.items() if st == "enviando"]
 
 
 def _record(conn: sa.Connection, ref: str, day: date, status: str, detail: str = "",
-            broker_id: str | None = None, order: dict[str, Any] | None = None) -> None:  # fmt: skip
+            broker_id: str | None = None, order: dict[str, Any] | None = None,
+            account: str = ACCOUNT) -> None:  # fmt: skip
     conn.execute(order_submission.insert().values(
-        account=ACCOUNT, order_ref=ref, day=day, status=status, detail=detail,
+        account=account, order_ref=ref, day=day, status=status, detail=detail,
         broker_id=broker_id, order=order))  # fmt: skip
 
 
-def _say(engine: sa.Engine, now: datetime, level: str, msg: str, kind: str = "simulacro") -> str:
+def _say(engine: sa.Engine, now: datetime, level: str, msg: str, kind: str = "simulacro",
+         account: str = ACCOUNT) -> str:  # fmt: skip
     with engine.begin() as conn:
-        K.raise_alert(conn, ACCOUNT, level, kind, msg, now)
+        K.raise_alert(conn, account, level, kind, msg, now)
     return msg
 
 
@@ -110,7 +149,8 @@ def _reconcile(conn: sa.Connection, now: datetime, day: date, ctx: Any, archive:
     """Libro de `ibkr_prueba` (fecha valor hasta `day`) frente al extracto archivado de `day`:
     diferencias, posiciones del libro y diferencia de caja (bróker − libro, en euros)."""
     assert ctx.guard is not None
-    events = load(conn, ACCOUNT, now)
+    acct = account_of(cfg)
+    events = load(conn, acct, now)
     st = archive.load(day, cfg.allowed_prefixes)
     state = replay([e for e in events if e.valid_from <= day], ctx.tax_cfg)
     isin_of = {iid: ctx.market.info[iid].isin_on(day) for iid in ctx.ids.values()}
@@ -134,53 +174,55 @@ def morning(engine: sa.Engine, now: datetime, fetch: Callable[[date], bytes] = F
         return f"simulacro: {today} sin sesión"
     day = previous_session(today)
     cfg = load_ibkr_config()
+    acct = account_of(cfg)
+    say = partial(_say, account=acct)
     archive = archive or F.default_archive()
     try:  # el extracto se archiva siempre: el paso 1 mide el colchón con el de la víspera
         archive.load(day, cfg.allowed_prefixes)
     except F.FlexError:
-        got = statement_of(engine, now, ACCOUNT, day, cfg, fetch, archive, last_try)
+        got = statement_of(engine, now, acct, day, cfg, fetch, archive, last_try)
         if isinstance(got, Waiting):
             return f"simulacro: {got.reason}"
     with engine.connect() as conn:
-        started = bool(load(conn, ACCOUNT, now))
-        sent = _sent_days(conn)
+        started = bool(load(conn, acct, now))
+        sent = _sent_days(conn, acct)
     if not started:
         return f"simulacro: extracto del {day} archivado; el paso 1 es a las 11:00"
     st = archive.load(day, cfg.allowed_prefixes)
     _system, ctx = build_context(engine, today, now)
-    events = flex_events(engine, now, ACCOUNT, day, st, ctx, cfg, drill=True)
+    events = flex_events(engine, now, acct, day, st, ctx, cfg, drill=True)
     if isinstance(events, Waiting):
         return f"simulacro: {events.reason}"
     with engine.begin() as conn:
         try:
             n = append(conn, events, ctx.tax_cfg)
         except ValueError as err:
-            K.freeze(conn, ACCOUNT, f"simulacro: importación Flex del {day} rechazada: {err}", now)
+            K.freeze(conn, acct, f"simulacro: importación Flex del {day} rechazada: {err}", now)
             return f"simulacro: importación rechazada: {err}"
     if len(sent) < STEPS or day < sent[-1]:
         return f"simulacro: extracto del {day} importado ({n} movimientos)"
     try:
         with engine.connect() as conn:
             diffs, pos, _gap = _reconcile(conn, now, day, ctx, archive, cfg)
-            events_all = load(conn, ACCOUNT, now)
+            events_all = load(conn, acct, now)
             # «al céntimo» (puerta del 2.5): la mayor diferencia de caja de todos los días del
             # simulacro, aunque la tolerancia sea de 1 € (auditoría 2026-12-08, G4)
             start = min(e.valid_from for e in events_all)
             gaps = [_reconcile(conn, now, d, ctx, archive, cfg)[2]
                     for d in [*sent, day] if d >= start]  # fmt: skip
     except F.FlexError as err:
-        return _say(engine, now, "urgente", f"simulacro: conciliación final imposible ({err})")
+        return say(engine, now, "urgente", f"simulacro: conciliación final imposible ({err})")
     if diffs:
         with engine.begin() as conn:
-            K.freeze(conn, ACCOUNT, "simulacro: conciliación final fallida: " + "; ".join(diffs),
+            K.freeze(conn, acct, "simulacro: conciliación final fallida: " + "; ".join(diffs),
                      now)  # fmt: skip
-        return _say(engine, now, "urgente", "simulacro: la conciliación final no cuadra: "
+        return say(engine, now, "urgente", "simulacro: la conciliación final no cuadra: "
                     + "; ".join(diffs))  # fmt: skip
     if any(abs(q) > 1e-9 for q in pos.values()):
-        return _say(engine, now, "urgente", f"simulacro: quedan posiciones tras el paso 5 ({pos});"
+        return say(engine, now, "urgente", f"simulacro: quedan posiciones tras el paso 5 ({pos});"
                     " revisión manual")  # fmt: skip
     worst = (max(gaps, key=abs) if gaps else 0.0) + 0.0  # sin «-0.00»
-    return _say(engine, now, "aviso", summary(events_all, ctx) + f"; mayor diferencia de caja "
+    return say(engine, now, "aviso", summary(events_all, ctx) + f"; mayor diferencia de caja "
                 f"{worst:+.2f} € en {len(gaps)} conciliaciones", kind=DONE)  # fmt: skip
 
 
@@ -233,25 +275,28 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
         return f"simulacro: {today} sin sesión"
     prev = previous_session(today)
     cfg = load_ibkr_config()
+    acct = account_of(cfg)
+    say = partial(_say, account=acct)
+    rec = partial(_record, account=acct)
     archive = archive or F.default_archive()
     system, ctx = build_context(engine, today, now)
     symbols = list(system.instruments.values())
     sym_of = {ctx.ids[c]: s for c, s in system.instruments.items()}
     with engine.connect() as conn:
-        sent = _sent_days(conn)
-        frozen = K.freeze_state(conn, ACCOUNT)
-        events = load(conn, ACCOUNT, now)
+        sent = _sent_days(conn, acct)
+        frozen = K.freeze_state(conn, acct)
+        events = load(conn, acct, now)
     if today in sent:
         return "simulacro: el paso de hoy ya está enviado"
     if frozen is not None:
         return f"simulacro congelado: {frozen[1]}"
     with engine.connect() as conn:
-        unsure = _uncertain(conn)
+        unsure = _uncertain(conn, acct)
     if unsure:  # nunca se reenvía a ciegas (auditoría 2026-12-08): lo revisa el titular
         with engine.begin() as conn:
-            K.freeze(conn, ACCOUNT, "simulacro: órdenes de estado incierto: " + ", ".join(unsure),
+            K.freeze(conn, acct, "simulacro: órdenes de estado incierto: " + ", ".join(unsure),
                      now)  # fmt: skip
-        return _say(engine, now, "urgente", "simulacro congelado: órdenes de estado incierto ("
+        return say(engine, now, "urgente", "simulacro congelado: órdenes de estado incierto ("
                     + ", ".join(unsure) + "); revisar en IBKR antes de seguir")  # fmt: skip
     step = len(sent) + 1
     if step > STEPS:
@@ -262,21 +307,21 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
         except F.FlexError:
             return "simulacro: sin el extracto de la víspera todavía; se empieza otro día"
         with engine.begin() as conn:
-            append(conn, [Event(ACCOUNT, "aportacion-simulacro", Kind.APORTACION, prev, now,
+            append(conn, [Event(acct, "aportacion-simulacro", Kind.APORTACION, prev, now,
                                 DEPOSIT)], ctx.tax_cfg)  # fmt: skip
         with engine.connect() as conn:
-            events = load(conn, ACCOUNT, now)
+            events = load(conn, acct, now)
     with engine.connect() as conn:
         try:
             diffs, pos, _gap = _reconcile(conn, now, prev, ctx, archive, cfg)
         except F.FlexError as err:  # con aviso: la mañana pudo importar el extracto sin caja
-            return _say(engine, now, "urgente", f"simulacro: el paso {step} espera: extracto del "
+            return say(engine, now, "urgente", f"simulacro: el paso {step} espera: extracto del "
                         f"{prev} inservible ({err})")  # fmt: skip
     if diffs:
         with engine.begin() as conn:
-            K.freeze(conn, ACCOUNT, f"simulacro: conciliación del {prev} fallida: "
+            K.freeze(conn, acct, f"simulacro: conciliación del {prev} fallida: "
                      + "; ".join(diffs), now)  # fmt: skip
-        return _say(engine, now, "urgente", f"simulacro congelado antes del paso {step}: la "
+        return say(engine, now, "urgente", f"simulacro congelado antes del paso {step}: la "
                     "conciliación no cuadra: " + "; ".join(diffs))  # fmt: skip
     closes: dict[str, float] = {}
     for iid, s in sym_of.items():
@@ -286,13 +331,13 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
     held = {sym_of[i]: q for i, q in pos.items() if q}
     orders = _orders(step, held, closes, symbols, events, today)
     if not orders:
-        return _say(engine, now, "urgente", f"simulacro: el paso {step} no tiene órdenes "
+        return say(engine, now, "urgente", f"simulacro: el paso {step} no tiene órdenes "
                     f"(posiciones {held}); revisión manual")  # fmt: skip
     own = client is None
     try:
         client = client if client is not None else connect(cfg)
     except BrokerDown as err:
-        return _say(engine, now, "urgente", f"simulacro, paso {step}: {err}", "broker_caido")
+        return say(engine, now, "urgente", f"simulacro, paso {step}: {err}", "broker_caido")
     try:
         isins = {s: isin for c, s in system.instruments.items()
                  if (isin := ctx.market.info[ctx.ids[c]].isin_on(today))}  # fmt: skip
@@ -300,28 +345,37 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
         rejected = []
         with engine.connect() as conn:
             for o in orders:
-                _record(conn, o["ref"], today, "enviando", "", None, o)
+                rec(conn, o["ref"], today, "enviando", "", None, o)
                 conn.commit()
                 try:
                     ack = broker.submit(o)
                 except BrokerDown as err:
-                    _record(conn, o["ref"], today, "no_enviada", str(err), None, o)
+                    rec(conn, o["ref"], today, "no_enviada", str(err), None, o)
                     conn.commit()
                     rejected.append(f"{o['ref']}: {err}")
                     continue
                 except Exception as err:  # queda «enviando»: el siguiente intento congela
                     rejected.append(f"{o['ref']}: fallo de estado incierto ({type(err).__name__})")
                     break
-                _record(conn, o["ref"], today, ack.status, ack.detail, ack.broker_id, o)
+                rec(conn, o["ref"], today, ack.status, ack.detail, ack.broker_id, o)
                 conn.commit()
                 if ack.status != "enviada":
                     rejected.append(f"{o['ref']}: {ack.detail}")
+            if step == 3 and not rejected and cfg.drill_round >= 2:  # repaso: anular una orden
+                ref = orders[0]["broker_ref"]
+                gone = broker.cancel(ref)
+                if gone.status == "anulada":
+                    rec(conn, orders[0]["ref"], today, "anulada", gone.detail, gone.broker_id,
+                        orders[0])  # fmt: skip
+                    conn.commit()
+                else:
+                    rejected.append(f"la anulación de {ref} no se confirmó: {gone.detail}")
             if step == 4 and not rejected:  # idempotencia: la orden de hoy se encuentra por su ref
                 found = broker.find(orders[0]["broker_ref"])
                 if (
                     found is not None and found.status == "enviada"
                 ):  # el estado no cambia (sigue enviada); el detalle deja la comprobación
-                    _record(conn, orders[0]["ref"], today, "enviada", "comprobada: encontrada por "
+                    rec(conn, orders[0]["ref"], today, "enviada", "comprobada: encontrada por "
                             "su referencia tras el envío", found.broker_id, orders[0])  # fmt: skip
                     conn.commit()
                 else:
@@ -330,7 +384,7 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
         if own:
             client.disconnect()
     if rejected:
-        return _say(engine, now, "urgente", f"simulacro, paso {step}: " + "; ".join(rejected)
+        return say(engine, now, "urgente", f"simulacro, paso {step}: " + "; ".join(rejected)
                     + (" (¿sigue activada la API de solo lectura en IB Gateway?)"
                        if step == 1 else ""))  # fmt: skip
     return f"simulacro: paso {step} enviado ({len(orders)} órdenes)"

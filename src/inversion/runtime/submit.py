@@ -60,7 +60,7 @@ class BrokerDown(ConnectionError):
 
 @dataclass(frozen=True)
 class Ack:
-    status: str  # enviada | rechazada
+    status: str  # enviada | rechazada | anulada (simulacro de repaso)
     broker_id: str | None = None
     detail: str = ""
     live: bool | None = None  # `find`: la orden sigue viva en el bróker (None: no se sabe)

@@ -34,15 +34,18 @@ def drill(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
 
 
 def _cycle(db: sa.Engine, ex: FakeExchange, days: list[Any], arch: Any,
-           ib: Any = None) -> list[Any]:  # fmt: skip
-    """Cada sesión: la mañana (Flex de la víspera) y las 11:00, por la puerta de la subcuenta."""
+           ib: Any = None, by_date: bool = False) -> list[Any]:  # fmt: skip
+    """Cada sesión: la mañana (Flex de la víspera) y las 11:00, por la puerta de la subcuenta.
+    `by_date`: IBKR entrega el extracto de la fecha pedida (la subcuenta recupera los días que
+    esperó durante el simulacro); si no, siempre el de la víspera."""
     ib = ib or FakeIB(ex)
     outs: list[Any] = []
     prev = None
     for d in days:
         ex.open(d)
         if prev is not None:
-            fetch = (lambda p: lambda _d: bytes(ex.eod[p]))(prev)
+            fetch = ((lambda d: bytes(ex.eod[d])) if by_date
+                     else (lambda p: lambda _d: bytes(ex.eod[p]))(prev))  # fmt: skip
             outs.append(IB.morning(db, datetime.combine(d, time(7, 30), MAD), fetch=fetch,
                                    archive=arch))  # fmt: skip
             outs.append(IB.submit_window(db, datetime.combine(d, time(11, 0), MAD), client=ib,
@@ -232,3 +235,62 @@ def test_a_corrected_execution_is_counted_once_in_the_summary(drill: Any) -> Non
         after = D.summary(load(conn, D.ACCOUNT, later), ctx)
     count = re.compile(r"(\d+) ejecuciones, comisiones ([\d.]+) €")
     assert count.search(after).groups() == count.search(before).groups()  # type: ignore[union-attr]
+
+
+def test_the_review_drill_runs_after_the_subaccount_started_and_leaves_it_reconciled(
+    world: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ronda 2 (el repaso, condición 1 de la primera orden): la subcuenta ya funciona; el repaso
+    va a su propia cuenta del libro, anula la orden fuera de mercado del paso 3, y lo que deja en
+    la caja de la cuenta paper entra en el desfase de la subcuenta: al terminar, la subcuenta
+    concilia sin congelarse."""
+    market, days, _ctx, arch = world
+    base = replace(load_ibkr_config(), virtual=True, drill=False)
+    cfg = {"now": base}
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg["now"])
+    monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg["now"])
+    monkeypatch.setattr(D, "build_context", IB.build_context)  # type: ignore[attr-defined]
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    ib = FakeIB(ex)
+    _cycle(db, ex, days[:12], arch, ib=ib, by_date=True)
+    with db.connect() as conn:
+        assert any(
+            IB.is_virtual(e)
+            for e in load(conn, IB.ACCOUNT, datetime.combine(days[11], time(23, 0), MAD))
+        )
+    cfg["now"] = replace(base, drill=True, drill_round=2)
+    outs = _cycle(db, ex, days[11:40], arch, ib=ib, by_date=True)
+    assert "hombre muerto" not in str(outs[-1]), outs[-4:]
+    repaso = D.ACCOUNTS[2]
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.account, guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).all()  # fmt: skip
+        assert not frozen, frozen
+        kinds = conn.execute(sa.select(alert.c.account, alert.c.kind)).all()
+        assert (repaso, D.DONE) in kinds, kinds
+        assert not [k for k in kinds if k[0] == IB.ACCOUNT and k[1] != "hombre_muerto"], kinds
+        cancelled = conn.execute(sa.select(order_submission.c.order_ref).where(
+            order_submission.c.account == repaso,
+            order_submission.c.status == "anulada")).scalars().all()  # fmt: skip
+        assert len(cancelled) == 1 and cancelled[0].startswith("sim-3-")
+        assert not conn.execute(
+            sa.select(sa.func.count())
+            .select_from(order_submission)
+            .where(order_submission.c.account == D.ACCOUNT)
+        ).scalar()  # la ronda 1 no se toca
+        effect = D.cash_effect(conn, datetime.combine(days[39], time(23, 0), MAD), _ctx.tax_cfg)(
+            days[39]
+        )
+    assert effect < 0  # comisiones: el repaso deja menos caja
+    assert not ex.pos or all(q == 0 for q in ex.pos.values())
+
+
+def test_the_review_drill_waits_for_its_start_session(drill: Any) -> None:
+    from datetime import date
+
+    (_m, _d, _c, _a), cfg = drill
+    db = _db()
+    later = replace(cfg, drill_round=2, drill_from=date(2999, 1, 1))
+    assert not D.active(db, later)
+    assert D.active(db, replace(later, drill_from=date(2000, 1, 1)))

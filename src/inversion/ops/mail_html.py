@@ -21,6 +21,7 @@ from inversion.ops.alert_guide import guide
 LABELS = {
     "sombra": "Cartera del sistema",
     "ibkr_prueba": "Simulacro IBKR",
+    "ibkr_repaso": "Repaso IBKR",
     "ibkr_paper": "Cuenta paper IBKR",
     "sistema": "Sistema",
 }

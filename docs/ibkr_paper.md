@@ -144,6 +144,26 @@ Aplicar (y comprueba las dos precauciones de arriba). El simulacro empieza solo 
 termina solo (alerta «simulacro_fin»); entonces **vuelve a marcar «API solo lectura»**. Si el paso 1
 se rechaza por la API de solo lectura, avisa y lo reintenta al día siguiente.
 
+## Simulacro de repaso (ronda 2, condición 1 de la primera orden)
+
+El mismo guion de cinco sesiones con el código final, en su propia cuenta del libro (`ibkr_repaso`),
+programado en `config/ibkr.yaml` (`simulacro: {activo: true, ronda: 2, desde: AAAA-MM-DD}`): no
+empieza antes de `desde`. Novedades frente a la ronda 1:
+
+- en el paso 3 la orden fuera de mercado se **anula** y se comprueba que IBKR la da por anulada
+  (estado «anulada» en `order_submission`, migración 0018);
+- la subcuenta ya funciona: espera mientras dura el repaso y, al terminar, recupera los días que
+  esperó; lo que el repaso deja en la caja (comisiones, diferencias de precio) se suma a su desfase,
+  así que concilia sin descuadre;
+- la recuperación de días pendientes limita las descargas (3 por intento), no los días: antes, con
+  más de 3 sesiones pendientes, la subcuenta no volvía nunca (hallado al preparar el repaso).
+
+Fecha propuesta: desde el **15-1-2027**, fuera de la ventana de estabilidad de la Fase 3 (18-12 al
+14-1) y antes de la primera orden posible de la subcuenta (con 100 € + 250 €/mes y el umbral de
+500 €, no antes de febrero). Igual que en la ronda 1: desmarcar «API solo lectura» el 14-1 por la
+tarde y volver a marcarla tras la alerta «simulacro_fin» (salvo que para entonces se mantenga
+desmarcada para la primera orden).
+
 ## Qué hace el sistema y qué no
 
 - Solo se conecta a la propia máquina, puerto 4002 (`config/ibkr.yaml`; desde Docker,

@@ -153,6 +153,11 @@ class FakeIB:
         order.permId = 7000 + len(self.ex.placed)
         return NS(order=order, orderStatus=NS(status="PreSubmitted", filled=0), log=[])
 
+    def cancelOrder(self, order: Any) -> Any:
+        """Anula una orden del día: sale del libro de órdenes y no se ejecuta al cierre."""
+        self.ex.placed = [x for x in self.ex.placed if x[2] is not order]
+        return NS(order=order, orderStatus=NS(status="Cancelled", filled=0))
+
     def trades(self) -> list[Any]:
         """Órdenes vivas: las de hoy (una orden del día caduca al cierre, como en IBKR) y las que
         el bróker retiene (`ex.held`, p. ej., un día con su bolsa cerrada)."""
@@ -438,6 +443,25 @@ def test_a_missed_morning_is_caught_up_and_its_fills_reach_the_book(virtual: Any
     assert {f.order_ref for f in parse(ex.eod[days[k]]).fills} <= booked
     sub = [o for o in outs if isinstance(o, SubmitOutcome)]
     assert not [o for o in sub if o.blocked == "reconciliación fallida"]
+
+
+def test_a_long_outage_is_caught_up_and_the_subaccount_decides_again(virtual: Any) -> None:
+    """Más de 3 sesiones sin la mañana (IB Gateway caído una semana, la pausa del repaso): los
+    días se recuperan por tandas de 3 descargas y la subcuenta vuelve a decidir. Antes el tope
+    era de días: se recuperaban siempre los mismos 3 y la subcuenta no volvía (2026-12-17)."""
+    market, days, _ctx, arch = virtual
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    gap = frozenset(days[10:18])  # 8 sesiones sin mañana ni envío
+    outs = _run(db, ex, days[:26], arch, deposits=False, skip=gap)
+    waits = [str(o) for o in outs if "sigue en el próximo intento" in str(o)]
+    assert waits  # hubo tandas: el tope de descargas se respetó
+    with db.connect() as conn:
+        last = conn.execute(sa.select(sa.func.max(risk_decision.c.day)).where(
+            risk_decision.c.account == IB.ACCOUNT)).scalar()  # fmt: skip
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+    assert not frozen, frozen
+    assert last == days[24]  # vuelve a decidir cada día tras recuperar
 
 
 def test_the_statement_is_requested_for_the_exact_session() -> None:

@@ -454,7 +454,7 @@ order_submission = sa.Table(
     sa.Column("order", sa.JSON, nullable=True),
     sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
     sa.CheckConstraint(
-        "status IN ('enviando', 'enviada', 'rechazada', 'no_enviada', 'vetada')",
+        "status IN ('enviando', 'enviada', 'rechazada', 'no_enviada', 'vetada', 'anulada')",
         name="order_submission_status",
     ),
     sa.Index("ix_order_submission_ref", "account", "order_ref"),

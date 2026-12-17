@@ -139,7 +139,9 @@ def drill(
     if scratch == (make_url(url).database or ""):
         raise ValueError("la base del simulacro no puede ser la de producción")
     cfg = load_ibkr_config()
-    if cfg.drill:
+    from inversion.runtime import ibkr_drill as D
+
+    if D.active(admin, cfg):  # programado (ronda 2 con fecha futura) o terminado: no estorba
         raise RuntimeError("el simulacro de órdenes está activo: la mañana usaría el bróker")
     day = previous_session(today)
     report: dict[str, Any] = {"hoy": today.isoformat(), "sesion": day.isoformat()}

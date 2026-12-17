@@ -41,6 +41,8 @@ class FakeIB:
     log_messages: list[str] = field(default_factory=lambda: ["Order rejected - reason: sintético"])
     errorEvent: Any = field(default_factory=lambda: FakeEvent())
     previewed: list[tuple[Any, Any]] = field(default_factory=list)
+    cancelled: list[Any] = field(default_factory=list)
+    status_after_cancel: str = "Cancelled"
 
     def isConnected(self) -> bool:
         return self.connected
@@ -78,7 +80,12 @@ class FakeIB:
         return NS(order=order, orderStatus=NS(status=self.status_after_place, filled=0), log=log)
 
     def trades(self) -> list[Any]:
-        return [NS(order=o, orderStatus=NS(status="Submitted", filled=0)) for _, o in self.placed]
+        return [NS(order=o, orderStatus=NS(status="Submitted", filled=0)) for _, o in self.placed
+                if o not in self.cancelled]  # fmt: skip
+
+    def cancelOrder(self, order: Any) -> Any:
+        self.cancelled.append(order)
+        return NS(order=order, orderStatus=NS(status=self.status_after_cancel, filled=0))
 
     def whatIfOrder(self, contract: Any, order: Any) -> Any:
         self.previewed.append((contract, order))
@@ -321,6 +328,23 @@ def test_find_by_reference_among_live_and_completed_orders() -> None:
                        orderStatus=NS(status="Cancelled", filled=0))]  # fmt: skip
     dead = b.find("dead@1")
     assert dead is not None and dead.status == "rechazada"
+
+
+def test_cancel_a_live_order_by_its_reference() -> None:
+    """Repaso (ronda 2): anular una orden viva por su referencia; sin orden viva, nada que
+    anular; si IBKR no confirma la anulación, no se da por anulada."""
+    ib = FakeIB()
+    b = broker(ib)
+    assert b.cancel("abc@2027-06-08").status == "rechazada"  # aún no hay orden
+    b.submit(ORDER)
+    gone = b.cancel("abc@2027-06-08")
+    assert gone.status == "anulada" and ib.cancelled
+    assert b.cancel("abc@2027-06-08").status == "rechazada"  # ya no está viva
+    ib2 = FakeIB(status_after_cancel="PendingCancel")
+    b2 = broker(ib2)
+    b2.submit(ORDER)
+    slow = b2.cancel("abc@2027-06-08")
+    assert slow.status == "enviada" and slow.live
 
 
 def test_statement_abstains_until_flex_exists() -> None:

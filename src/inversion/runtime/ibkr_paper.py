@@ -70,18 +70,27 @@ def virtual_offset(events: list[Event], cushion: float,
     return offset
 
 
-def measured_offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> Any:
+def measured_offset(events: list[Event], archive: F.FlexArchive, cfg: Any,
+                    drill_cash: Callable[[Any], float] | None = None) -> Any:  # fmt: skip
     """El desfase de la subcuenta con el colchón MEDIDO: la caja del extracto Flex del primer día
     de la subcuenta (el de su primer flujo virtual), cuando aún no había operado. Así lo que dejó
     antes otra prueba en la cuenta paper (p. ej., el simulacro de órdenes) no descuadra. Sin flujos
-    virtuales todavía, sin desfase (nada que conciliar)."""
+    virtuales todavía, sin desfase (nada que conciliar).
+
+    `drill_cash(día)`: lo que un simulacro POSTERIOR al arranque de la subcuenta (el repaso) ha
+    movido en la caja de la cuenta paper hasta ese día (comisiones y diferencias de precio): el
+    colchón medido no lo incluye y sin él la subcuenta descuadraría al terminar el repaso."""
     days = [e.valid_from for e in events if is_virtual(e)]
     if not days:
         return None
     start = min(days)
     first = archive.load(start, cfg.allowed_prefixes)
-    return virtual_offset(events, float(F.cash_in(first, cfg.currency)),
-                          lambda day: cushion_income(archive, cfg, start, day))  # fmt: skip
+
+    def income(day: Any) -> float:
+        drill = drill_cash(day) if drill_cash is not None else 0.0
+        return cushion_income(archive, cfg, start, day) + drill
+
+    return virtual_offset(events, float(F.cash_in(first, cfg.currency)), income)
 
 
 def reconcile_statement(conn: sa.Connection, account: str, day: date, st: F.Statement, ctx: Any,
@@ -94,7 +103,7 @@ def reconcile_statement(conn: sa.Connection, account: str, day: date, st: F.Stat
     events = [e for e in load(conn, account, now) if e.valid_from <= day]
     if cfg.virtual:
         try:
-            offset = measured_offset(events, archive, cfg)
+            offset = measured_offset(events, archive, cfg, _repaso_cash(conn, now, ctx))
         except F.FlexError as err:
             K.raise_alert_once(conn, account, "urgente", "envio_bloqueado",
                                f"conciliación diaria imposible: sin el extracto del primer día de "
@@ -154,6 +163,12 @@ def statement_of(engine: sa.Engine, now: datetime, account: str, day: Any, cfg: 
         return alert(why + ": sin decisión hoy") if last_try else Waiting(why)
     archive.save(data, cfg.allowed_prefixes)
     return st
+
+
+def _repaso_cash(conn: sa.Connection, now: datetime, ctx: Any) -> Callable[[Any], float]:
+    from inversion.runtime import ibkr_drill as D
+
+    return D.cash_effect(conn, now, ctx.tax_cfg)
 
 
 DRILL_PREFIX = "sim-"  # referencias de las órdenes del simulacro (runtime.ibkr_drill)
@@ -241,10 +256,19 @@ def catch_up(engine: sa.Engine, now: datetime, account: str, day: date, cfg: Any
     if last is None or previous_session(day) <= last:
         return None
     missing = [d for d in sessions_between(last, previous_session(day)) if d > last]
-    for d in missing[:CATCH_UP_PER_RUN]:
+    # El tope es de DESCARGAS (límite de IBKR), no de días: los días ya archivados se reimportan
+    # en local (la importación es idempotente). Antes el tope era de días y, como los recuperados
+    # no se deciden, la última sesión decidida no avanzaba: con más de 3 días pendientes se
+    # recuperaban siempre los mismos 3 y la subcuenta no volvía nunca (hallado 2026-12-17).
+    downloads = 0
+    for i, d in enumerate(missing):
         try:
             st: F.Statement | Waiting = archive.load(d, cfg.allowed_prefixes)
         except F.FlexError:
+            if downloads >= CATCH_UP_PER_RUN:
+                return Waiting(f"recuperados {i} de {len(missing)} días sin importar; sigue en "
+                               "el próximo intento")  # fmt: skip
+            downloads += 1
             st = statement_of(engine, now, account, d, cfg, fetch, archive, last_try)
         if isinstance(st, Waiting):
             return Waiting(f"recuperando el {d}: {st.reason}")
@@ -261,9 +285,6 @@ def catch_up(engine: sa.Engine, now: datetime, account: str, day: date, cfg: Any
                 return Waiting(f"importación del {d} rechazada: {err}")
             if cfg.virtual:  # la aportación del mes no se pierde si ese día era el primero
                 _virtual_flows(conn, account, ctx, d, now)
-    if len(missing) > CATCH_UP_PER_RUN:
-        return Waiting(f"recuperados {CATCH_UP_PER_RUN} de {len(missing)} días sin importar; "
-                       "sigue en el próximo intento")  # fmt: skip
     return None
 
 
@@ -382,7 +403,8 @@ def _submit_window(engine: sa.Engine, now: datetime, account: str, client: Any,
                  if (isin := ctx.market.info[iid].isin_on(today))}  # fmt: skip
         with engine.connect() as conn:
             try:
-                offset = (measured_offset(load(conn, account, now), archive, cfg)
+                offset = (measured_offset(load(conn, account, now), archive, cfg,
+                                          _repaso_cash(conn, now, ctx))
                           if cfg.virtual else None)  # fmt: skip
             except F.FlexError as err:  # sin colchón no hay conciliación: no sale nada, y se
                 msg = f"envío sin salir: sin el extracto del primer día de la subcuenta ({err})"

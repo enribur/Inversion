@@ -46,7 +46,7 @@ def _account(engine: sa.Engine, cfg: IbkrConfig) -> str:
     from inversion.runtime import ibkr_drill as D
     from inversion.runtime.ibkr_paper import ACCOUNT
 
-    return D.ACCOUNT if D.active(engine, cfg) else ACCOUNT
+    return D.account_of(cfg) if D.active(engine, cfg) else ACCOUNT
 
 
 def check(engine: sa.Engine, now: datetime,

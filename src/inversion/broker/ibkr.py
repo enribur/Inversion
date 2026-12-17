@@ -97,6 +97,8 @@ class IbkrConfig:
     exchanges: dict[str, str]
     virtual: bool = False  # subcuenta virtual dentro de la cuenta paper (runtime.ibkr_paper)
     drill: bool = False  # simulacro de órdenes activo (runtime.ibkr_drill; pausa la subcuenta)
+    drill_round: int = 1  # 1: simulacro del 2.5 (ibkr_prueba); 2: repaso (ibkr_repaso)
+    drill_from: date | None = None  # el simulacro no empieza antes de esta sesión
 
 
 def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
@@ -119,7 +121,15 @@ def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
                       prefixes, str(raw["divisa"]),
                       {str(k): str(v) for k, v in raw["bolsas"].items()},
                       bool(virtual.get("activa", False)),
-                      bool(drill.get("activo", False)))  # fmt: skip
+                      bool(drill.get("activo", False)),
+                      int(drill.get("ronda", 1)),
+                      _as_date(drill.get("desde")))  # fmt: skip
+
+
+def _as_date(v: Any) -> date | None:
+    if v is None or isinstance(v, date):
+        return v
+    return date.fromisoformat(str(v))
 
 
 class IbClient(Protocol):
@@ -131,6 +141,7 @@ class IbClient(Protocol):
     def reqContractDetails(self, contract: Any) -> list[Any]: ...
     def reqMarketRule(self, marketRuleId: int) -> Any: ...
     def placeOrder(self, contract: Any, order: Any) -> Any: ...
+    def cancelOrder(self, order: Any) -> Any: ...
     def whatIfOrder(self, contract: Any, order: Any) -> Any: ...
     def trades(self) -> list[Any]: ...
     def reqCompletedOrders(self, apiOnly: bool) -> list[Any]: ...
@@ -270,6 +281,22 @@ class IbkrBroker:
             return Ack("rechazada", str(t.order.permId or t.order.orderId), t.orderStatus.status)
         return Ack("enviada", str(t.order.permId or t.order.orderId), t.orderStatus.status,
                    live=t.orderStatus.status in LIVE)  # fmt: skip
+
+    def cancel(self, order_ref: str) -> Ack:
+        """Anula una orden viva por su referencia (simulacro de repaso). Sin orden viva, nada."""
+        self._ready()
+        live = [t for t in self.client.trades()
+                if t.order.orderRef == order_ref and t.orderStatus.status in LIVE]  # fmt: skip
+        if not live:
+            return Ack("rechazada", None, f"{order_ref}: no hay orden viva que anular")
+        t = live[-1]
+        t = self.client.cancelOrder(t.order) or t  # ib_async devuelve la Trade, que se actualiza
+        self.client.sleep(self.cfg.wait_s)
+        st = t.orderStatus.status
+        bid = str(t.order.permId or t.order.orderId)
+        if st in DEAD:
+            return Ack("anulada", bid, f"anulada en IBKR ({st})")
+        return Ack("enviada", bid, f"anulación pedida; estado {st}", live=True)
 
     def _build(self, order: Mapping[str, Any]) -> tuple[Any, Any, float] | Ack:
         """El contrato con su ruta y la orden de IBKR, o el rechazo de lo que el sistema no envía.
