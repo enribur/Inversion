@@ -113,6 +113,16 @@ deterministas: `prudente` supera la batería, `ingenuo` (obedece las inyecciones
 competencia no tiene potencia (2 decisiones con resultado) y, con el objetivo de renta variable en el mínimo de su
 banda, el Risk Engine anula casi cualquier freno a las compras de renta variable.
 
+**Estado del 3.5 (2026-12-17): EN CURSO.** Simulacro de recuperación completa (`ops/recovery_drill.py`, trabajo
+`simulacro_recuperacion`, miércoles 12:30) **superado** el 17-12: la copia de las 03:30 se restaura en una base
+aparte en unos 2 minutos, se lleva al esquema del código y la mañana repetida sin red (extractos Flex de una copia
+del archivo, sin IB Gateway ni correo) da la misma decisión, el mismo libro y ninguna congelación en las dos
+cuentas. El primer intento falló y dejó una lección: la copia era anterior a las migraciones 0015-0017 y restaurar
+sin migrar no sirve al código nuevo; el simulacro ahora migra (`alembic upgrade head`) y la imagen lleva las
+migraciones. Crítica: repitió un día corriente («mes ya decidido»); la decisión mensual se ejercitará con un simulacro
+manual el 5-1-2027 después de la mañana (la que decide el 4-1, primera sesión de enero). Pendiente: ventana de estabilidad de 4 semanas con el cierre de diciembre (hasta el 14-1-2027),
+ejecución de referencia del banco con el modelo real, revisión independiente del código e informe de la puerta.
+
 Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
 
 **Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la
