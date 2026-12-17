@@ -1,8 +1,15 @@
-# Plan de la Fase 4: paper trading autónomo — revisión 1 (PROPUESTA, 2026-12-17)
+# Plan de la Fase 4: paper trading autónomo — revisión 1 (APROBADO el 2026-12-17)
 
 Referencia: `docs/diseno.md` §12 (fila Fase 4), §7.1.9 y §7.5 (paper y puerta «apta para capital real»), §15.3
 (autonomía N3 en paper, bajada de nivel automática) y §16.6 (shadow del agente). Entrada: Fase 3 cerrada el
 2026-12-17 (`docs/puerta_fase3.md`), con sus pendientes terminándose en marcha.
+
+**Aprobación (2026-12-17):**
+- **D1 = 1 mes** (decisión del titular, frente a los 6 recomendados y al mínimo de §7.1.9). Se declara como
+  desviación del diseño (§0.6).
+- **D2:** 5.000 € ficticios en la subcuenta paper.
+- **D3:** el agente en shadow solo si supera A0 v2.
+- **D4:** el paper empieza a contar en cuanto estén el preregistro 4.1 y la escala 4.2.
 
 **Forma de trabajar (titular, 2026-12-17):** no se espera a fechas. Lo pendiente no son salvedades, es trabajo que se
 termina en marcha con su comprobación. En cada transición de fase: copia, revisión completa, nuevo análisis y
@@ -37,6 +44,19 @@ empieza en shadow (A0).
 4. **El agente no supera A0 v1.** Si tampoco supera A0 v2, la Fase 4 sigue sin él: no bloquea la puerta del núcleo.
 5. **El inicio de sesión semanal de IB Gateway es humano.** Sin él no hay envío y el sistema se abstiene. Las
    ausencias del titular (viaje del 26-12 al 4-1) son abstenciones previstas, no incidentes, pero se cuentan.
+
+6. **Un mes de paper (D1) no mide la implementación con potencia.** Con la decisión mensual, un mes es **una**
+   decisión y unas pocas órdenes. Sirve para ver que el circuito completo funciona con escala:
+   - envío y ejecución;
+   - extracto;
+   - conciliación;
+   - informe.
+
+   No sirve para estimar el deslizamiento ni la fidelidad. Cómo se compensa sin esperar:
+   - **El paper no se apaga al cerrar la fase:** sigue en paralelo durante la Fase 5 y es su medida continua.
+   - **La Fase 5 empieza en N1** (aprobación por lote) **y con el capital real mínimo** (los 100 € + 250 €/mes).
+   - **El capital real solo crece por tramos** cuando el paper y lo real acumulen la evidencia de §2. Lo que no
+     se mide en un mes se exige antes de cada aumento de capital, no antes del primer euro.
 
 ## 1. Hitos
 
@@ -128,8 +148,17 @@ el proceso diario, y siempre con su copia de imagen para volver atrás.
 
 ## 2. Puerta de la Fase 4 → entrada a la Fase 5 («apta para capital real», §7.5)
 
-Se fija con detalle en el preregistro 4.1. Propuesta:
-- al menos 6 meses de paper en N3 (objetivo 12);
+Se fija con detalle en el preregistro 4.1. Con D1 = 1 mes, la puerta se parte en dos:
+
+**Para cerrar la Fase 4 (1 mes) y empezar la Fase 5 en N1 con el capital mínimo:**
+- una decisión mensual completa en paper a escala, de principio a fin: plan, envío, ejecución, extracto,
+  conciliación al céntimo e informe;
+- cero descuadres sin explicar y toda incidencia con causa y corrección;
+- simulacro de repaso de IBKR superado;
+- límites preventivos puestos en IBKR por el titular.
+
+**Para cada aumento del capital real en la Fase 5 (con el paper siguiendo en paralelo):**
+- al menos 6 meses acumulados de paper en N3 (objetivo 12);
 - cero descuadres de conciliación sin explicar;
 - toda incidencia con causa y corrección;
 - deslizamiento real ≤ 1,5× el modelado; comisiones reales dentro del modelo;
@@ -143,7 +172,7 @@ investigación (§7.1.9). No se cambian tolerancias tras ver datos.
 
 ## 3. Decisiones del titular
 
-- **D1. Duración:** 6 meses mínimo, ampliable a 12 si algo no es concluyente (recomendado).
+- **D1. Duración:** 1 mes (decidido; recomendado era 6). Ver §0.6.
 - **D2. Escala del paper:** 5.000 € ficticios + 250 €/mes en la subcuenta paper; la sombra con 100 € (recomendado;
   rango razonable 3.000-5.000 €).
 - **D3. Agente:** entra en shadow solo si supera A0 v2 (recomendado).
