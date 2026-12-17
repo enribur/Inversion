@@ -11,8 +11,10 @@ from sqlalchemy import create_engine
 from inversion.db.schema import metadata
 
 config = context.config
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# Quien migra desde otro proceso (el simulacro de recuperación, dentro de un trabajo de Dagster)
+# pasa configure_logger=False: si no, fileConfig desactivaría los registros de ese proceso.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 
 def _url() -> str:

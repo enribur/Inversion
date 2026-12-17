@@ -75,6 +75,7 @@ def migrate(url: str) -> None:
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.attributes["url"] = url
+    cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, "head")
 
 
