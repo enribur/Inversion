@@ -28,7 +28,12 @@ sus costes (deslizamiento, comisión mínima) y su precio de ejecución (cierre 
 motor y en el gemelo a la vez; deciden A y B, las demás se publican. El motor recibe la liquidez
 mínima siempre del sistema (owner_floor), como el plan y el gemelo.
 
+Séptima ejecución (2026-12-17, `--control`): control de regresión con el código actual, sin
+cambiar política, preregistro ni tolerancias. NO decide: el veredicto de la puerta sigue siendo el
+de la sexta («aceptada por el titular»). Comprueba que los cambios desde el 9-12 no lo alteran.
+
 Uso:  uv run python scripts/puerta_fase2.py           (cuenta: registra en fase2_implementacion)
+      uv run python scripts/puerta_fase2.py --control (séptima: control de regresión, no decide)
       uv run python scripts/puerta_fase2.py --smoke   (prueba corta sin registro)
 """
 
@@ -73,6 +78,8 @@ from inversion.simulation.selection import load_prereg
 from inversion.validation.tracking import MlflowTracker, SinRegistro, Tracker
 
 FAMILY = "fase2_implementacion"
+CONTROL = "--control" in sys.argv
+RUN_NAME = "ejecucion7_control" if CONTROL else "ejecucion6"
 PREREG_E = "preregistro_2_7e.yaml"
 EXECUTIONS = {"cierre_sesion_siguiente": (Execution.CIERRE_SIGUIENTE, "cierre"),
               "apertura_sesion_siguiente": (Execution.APERTURA_SIGUIENTE, "apertura")}  # fmt: skip
@@ -368,7 +375,7 @@ def main(smoke: bool) -> Path:
     out_dir = Path(os.environ.get("SCRATCH", "/tmp")) if smoke else REPO_ROOT / "docs" / "calidad"
     out = (
         out_dir
-        / f"{datetime.now(UTC).date()}_puerta_fase2_ejecucion6{'_smoke' if smoke else ''}.md"
+        / f"{datetime.now(UTC).date()}_puerta_fase2_{RUN_NAME}{'_smoke' if smoke else ''}.md"
     )
     out.write_text(render_all(results, oc, G, pre_e, smoke, secs), encoding="utf-8")
     print(out)
@@ -548,7 +555,16 @@ def render_all(results: dict[str, dict[str, Any]], oc: dict[str, dict[str, float
                pre_e: dict[str, Any], smoke: bool, secs: float) -> str:  # fmt: skip
     L: list[str] = []
     a = L.append
-    a(f"# Puerta de la Fase 2: sexta ejecución (preregistro 2.7e) — {datetime.now(UTC).date()}")
+    if CONTROL:
+        a(f"# Puerta de la Fase 2: séptima ejecución, CONTROL DE REGRESIÓN (no decide) — "
+          f"{datetime.now(UTC).date()}")  # fmt: skip
+        a("")
+        a("Mismo preregistro (2.7e), misma política y mismas tolerancias que la sexta, con el "
+          "código actual. No decide: el veredicto sigue siendo el de la sexta («aceptada por el "
+          "titular»). Las diferencias se explican en el informe de la puerta de la Fase 3.")
+        a("")
+    else:
+        a(f"# Puerta de la Fase 2: sexta ejecución (preregistro 2.7e) — {datetime.now(UTC).date()}")
     a("")
     if smoke:
         a("**PRUEBA (smoke): ventanas cortas, no registrada. No vale como puerta.**")
@@ -557,7 +573,8 @@ def render_all(results: dict[str, dict[str, Any]], oc: dict[str, dict[str, float
       "envío real (verificador, títulos al precio límite, ejecución solo si el precio de la "
       "variante alcanza el límite). Motor y gemelo con los mismos costes, el mismo precio de "
       "ejecución y la liquidez mínima siempre. 100 € iniciales y 250 €/mes. Tiempo total: "
-      f"{secs / 60:.0f} min. Es la ejecución número seis sobre el mismo recorrido.")  # fmt: skip
+      f"{secs / 60:.0f} min. Es la ejecución número {'siete' if CONTROL else 'seis'} sobre el "
+      "mismo recorrido.")  # fmt: skip
     a("")
     sections, table = [], []
     for name, r in results.items():
