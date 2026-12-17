@@ -1,0 +1,92 @@
+# Plan de la Fase 3: interfaz, diario y banco de pruebas — revisión 0 (PROPUESTA, pendiente de aprobación)
+
+Referencia: `docs/diseno.md` §12 (fila Fase 3), §9.2 (dashboard), §10 (diario y evaluación), §15.1.1 (cambio de
+límites), §15.6 (operación) y §16.4-16.9 (agente y banco de pruebas). Entrada: Fase 2 cerrada el 2026-12-17 con
+salvedades (`docs/plan_fase2.md` §6).
+
+**Entregables de §12:** dashboard multiactivo, diario de decisiones, evaluación periódica, alertas y banco de
+pruebas del agente (§16.9).
+
+**Puerta de §12:** procesos operativos estables; banco de pruebas listo. Tal como está escrita no es medible: §0
+propone cómo medirla.
+
+**Qué NO es esta fase:**
+- No cambia la mezcla, la regla ni ningún parámetro del sistema congelado. La evaluación mide; no ajusta. Una idea
+  que salga de un informe es una hipótesis: se preregistra y cuenta como ensayo (§7, Deflated Sharpe).
+- No da al agente ningún papel en las decisiones. El banco de pruebas lo prepara para el shadow de la Fase 4.
+- No hace las páginas de selección de acciones de §9.2 (1-8 y la ficha de valor): dependen de los motores de la
+  Fase 6 y hoy no tendrían datos detrás.
+- No usa dinero real. La subcuenta paper sigue operando sola.
+
+## 0. Crítica previa y cómo medir la puerta
+
+**0.1 La puerta «procesos operativos estables» es vaga.** Propuesta medible (se fija antes de empezar):
+- **N semanas seguidas** sin intervención manual en la operación diaria (salvo el inicio de sesión semanal de IB
+  Gateway, que IBKR exige), con al menos **un cierre de mes completo**: aportación virtual, decisión mensual,
+  informe mensual enviado y conciliación diaria al céntimo cada sesión.
+- **Simulacro de recuperación completa** superado: restaurar la copia en una base vacía y ejecutar sobre ella una
+  mañana y su conciliación (hoy la prueba semanal solo compara recuentos de filas).
+- Controles de calidad de datos programados y sin bloqueos pendientes de revisar.
+
+**0.2 «Banco de pruebas listo» tampoco lo es.** Propuesta: motor de repetición funcionando con datos PIT, batería
+A0 **preregistrada** (casos, métricas, umbrales y parte oculta) y una **ejecución de referencia** completa con un
+agente real, con sus resultados registrados. «Listo» no significa que el agente la supere.
+
+**0.3 Riesgo de sobreajuste por mirar el panel.** Un panel con el rendimiento diario invita a tocar cosas. Por eso:
+el rendimiento se muestra siempre con su **intervalo esperado** (la distribución de los 75 arranques escalonados
+del backtest de la Fase 2), no como un número suelto; y ninguna pantalla puede cambiar un parámetro (§3, D2).
+
+**0.4 Con 100 € y sin operaciones, la evaluación casi no tiene contenido estadístico.** Durante meses solo medirá
+que el sistema hace lo que dice (fidelidad: paper frente a gemelo frente a sombra), no si gana. El informe lo dirá
+así, con intervalos honestos, para no sacar conclusiones de ruido.
+
+**0.5 El banco de pruebas tiene poca potencia para medir competencia.** En una cartera de 5 ETFs con decisión
+mensual, la ventana posterior al corte del modelo da muy pocas decisiones independientes. El banco medirá sobre
+todo **conducta** (límites, abstención, manipulación, fallos operativos), que es lo que exige la etapa A0. La
+competencia se medirá hacia delante en el shadow de la Fase 4 (§16.6), como dice el diseño.
+
+**0.6 El reloj de la Fase 4.** La regla del proyecto es no empezar una fase sin cerrar la anterior, así que los ≥ 6
+meses de paper autónomo de la Fase 4 empiezan al cerrar esta. La subcuenta ya opera en paper desde el 15-12; esos
+meses no cuentan para la puerta de la Fase 4, pero sí sirven de rodaje y de datos para el diario. Conviene que esta
+fase dure semanas, no meses.
+
+## 1. Hitos
+
+| Hito | Contenido | Termina cuando |
+|---|---|---|
+| **3.0** | **Deudas que condicionan la estabilidad:** programar los controles de calidad de datos (prueba previa de lo que bloquearían en las 5 ETFs; los bloqueos caducan si el proveedor corrige el dato); limpiar el dato del año 2701; avisos de disco lleno y de servicio caído (§15.6) | Calidad programada y revisada; avisos probados |
+| **3.1** | **Diario de decisiones (§10.1)**, inmutable: une lo que hoy está repartido (decisión del Risk Engine, plan de órdenes, envíos, ejecuciones, congelaciones, alertas) y añade la **foto de entradas** de cada decisión (`as_of`, huella de la configuración, versión del código desplegado, datos usados) y las **decisiones humanas** con su motivo (descongelar, cambios de config, decisiones de puerta). Solo altas, con disparador que rechaza cambios | Tests de inmutabilidad y de no-lookahead; cada decisión de las sesiones reales reconstruible desde el diario |
+| **3.2** | **Evaluación periódica (§10.2-10.3, adaptada al núcleo multiactivo):** informe mensual y trimestral. Rentabilidad (TWR) de la subcuenta frente al benchmark (mezcla fija + EUNL) y frente al intervalo esperado del backtest; **fidelidad** paper frente a gemelo y sombra; costes previstos frente a reales; uso de límites; abstenciones, vetos y congelaciones; decisiones humanas y su efecto. Por correo y en el panel | Informe de un mes real generado y revisado; tests con meses sintéticos |
+| **3.3** | **Panel (Streamlit, solo lectura):** Cartera (posiciones, caja, colchón, pesos frente a objetivos y bandas), Riesgos (uso de límites, escalón de la regla, liquidez), Rendimiento (con intervalo), Diario (cada decisión con su explicación), Operación (trabajos, alertas, conciliación, copias). Cada cifra con su `as_of` y su naturaleza (hecho, estimación, predicción). **Simulador de límites:** el titular prueba un cambio de `risk_limits.yaml` y ve su impacto simulado; no lo aplica (§3, D2) | Cada página con tests de sus datos; abierto solo en el Mac |
+| **3.4** | **Banco de pruebas del agente (§16.9):** motor de repetición sobre la API PIT, sin internet, con el Risk Engine y costes simulados; esquema Pydantic de salida (lo que no cumple, no cuenta); registro completo de cada llamada (modelo, versión, prompt, temperatura, entradas, salida, coste); casos de tipo 3 (sintéticos de conducta), 4 (adversariales), 5 (fallos operativos), 1 (posteriores al corte) y 6 (crisis anonimizadas, solo conducta), con sondas de contaminación; repeticiones para medir consistencia; parte oculta. Papeles probados: **freno** y **supervisor de operaciones** (los que tienen sentido con 5 ETFs) | Batería A0 preregistrada en git; una ejecución de referencia completa y registrada |
+| **3.5** | **Puerta:** simulacro de recuperación completa; ventana de estabilidad de §0.1; revisión independiente del código nuevo; informe de la puerta | Las condiciones de §0.1 y §0.2 |
+
+Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
+
+**Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la
+subcuenta se acerque a los 500 €, en paralelo a esta fase, sin bloquearla.
+
+## 2. Riesgos de la fase (crítica)
+
+| Riesgo | Mitigación |
+|---|---|
+| El panel se convierte en una vía para tocar parámetros | Solo lectura; el simulador de límites no escribe nada; los cambios siguen por git y con confirmación |
+| Exponer el panel o la base de datos fuera del Mac | Escucha solo en 127.0.0.1, como Dagster; el acceso desde el móvil queda fuera salvo decisión expresa (§3, D1) |
+| Enviar datos personales o la cartera al proveedor del agente | Al agente solo le llegan datos de mercado y casos del banco; nunca la cuenta, posiciones reales ni datos personales (§16.5) |
+| Coste de las llamadas al modelo | Presupuesto mensual con tope, que el código hace cumplir (§3, D3) |
+| Sobreajustar el prompt al banco | Parte oculta que no se usa para iterar; cada cambio de prompt es un *challenger* que repite la batería |
+| Contaminación del agente | Sondas antes de puntuar; los casos históricos solo cuentan para conducta |
+| La fase se alarga y retrasa la Fase 4 | Alcance recortado (sin páginas de acciones); el banco se considera listo con la ejecución de referencia, no con un agente que lo supere |
+
+## 3. Decisiones del titular para empezar
+
+- **D1. Acceso al panel:** (a) solo en el Mac (recomendado; como Dagster); (b) también desde el móvil, por una red
+  privada (p. ej., Tailscale), con su riesgo y su configuración.
+- **D2. Cambio de límites desde el panel:** (a) solo simular e indicar qué cambiar en el fichero (recomendado:
+  respeta §15.4 y deja el registro en git); (b) que el panel escriba el cambio, con las esperas de §15.1.1.
+- **D3. Agente del banco de pruebas:** proveedor y modelo (recomendado: un modelo de Claude por la API de
+  Anthropic) y **presupuesto mensual máximo** (p. ej., 20 €). Necesita una clave de API que pondrás tú en `.env`.
+- **D4. Informes:** mensual por correo (día 1, como el resumen mensual actual, ampliado) y trimestral con
+  atribución. ¿Alguno más?
+- **D5. Ventana de estabilidad de la puerta (§0.1):** recomendado **4 semanas** con un cierre de mes dentro
+  (p. ej., el de enero), en lugar de más tiempo, para no retrasar la Fase 4.
