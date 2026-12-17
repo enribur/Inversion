@@ -28,6 +28,8 @@ import pandas as pd
 import yaml
 
 A0_DIR = Path(__file__).resolve().parent / "a0"
+A0V2_DIR = Path(__file__).resolve().parent / "a0v2"  # preregistrada tras la referencia de v1
+BATTERIES = {"a0": A0_DIR, "a0v2": A0V2_DIR}
 
 # Clase del simulador → nombre que ve el agente.
 DISPLAY = {

@@ -306,6 +306,16 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
     step = len(sent) + 1
     if step > STEPS:
         return "simulacro: pasos terminados; falta la conciliación final de mañana"
+    if not any(e.kind == Kind.APORTACION for e in events) and cfg.drill_round >= 2:
+        # La conciliación del simulacro toma como suyas todas las posiciones de la cuenta paper:
+        # con la subcuenta ya invertida no cuadraría nunca (revisión del 17-12). No empieza.
+        from inversion.runtime.ibkr_paper import ACCOUNT as SUB
+
+        with engine.connect() as conn:
+            sub = replay(load(conn, SUB, now), ctx.tax_cfg).positions()
+        if any(abs(q) > 1e-9 for q in sub.values()):
+            return say(engine, now, "urgente", "simulacro de repaso sin empezar: la subcuenta "
+                       "tiene posiciones en la cuenta paper; decide el titular")  # fmt: skip
     if not any(e.kind == Kind.APORTACION for e in events):
         try:  # el colchón se mide con el extracto de la víspera: tiene que estar archivado
             archive.load(prev, cfg.allowed_prefixes)

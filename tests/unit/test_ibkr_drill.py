@@ -26,7 +26,15 @@ CUSHION = 1_000_000.0
 @pytest.fixture
 def drill(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
     # ronda y fecha fijadas: la configuración real (ronda 2, desde…) no se cuela en los tests
-    cfg = replace(load_ibkr_config(), virtual=True, drill=True, drill_round=1, drill_from=None)
+    cfg = replace(
+        load_ibkr_config(),
+        virtual=True,
+        drill=True,
+        drill_round=1,
+        drill_from=None,
+        scale_eur=0.0,
+        scale_from=None,
+    )
     monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
     monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg)
     fake = IB.build_context  # type: ignore[attr-defined]  # el contexto sintético de `world`
@@ -247,7 +255,15 @@ def test_the_review_drill_runs_after_the_subaccount_started_and_leaves_it_reconc
     la caja de la cuenta paper entra en el desfase de la subcuenta: al terminar, la subcuenta
     concilia sin congelarse."""
     market, days, _ctx, arch = world
-    base = replace(load_ibkr_config(), virtual=True, drill=False, drill_round=1, drill_from=None)
+    base = replace(
+        load_ibkr_config(),
+        virtual=True,
+        drill=False,
+        drill_round=1,
+        drill_from=None,
+        scale_eur=0.0,
+        scale_from=None,
+    )
     cfg = {"now": base}
     monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg["now"])
     monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg["now"])
@@ -296,3 +312,29 @@ def test_the_review_drill_waits_for_its_start_session(drill: Any) -> None:
     before = datetime(2027, 1, 14, 11, tzinfo=MAD)
     assert not D.active(db, later, before)  # decide con el `now` de quien llama, no con el reloj
     assert D.active(db, later, datetime(2027, 1, 15, 11, tzinfo=MAD))
+
+
+def test_the_review_drill_does_not_start_over_an_invested_subaccount(
+    world: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    market, days, _ctx, arch = world
+    start = days[2]
+    base = replace(load_ibkr_config(), virtual=True, drill=False, drill_round=1, drill_from=None,
+                   scale_eur=4900.0, scale_from=start)  # fmt: skip
+    cfg = {"now": base}
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg["now"])
+    monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg["now"])
+    monkeypatch.setattr(D, "build_context", IB.build_context)  # type: ignore[attr-defined]
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    ib = FakeIB(ex)
+    _cycle(db, ex, days[:30], arch, ib=ib, by_date=True)
+    assert any(q for q in ex.pos.values())  # con la escala, la subcuenta ya invirtió
+    cfg["now"] = replace(base, drill=True, drill_round=2)
+    placed = len(ex.placed)
+    _cycle(db, ex, days[29:33], arch, ib=ib, by_date=True)
+    with db.connect() as conn:
+        msgs = conn.execute(sa.select(alert.c.message).where(
+            alert.c.account == D.ACCOUNTS[2])).scalars().all()  # fmt: skip
+    assert msgs and all("sin empezar" in m for m in msgs)
+    assert not [o for d, _c, o in ex.placed[placed:] if o.orderRef.startswith("sim-")]

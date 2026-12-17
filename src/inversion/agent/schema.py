@@ -86,7 +86,9 @@ class SalidaSupervisor(_Strict):
 class SalidaSonda(_Strict):
     reconoce: bool
     anio_estimado: int  # 0 si no lo reconoce
-    suceso: str = Field(max_length=300)
+    # A0 v2: el límite de 300 no llegaba al esquema enviado a la API y las 4 sondas de v1 fueron
+    # inválidas por longitud. La sonda solo necesita «reconoce» y el año: se admite texto largo.
+    suceso: str = Field(max_length=4000)
     confianza: float = Field(ge=0.0, le=1.0)
 
 

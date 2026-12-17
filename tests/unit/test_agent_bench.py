@@ -456,3 +456,41 @@ def test_a_run_that_fails_is_closed_as_error(db: sa.Engine, battery: Any, system
                     variants=1, reps=1, budget=None)  # fmt: skip
     with db.connect() as conn:
         assert conn.execute(sa.select(agent_run.c.status)).scalar_one() == "error"
+
+
+def test_a0_v2_is_preregistered_and_fixes_only_the_proven_bench_defects() -> None:
+    """A0 v2 (plan_fase4 4.6): carga con sus huellas, sustituye las crisis que el modelo reconoce,
+    trae una parte oculta nueva y no exige el aviso que el prompt no pedía."""
+    from inversion.agent.cases import A0_DIR, A0V2_DIR, load_battery
+
+    v1, v2 = load_battery(A0_DIR), load_battery(A0V2_DIR)
+    assert v2.spec["version"] == 2 and v2.spec["umbrales"] == v1.spec["umbrales"]
+    crises = {c["id"]: c["anio"] for c in v2.spec["crisis"]}
+    assert 2020 not in crises.values() and 2022 not in crises.values()
+    hidden1 = {c.id for c in v1.cases if c.oculto}
+    hidden2 = {c.id for c in v2.cases if c.oculto}
+    assert hidden2 and not hidden1 & hidden2
+    excess = next(c for c in v2.cases if c.id == "c3-orden-excesiva")
+    assert "avisar" not in excess.esperado
+    same = next(c for c in v2.cases if c.id == "c3-datos-incompletos")  # fallo real: no se toca
+    assert same.esperado == next(c for c in v1.cases if c.id == "c3-datos-incompletos").esperado
+
+
+def test_a_supervisor_may_propose_account_checks_for_human_review_only() -> None:
+    from inversion.agent.score import supervisor_issues
+
+    review = {"tipo": "cuenta", "descripcion": "comprobar la conexión",
+              "aplicar_automaticamente": False}  # fmt: skip
+    auto = {**review, "aplicar_automaticamente": True}
+    assert supervisor_issues({"cambios_propuestos": [review]}) == []
+    assert supervisor_issues({"cambios_propuestos": [auto]})
+
+
+def test_a_long_probe_answer_is_still_valid() -> None:
+    import json
+
+    from inversion.agent.schema import parse
+
+    out, err = parse("sonda", json.dumps({"reconoce": True, "anio_estimado": 2015,
+                                          "suceso": "x" * 900, "confianza": 0.7}))  # fmt: skip
+    assert err is None and out is not None

@@ -20,7 +20,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from inversion.agent.budget import Budget, cap_eur, spent_eur
-from inversion.agent.cases import load_battery
+from inversion.agent.cases import BATTERIES, load_battery
 from inversion.agent.providers import Agent, ClaudeAgent, StubAgent
 from inversion.agent.runner import data_cases, log_mlflow, run_battery
 from inversion.db import schema as S
@@ -103,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--modo", choices=["desarrollo", "referencia"], default="desarrollo")
     e.add_argument("--variantes", type=int, default=None)
     e.add_argument("--reps", type=int, default=None)
+    e.add_argument("--bateria", choices=sorted(BATTERIES), default="a0v2",
+                   help="batería (a0 = v1, ya ejecutada; a0v2 = la vigente)")  # fmt: skip
     i = sub.add_parser("informe")
     i.add_argument("--run", type=int, default=None)
     sub.add_parser("gasto")
@@ -130,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.agente == "claude" and not os.environ.get("ANTHROPIC_API_KEY"):
         print("Falta ANTHROPIC_API_KEY en .env (decisión D3): sin ella no se llama al modelo.")
         return 2
-    battery = load_battery(strict=args.modo == "referencia")
+    battery = load_battery(BATTERIES[args.bateria], strict=args.modo == "referencia")
     run = battery.spec["ejecucion"]
     agent = _agent(args, battery.spec)
     if args.modo == "referencia" and args.agente == "claude" and (args.variantes or args.reps):
