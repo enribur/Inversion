@@ -98,3 +98,18 @@ def test_calls_and_results_are_append_only(engine: sa.Engine) -> None:
         ):
             with pytest.raises(sa.exc.DBAPIError, match="solo admite altas"), engine.begin() as c:
                 c.execute(stmt)
+
+
+def test_only_one_bench_run_at_a_time(engine: sa.Engine) -> None:
+    """Revisión 3.5: dos ejecuciones a la vez podrían pasarse juntas del tope."""
+    from inversion.agent.runner import LOCK_KEY, _exclusive
+
+    with engine.connect() as other:
+        assert other.execute(sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY}).scalar()
+        try:
+            with pytest.raises(RuntimeError, match="otra ejecución"), _exclusive(engine):
+                pass
+        finally:
+            other.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
+    with _exclusive(engine):
+        pass

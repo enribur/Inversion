@@ -24,6 +24,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from inversion.guard import killswitch as K
+from inversion.ops.backup import MARKER
 from inversion.ops.heartbeat import USER_AGENT
 
 GB = 1024**3
@@ -58,9 +59,18 @@ def default_disks(env: dict[str, str] | None = None) -> list[tuple[str, str]]:
     env = dict(os.environ) if env is None else env
     data = env.get("INVERSION_DATA_DIR", "/data")
     out = [("disco del Mac (datos)", str(Path(data) / "raw")), ("disco de Docker", "/")]
-    if env.get("INVERSION_BACKUP_DIR"):
-        out.append(("disco de copias", env["INVERSION_BACKUP_DIR"]))
+    backup = env.get("INVERSION_BACKUP_DIR", "")
+    # Solo con la marca del disco (como la copia): si el volumen externo se desmonta y la carpeta
+    # sigue existiendo, se mediría el disco del Mac sin avisar (revisión independiente 3.5).
+    if backup and (Path(backup) / MARKER).is_file():
+        out.append(("disco de copias", backup))
     return out
+
+
+def backup_disk_missing(env: dict[str, str] | None = None) -> bool:
+    env = dict(os.environ) if env is None else env
+    backup = env.get("INVERSION_BACKUP_DIR", "")
+    return bool(backup) and not (Path(backup) / MARKER).is_file()
 
 
 Usage = Callable[[str], tuple[int, int, int]]
@@ -90,6 +100,9 @@ def check(engine: sa.Engine, now: datetime, disks: list[Disk] | None = None,
           mlflow: Callable[[], bool] = mlflow_up) -> str:  # fmt: skip
     disks = measure(default_disks()) if disks is None else disks
     lines = [d.text() for d in disks]
+    missing = backup_disk_missing()
+    if missing:
+        lines.append("disco de copias: NO montado")
     up = mlflow()
     with engine.begin() as conn:
         size = conn.execute(sa.text("SELECT pg_database_size(current_database())")).scalar()
@@ -97,6 +110,9 @@ def check(engine: sa.Engine, now: datetime, disks: list[Disk] | None = None,
             if d.level:
                 K.raise_alert_once(conn, K.SYSTEM, d.level, "disco", f"poco espacio: {d.text()}",
                                    now)  # fmt: skip
+        if missing:
+            K.raise_alert_once(conn, K.SYSTEM, "aviso", "disco",
+                               "disco de copias no montado: no habrá copia", now)  # fmt: skip
         if not up:
             K.raise_alert_once(conn, K.SYSTEM, "aviso", "servicio_caido",
                                "MLflow no responde (registro de experimentos)", now)  # fmt: skip

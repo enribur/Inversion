@@ -103,6 +103,11 @@ GUIDES: dict[str, Guide] = {
         "Falta un dato fiable (un precio antiguo o erróneo) o la configuración necesita tu "
         "revisión. No se crean órdenes nuevas. Si se repite más de dos sesiones, avísame.",
     ),
+    "diario_sin_foto": Guide(
+        "La decisión de hoy se ha tomado, pero no se ha guardado su foto en el diario.",
+        "La operación sigue normal: solo falta el registro de las entradas de esa decisión. "
+        "Avísame para corregirlo antes de la próxima mañana.",
+    ),
     "veto": Guide(
         "El Risk Engine ha vetado un cambio y mantiene los objetivos anteriores.",
         "Es el sistema protegiéndose con sus límites. Si se repite varios días, avísame.",

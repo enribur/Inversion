@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -31,10 +32,15 @@ def test_unmounted_disks_are_skipped() -> None:
     assert [d.label for d in HL.measure([("a", "/x"), ("b", "/y")], usage)] == ["b"]
 
 
-def test_backup_disk_only_when_configured() -> None:
+def test_backup_disk_only_when_configured_and_mounted(tmp_path: Path) -> None:
     assert [lb for lb, _ in HL.default_disks({})] == ["disco del Mac (datos)", "disco de Docker"]
-    last = HL.default_disks({"INVERSION_BACKUP_DIR": "/Volumes/c"})[-1]
-    assert last == ("disco de copias", "/Volumes/c")
+    env = {"INVERSION_BACKUP_DIR": str(tmp_path)}
+    # Carpeta sin la marca del disco: volumen desmontado (no se mide el disco del Mac por error).
+    assert [lb for lb, _ in HL.default_disks(env)][-1] == "disco de Docker"
+    assert HL.backup_disk_missing(env)
+    (tmp_path / HL.MARKER).write_text("x")
+    assert HL.default_disks(env)[-1] == ("disco de copias", str(tmp_path))
+    assert not HL.backup_disk_missing(env)
 
 
 def test_alerts_once_per_problem() -> None:

@@ -17,7 +17,8 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -248,6 +249,46 @@ def run_battery(
         raise ValueError(f"modo desconocido: {mode}")
     if not is_stub(agent) and agent.model not in PRICES_USD:
         raise ValueError(f"modelo sin precio conocido: {agent.model}")
+    with _exclusive(engine):
+        return _run(engine, agent, battery, cases, system, mode=mode, variants=variants,
+                    reps=reps, budget=budget, clock=clock, costs=costs,
+                    tolerance_years=tolerance_years)  # fmt: skip
+
+
+LOCK_KEY = 0x1A6E7E  # bloqueo consultivo del banco en PostgreSQL
+
+
+@contextmanager
+def _exclusive(engine: sa.Engine) -> Iterator[None]:
+    """Una sola ejecución del banco a la vez: dos en paralelo podrían leer el mismo gasto del mes y
+    pasar juntas del tope (revisión independiente 3.5)."""
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    with engine.connect() as conn:
+        if not conn.execute(sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY}).scalar():
+            raise RuntimeError("hay otra ejecución del banco en curso")
+        try:
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
+
+
+def _run(
+    engine: sa.Engine,
+    agent: Agent,
+    battery: Battery,
+    cases: list[Case],
+    system: System,
+    *,
+    mode: str,
+    variants: int,
+    reps: int,
+    budget: Budget | None,
+    clock: Callable[[], datetime],
+    costs: Costs | None,
+    tolerance_years: int,
+) -> Outcome:
     selected = [c for c in cases if mode == "referencia" or not c.oculto]
     run_id = _start(engine, battery, agent, mode, reps, clock())
     rows: list[tuple[Case, Score]] = []

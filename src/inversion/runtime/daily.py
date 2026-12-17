@@ -14,9 +14,10 @@ Reglas de calendario, como el motor validado:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -250,17 +251,16 @@ def run_day(
     if ctx.guard is not None:  # producción: foto de las entradas para el diario (hito 3.1)
         s_table = ctx.s_tables.get(month)
         last = max(events, key=lambda e: e.known_at, default=None)
-        record_inputs(
-            conn, decision_id=decision_id, account=account, day=day,
-            known_by=known_by or now, clock=clock or now, ids=ctx.ids, dates=dates,
-            exchanges={c: ctx.market.info[i].exchange for c, i in ctx.ids.items()},
-            closes={c: last_close_eur(ctx.market, i, day) for c, i in ctx.ids.items()},
-            drawdown_prev=dd, s_month=month,
-            s_table=None if s_table is None else [float(x) for x in s_table],
-            ledger={"movimientos": len(events), "ultima_ref": last.ref if last else None,
-                    "ultimo_known_at": last.known_at.isoformat() if last else None},
-            max_age_sessions=ctx.max_age_sessions,
-        )  # fmt: skip
+        try:
+            # En un savepoint: si la foto falla, se pierde la foto, no la decisión de producción
+            # (revisión independiente 3.5). El fallo se avisa para corregirlo ese mismo día.
+            with conn.begin_nested():
+                _record_photo(conn, ctx, decision_id, account, day, dates, dd, month, s_table,
+                              events, last, known_by or now, clock or now)  # fmt: skip
+        except Exception as e:
+            K.raise_alert_once(conn, account, "aviso", "diario_sin_foto",
+                               f"{day}: no se pudo guardar la foto de la decisión {decision_id}: "
+                               f"{type(e).__name__}: {e}"[:500], clock or now)  # fmt: skip
     if ctx.guard is not None and (decision.abstain or decision.vetoes):  # no en el backtest
         # El Risk Engine se abstiene o veta: sin plan nuevo, así que el resumen no lo mostraba y
         # nadie se enteraba (segunda revisión independiente 2026-12-16, 2). Una vez al día.
@@ -301,3 +301,32 @@ def run_day(
             K.freeze(conn, account, loss, clock or now, K.RISK)
         K.heartbeat(conn, account, clock or now)
     return DayOutcome(day, dd, decision, plan)
+
+
+def _record_photo(
+    conn: sa.Connection,
+    ctx: Context,
+    decision_id: int,
+    account: str,
+    day: date,
+    dates: dict[str, date],
+    dd: float,
+    month: str,
+    s_table: Any,
+    events: Sequence[Any],
+    last: Any,
+    known_by: datetime,
+    clock: datetime,
+) -> None:
+    """Foto de las entradas de una decisión de producción para el diario (hito 3.1)."""
+    record_inputs(
+        conn, decision_id=decision_id, account=account, day=day,
+        known_by=known_by, clock=clock, ids=ctx.ids, dates=dates,
+        exchanges={c: ctx.market.info[i].exchange for c, i in ctx.ids.items()},
+        closes={c: last_close_eur(ctx.market, i, day) for c, i in ctx.ids.items()},
+        drawdown_prev=dd, s_month=month,
+        s_table=None if s_table is None else [float(x) for x in s_table],
+        ledger={"movimientos": len(events), "ultima_ref": last.ref if last else None,
+                "ultimo_known_at": last.known_at.isoformat() if last else None},
+        max_age_sessions=ctx.max_age_sessions,
+    )  # fmt: skip

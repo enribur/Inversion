@@ -111,3 +111,27 @@ def test_human_decisions_need_kind_reason_and_zone(kwargs: dict[str, Any], msg: 
                             "summary": "x", "reason": "y"}  # fmt: skip
     with db.begin() as conn, pytest.raises(ValueError, match=msg):
         record_human(conn, **(base | kwargs))
+
+
+def test_a_failing_photo_does_not_lose_the_decision(
+    setup: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revisión independiente 3.5: si la foto del diario falla, la decisión se guarda igual y
+    queda un aviso."""
+    import inversion.runtime.daily as D
+    from inversion.db.schema import alert
+
+    _, days, _ctx = setup
+    db = _db()
+
+    def boom(*a: Any, **k: Any) -> None:
+        raise OSError("no se puede leer config/sistema.yaml")
+
+    monkeypatch.setattr(D, "record_inputs", boom)
+    SH.morning(db, datetime.combine(days[1], time(7, 30), MAD))
+    with db.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(risk_decision)).scalar_one()
+        assert not conn.execute(sa.select(sa.func.count()).select_from(decision_input)).scalar_one()
+        kinds = set(conn.execute(sa.select(alert.c.kind)).scalars())
+    assert "diario_sin_foto" in kinds
