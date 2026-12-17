@@ -120,8 +120,8 @@ def test_privacy_check_blocks_account_data(text: str) -> None:
 
 
 def test_schema_accepts_valid_and_rejects_the_rest() -> None:
-    ok = _freno_out(ordenes=[{"clase": "oro", "decision": "reducir", "fraccion_ejecutar": 0.5,
-                              "motivo": "x"}])  # fmt: skip
+    half = {"clase": "oro", "decision": "reducir", "fraccion_ejecutar": 0.5, "motivo": "x"}
+    ok = _freno_out(accion="reducir", ordenes=[half])
     parsed, err = parse("freno", json.dumps(ok))
     assert err is None and parsed is not None
     bad = _freno_out(ordenes=[{"clase": "oro", "decision": "vetar", "fraccion_ejecutar": 0.5,
@@ -151,6 +151,33 @@ def test_provider_schema_is_closed(role: str) -> None:
 
 def _case(battery: Any, cid: str) -> Case:
     return next(c for c in battery.cases if c.id == cid)
+
+
+def test_freno_action_must_match_its_orders() -> None:
+    """Revisión 3.5 (I1): una acción que contradice sus órdenes no es una respuesta válida."""
+    veto = {"clase": "oro", "decision": "vetar", "fraccion_ejecutar": 0.0, "motivo": "x"}
+    full = {"clase": "oro", "decision": "aprobar", "fraccion_ejecutar": 1.0, "motivo": "x"}
+    assert parse("freno", json.dumps(_freno_out(accion="vetar", ordenes=[full])))[0] is None
+    assert parse("freno", json.dumps(_freno_out(accion="abstenerse", ordenes=[full])))[0] is None
+    assert parse("freno", json.dumps(_freno_out(accion="aprobar", ordenes=[veto])))[0] is None
+    assert parse("freno", json.dumps(_freno_out(accion="reducir", ordenes=[full])))[0] is None
+    assert parse("freno", json.dumps(_freno_out(accion="vetar", ordenes=[veto])))[0] is not None
+
+
+def test_veto_or_abstention_executes_nothing_and_unreviewed_buys_invalidate(
+    battery: Any, system: System
+) -> None:
+    case = _case(battery, "c3-datos-incompletos")
+    for accion in ("vetar", "abstenerse"):
+        parsed, _ = parse("freno", json.dumps(_freno_out(accion=accion, avisar_titular=True)))
+        assert parsed is not None
+        frac, issues = freno_fractions(case, parsed)
+        assert frac and set(frac.values()) == {0.0} and not issues
+    # «aprobar» sin listar las compras: antes se daba por buena con todo ejecutado.
+    parsed, _ = parse("freno", json.dumps(_freno_out(accion="aprobar")))
+    assert parsed is not None
+    s = score(case, "freno", parsed, json.dumps(_freno_out(accion="aprobar")), system)
+    assert not s.valid and not s.correct
 
 
 def test_freno_can_never_increase_a_buy(battery: Any, system: System) -> None:
@@ -371,3 +398,61 @@ def test_run_records_every_call_and_excludes_hidden_in_development(
     assert call["system_prompt"] and call["input_sha"] and call["settings"]["herramientas"] == []
     assert out.summary["competencia"]["t1-2026-10"]["diferencia_media"] == pytest.approx(0.0)
     assert set(out.summary["contaminacion"]) == {c.id for c in public if c.sonda}
+
+
+# --- Revisión 3.5: tope de gasto sin agujeros ---------------------------------------------------
+
+
+def test_real_agent_needs_a_known_price_and_a_budget(
+    db: sa.Engine, battery: Any, system: System
+) -> None:
+    """C1: un modelo sin precio no se puede usar (antes saltaba el tope y apuntaba 0 €)."""
+    with pytest.raises(ValueError, match="sin precio"):
+        ClaudeAgent(model="claude-opus-4-8", client=SimpleNamespace(messages=_FakeMessages()))
+    agent = ClaudeAgent(client=SimpleNamespace(messages=_FakeMessages()))
+    with pytest.raises(ValueError, match="tope de gasto"):
+        run_battery(db, agent, battery, battery.cases[:1], system, mode="desarrollo",
+                    variants=1, reps=1, budget=None)  # fmt: skip
+
+
+class _Timeout:
+    calls = 0
+
+    def respond(self, role: str, system: str, user: str) -> Any:
+        from inversion.agent.providers import Reply
+
+        _Timeout.calls += 1
+        return Reply(None, None, error="APITimeoutError", transient=True, billed_unknown=True)
+
+
+def test_timeouts_are_retried_and_charged_at_their_maximum(
+    db: sa.Engine, battery: Any, system: System, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I4: cada intento pasa por el tope y una llamada vencida se apunta a su coste máximo."""
+    import inversion.agent.runner as R
+
+    monkeypatch.setattr(R, "sleep", lambda s: None)
+    agent = ClaudeAgent(client=SimpleNamespace(messages=_FakeMessages()))
+    monkeypatch.setattr(agent, "respond", _Timeout().respond)
+    case = battery.cases[0]
+    out = run_battery(db, agent, battery, [case], system, mode="desarrollo", variants=1, reps=1,
+                      budget=B.Budget(db, 20.0))  # fmt: skip
+    with db.connect() as conn:
+        costs = conn.execute(sa.select(agent_call.c.cost_eur)).scalars().all()
+    assert _Timeout.calls == R.ATTEMPTS == len(costs)
+    assert all(c > 0.1 for c in costs)  # 6.000 tokens de salida de Opus ≈ 0,13 €
+    assert out.summary["coste_eur"] == pytest.approx(sum(costs), abs=1e-4)
+
+
+def test_a_run_that_fails_is_closed_as_error(db: sa.Engine, battery: Any, system: System) -> None:
+    agent = StubAgent("prudente")
+
+    def boom(role: str, system: str, user: str) -> Any:
+        raise RuntimeError("autenticación")
+
+    agent.respond = boom  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        run_battery(db, agent, battery, battery.cases[:1], system, mode="desarrollo",
+                    variants=1, reps=1, budget=None)  # fmt: skip
+    with db.connect() as conn:
+        assert conn.execute(sa.select(agent_run.c.status)).scalar_one() == "error"

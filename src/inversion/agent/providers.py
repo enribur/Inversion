@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from inversion.agent.budget import PRICES_USD
 from inversion.agent.schema import json_schema
 
 
@@ -27,6 +28,11 @@ class Reply:
     input_tokens: int = 0
     output_tokens: int = 0
     error: str | None = None
+    # Fallo pasajero (límite de peticiones, error del servidor, conexión): se puede reintentar.
+    transient: bool = False
+    # La petición pudo llegar a generar tokens que no conocemos (tiempo agotado, conexión cortada):
+    # se apunta con su coste máximo para no quedarse corto en el tope (revisión 3.5, I4).
+    billed_unknown: bool = False
 
 
 class Agent(Protocol):
@@ -202,6 +208,11 @@ class ClaudeAgent:
     name: str = "claude"
     temperature: float | None = None  # los modelos actuales no la admiten
 
+    def __post_init__(self) -> None:
+        # Revisión 3.5 (C1): sin precio conocido no se puede hacer cumplir el tope de gasto.
+        if self.model not in PRICES_USD:
+            raise ValueError(f"modelo sin precio en budget.PRICES_USD: {self.model}")
+
     def settings(self) -> dict[str, Any]:
         return {
             "proveedor": "anthropic",
@@ -216,7 +227,8 @@ class ClaudeAgent:
         if self.client is None:
             import anthropic
 
-            self.client = anthropic.Anthropic(max_retries=2, timeout=180.0)
+            # Sin reintentos del SDK: los hace el runner, y cada intento pasa por el tope de gasto.
+            self.client = anthropic.Anthropic(max_retries=0, timeout=180.0)
         return self.client
 
     def respond(self, role: str, system: str, user: str) -> Reply:
@@ -234,9 +246,11 @@ class ClaudeAgent:
                 },
             )
         except (anthropic.RateLimitError, anthropic.InternalServerError) as e:
-            return Reply(None, None, error=f"{type(e).__name__}: {e.message}")
-        except anthropic.APIConnectionError as e:
-            return Reply(None, None, error=f"conexión: {e}")
+            return Reply(None, None, error=f"{type(e).__name__}: {e.message}", transient=True)
+        except anthropic.APIConnectionError as e:  # incluye APITimeoutError
+            return Reply(
+                None, None, error=f"{type(e).__name__}: {e}", transient=True, billed_unknown=True
+            )
         # AuthenticationError, PermissionDeniedError, NotFoundError, BadRequestError: errores de
         # configuración; se propagan y paran el banco en lugar de contar como respuestas inválidas.
         text = next((b.text for b in resp.content if b.type == "text"), None)

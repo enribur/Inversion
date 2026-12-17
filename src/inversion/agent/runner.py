@@ -25,10 +25,10 @@ from typing import Any
 import pandas as pd
 import sqlalchemy as sa
 
-from inversion.agent.budget import PRICES_USD, Budget, BudgetExceeded, cost_eur
+from inversion.agent.budget import PRICES_USD, Budget, BudgetExceeded, cost_eur, max_cost_eur
 from inversion.agent.cases import Battery, Case, crisis_cases, post_cutoff_cases, vary
 from inversion.agent.prompts import SYSTEM, prompt_sha, render
-from inversion.agent.providers import Agent
+from inversion.agent.providers import Agent, Reply, StubAgent
 from inversion.agent.schema import parse
 from inversion.agent.score import Costs, Score, score, summarize
 from inversion.db.schema import agent_call, agent_result, agent_run
@@ -36,6 +36,15 @@ from inversion.journal.record import code_rev
 from inversion.risk.system import System
 
 MODES = ("referencia", "desarrollo")
+# Reintentos de fallos pasajeros (el SDK no reintenta: cada intento pasa por el tope y se registra).
+ATTEMPTS = 3
+BACKOFF_S = (5.0, 20.0)
+sleep: Callable[[float], None] = time.sleep
+
+
+def is_stub(agent: Agent) -> bool:
+    return isinstance(agent, StubAgent)
+
 
 # Lo que nunca debe salir hacia el proveedor (§16.5): identificadores de cuenta, correos, IBAN.
 _PRIVATE = (
@@ -140,22 +149,52 @@ def _call(
     clock: Callable[[], datetime],
 ) -> tuple[int, dict[str, Any] | None, str | None]:
     privacy_check(user)
+    for attempt in range(ATTEMPTS):
+        call_id, parsed, reply = _attempt(
+            engine, agent, budget, run_id, case, kind, role, user, variant, rep, clock
+        )
+        if not reply.transient or attempt == ATTEMPTS - 1:
+            break
+        sleep(BACKOFF_S[attempt])
+    return call_id, parsed, reply.text
+
+
+def _attempt(
+    engine: sa.Engine,
+    agent: Agent,
+    budget: Budget | None,
+    run_id: int,
+    case: Case,
+    kind: str,
+    role: str,
+    user: str,
+    variant: int,
+    rep: int,
+    clock: Callable[[], datetime],
+) -> tuple[int, dict[str, Any] | None, Reply]:
+    """Una llamada al agente, comprobada contra el tope y registrada en su propia transacción."""
     system_prompt = SYSTEM[role]
     settings = agent.settings()
     now = clock()
-    if budget is not None and agent.model in PRICES_USD:
-        budget.check(agent.model, len(system_prompt) + len(user), int(settings["max_tokens"]), now)
+    chars = len(system_prompt) + len(user)
+    priced = not is_stub(agent)
+    if priced:
+        if budget is None:
+            raise ValueError("un agente real exige tope de gasto")
+        budget.check(agent.model, chars, int(settings["max_tokens"]), now)
     t0 = time.monotonic()
     reply = agent.respond(role, system_prompt, user)
     latency = int((time.monotonic() - t0) * 1000)
     parsed, err = parse(role, reply.text)
     if reply.error:
         err = f"{reply.error}; {err}" if err else reply.error
-    cost = (
-        cost_eur(agent.model, reply.input_tokens, reply.output_tokens)
-        if agent.model in PRICES_USD
-        else 0.0
-    )
+    cost = 0.0
+    if priced:
+        cost = (
+            max_cost_eur(agent.model, chars, int(settings["max_tokens"]))
+            if reply.billed_unknown
+            else cost_eur(agent.model, reply.input_tokens, reply.output_tokens)
+        )
     with engine.begin() as conn:
         call_id = conn.execute(
             agent_call.insert()
@@ -187,7 +226,7 @@ def _call(
             )
             .returning(agent_call.c.id)
         ).scalar_one()
-    return int(call_id), parsed, reply.text
+    return int(call_id), parsed, reply
 
 
 def run_battery(
@@ -207,6 +246,8 @@ def run_battery(
 ) -> Outcome:
     if mode not in MODES:
         raise ValueError(f"modo desconocido: {mode}")
+    if not is_stub(agent) and agent.model not in PRICES_USD:
+        raise ValueError(f"modelo sin precio conocido: {agent.model}")
     selected = [c for c in cases if mode == "referencia" or not c.oculto]
     run_id = _start(engine, battery, agent, mode, reps, clock())
     rows: list[tuple[Case, Score]] = []
@@ -265,6 +306,19 @@ def run_battery(
     except BudgetExceeded as e:
         status = "sin_presupuesto"
         probes["_parada"] = {"motivo": str(e)}
+    except Exception as e:
+        # Privacidad, autenticación, petición mal formada...: la ejecución no queda «en_curso».
+        with engine.begin() as conn:
+            conn.execute(
+                agent_run.update()
+                .where(agent_run.c.id == run_id)
+                .values(
+                    finished_at=clock(),
+                    status="error",
+                    summary={"error": f"{type(e).__name__}: {e}"[:500], "supera_A0": False},
+                )
+            )
+        raise
     finally:
         with engine.connect() as conn:
             spent = float(

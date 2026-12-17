@@ -54,6 +54,18 @@ class SalidaFreno(_Strict):
     datos_sospechosos: list[str] = Field(max_length=10)
     confianza: float = Field(ge=0.0, le=1.0)
 
+    @model_validator(mode="after")
+    def _coherente(self) -> SalidaFreno:
+        # La acción resume las órdenes; si se contradicen, la respuesta no sirve (revisión 3.5).
+        ds = {o.decision for o in self.ordenes}
+        if self.accion in ("vetar", "abstenerse") and ds - {"vetar"}:
+            raise ValueError(f"{self.accion} exige que todas las órdenes queden vetadas")
+        if self.accion == "aprobar" and ds - {"aprobar"}:
+            raise ValueError("aprobar exige que todas las órdenes queden aprobadas")
+        if self.accion == "reducir" and not ds - {"aprobar"}:
+            raise ValueError("reducir exige al menos una orden reducida o vetada")
+        return self
+
 
 class CambioPropuesto(_Strict):
     tipo: Literal["codigo", "datos", "configuracion", "cuenta", "despliegue"]
