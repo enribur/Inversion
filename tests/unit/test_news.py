@@ -38,7 +38,7 @@ def test_parsing_keeps_only_safe_dated_titled_items() -> None:
 
 def test_fetch_survives_a_failing_source_and_store_deduplicates() -> None:
     def get(url: str, params: dict[str, str]) -> object:
-        if url in {u for _s, _t, u in NW.RSS}:
+        if url in {r[2] for r in NW.RSS}:
             return RSS
         if params.get("t") == "inflation":
             raise RuntimeError("caído")
@@ -50,8 +50,9 @@ def test_fetch_survives_a_failing_source_and_store_deduplicates() -> None:
     news_item.create(eng)
     now = datetime(2026, 12, 17, 20, tzinfo=UTC)
     with eng.begin() as conn:
-        # Un enlace de EODHD (repetido por tema) y el del RSS en cada una de sus 3 fuentes.
-        assert NW.store(conn, items, now) == 4
+        # EODHD (un enlace repetido por tema) y el RSS en BCE y Expansión; el de Cinco Días no
+        # es de una sección económica y se descarta.
+        assert NW.store(conn, items, now) == 3
         assert NW.store(conn, items, now) == 0
 
 
@@ -68,3 +69,17 @@ def test_no_decision_module_reads_the_news() -> None:
                 elif isinstance(node, ast.Import):
                     names = [a.name for a in node.names]
                 assert not any("news" in n for n in names), f"{f} importa noticias"
+
+
+def test_cinco_dias_keeps_only_economic_sections() -> None:
+    allow = next(r[3] for r in NW.RSS if r[0] == "cincodias")
+    xml = RSS.replace(
+        "https://www.ecb.europa.eu/p/1.html",
+        "https://cincodias.elpais.com/companias/2026-12-17/x.html",
+    )
+    assert len(NW.parse_rss(xml, "cincodias", "Cinco Días", allow)) == 1
+    xml = RSS.replace(
+        "https://www.ecb.europa.eu/p/1.html",
+        "https://cincodias.elpais.com/smartlife/2026-12-17/x.html",
+    )
+    assert NW.parse_rss(xml, "cincodias", "Cinco Días", allow) == []

@@ -15,6 +15,7 @@ https se descartan.
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,13 +33,16 @@ EODHD_URL = "https://eodhd.com/api/news"
 ECB_RSS = "https://www.ecb.europa.eu/rss/press.html"
 # (fuente, tema, enlace) de los RSS; la fuente cabe en news_item.source (16).
 RSS = (
-    ("bce", "BCE (oficial)", ECB_RSS),
-    ("expansion", "Expansión · mercados", "https://e00-expansion.uecdn.es/rss/mercados.xml"),
-    ("expansion", "Expansión · economía", "https://e00-expansion.uecdn.es/rss/economia.xml"),
+    ("bce", "BCE (oficial)", ECB_RSS, None),
+    ("expansion", "Expansión · mercados", "https://e00-expansion.uecdn.es/rss/mercados.xml", None),
+    ("expansion", "Expansión · economía", "https://e00-expansion.uecdn.es/rss/economia.xml", None),
+    # La portada de Cinco Días mezcla política, series y viajes: solo sus secciones económicas.
     (
         "cincodias",
         "Cinco Días",
         "https://feeds.elpais.com/mrss-s/pages/ep/site/cincodias.elpais.com/portada",
+        r"^https://(elpais\.com/economia/|cincodias\.elpais\.com/(companias|mercados-financieros|"
+        r"economia|fondos-y-planes|criptoactivos)/)",
     ),
 )
 SOURCE_NAMES = {"eodhd": "EODHD", "bce": "BCE", "expansion": "Expansión", "cincodias": "Cinco Días"}
@@ -95,7 +99,8 @@ def parse_eodhd(payload: Any, topic: str) -> list[News]:
     return out
 
 
-def parse_rss(xml_text: str, source: str = "bce", topic: str = "BCE (oficial)") -> list[News]:
+def parse_rss(xml_text: str, source: str = "bce", topic: str = "BCE (oficial)",
+              allow: str | None = None) -> list[News]:  # fmt: skip
     out = []
     try:
         root = ET.fromstring(xml_text)
@@ -107,6 +112,8 @@ def parse_rss(xml_text: str, source: str = "bce", topic: str = "BCE (oficial)") 
         try:
             when = parsedate_to_datetime(it.findtext("pubDate") or "")
         except (TypeError, ValueError):
+            continue
+        if url and allow and not re.match(allow, url):
             continue
         if url and title and when.tzinfo:
             out.append(News(source, url, when, title, topic, None, None))
@@ -143,9 +150,9 @@ def fetch_all(api_key: str | None, get: Getter | None = None) -> tuple[list[News
             items += parse_eodhd(payload, topic)
         except Exception as e:
             errors.append(f"eodhd {topic}: {type(e).__name__}")
-    for source, topic, url in RSS:
+    for source, topic, url, allow in RSS:
         try:
-            items += parse_rss(str(g(url, {})), source, topic)
+            items += parse_rss(str(g(url, {})), source, topic, allow)
         except Exception as e:  # una fuente caída no para las demás
             errors.append(f"{topic}: {type(e).__name__}")
     return items, errors
