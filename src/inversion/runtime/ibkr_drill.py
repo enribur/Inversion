@@ -88,11 +88,14 @@ def completed(conn: sa.Connection, account: str = ACCOUNT) -> bool:
     return bool(conn.execute(q).scalar())
 
 
-def active(engine: sa.Engine, cfg: Any) -> bool:
+def active(engine: sa.Engine, cfg: Any, now: datetime | None = None) -> bool:
+    """Simulacro en curso a fecha de `now` (la del que llama: una mañana repetida o retrasada
+    decide con su fecha, no con el reloj; revisión independiente del 17-12)."""
     if not cfg.drill:
         return False
     start = getattr(cfg, "drill_from", None)
-    if start is not None and datetime.now(UTC).date() < start:
+    today = (now or datetime.now(UTC)).astimezone(UTC).date()
+    if start is not None and today < start:
         return False
     with engine.connect() as conn:
         return not completed(conn, account_of(cfg))
@@ -137,9 +140,11 @@ def _offset(events: list[Event], archive: F.FlexArchive, cfg: Any) -> Any:
         return None
     first = min(e.valid_from for e in deposits)
     cushion = float(F.cash_in(archive.load(first, cfg.allowed_prefixes), cfg.currency))
+    from inversion.runtime.ibkr_paper import cushion_income
 
-    def offset(day: date) -> float:
-        return cushion - sum(e.cash_eur for e in deposits if e.valid_from <= day)
+    def offset(day: date) -> float:  # los intereses de la cuenta paper son del colchón
+        income = cushion_income(archive, cfg, first, day)
+        return cushion + income - sum(e.cash_eur for e in deposits if e.valid_from <= day)
 
     return offset
 

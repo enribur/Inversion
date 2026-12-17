@@ -135,3 +135,23 @@ def test_a_failing_photo_does_not_lose_the_decision(
         assert not conn.execute(sa.select(sa.func.count()).select_from(decision_input)).scalar_one()
         kinds = set(conn.execute(sa.select(alert.c.kind)).scalars())
     assert "diario_sin_foto" in kinds
+
+
+def test_the_photo_records_the_price_version_known_at_decision_time() -> None:
+    """Una corrección del precio llegada después de `known_by` no se apunta en la foto como si la
+    decisión la hubiera usado (revisión independiente del 17-12)."""
+    from datetime import UTC, date, datetime
+
+    import sqlalchemy as sa
+
+    from inversion.journal.record import _known_at
+
+    eng = sa.create_engine("sqlite://")
+    with eng.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE price_daily (instrument_id INT, valid_from DATE, "
+                             "known_at TIMESTAMP)"))  # fmt: skip
+        conn.execute(sa.text("INSERT INTO price_daily VALUES (1, '2027-01-04', "
+                             "'2027-01-04 22:00:00'), "
+                             "(1, '2027-01-04', '2027-01-06 09:00:00')"))  # fmt: skip
+        got = _known_at(conn, 1, date(2027, 1, 4), datetime(2027, 1, 5, 7, 30, tzinfo=UTC))
+    assert got is not None and got.startswith("2027-01-04")

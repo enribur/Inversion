@@ -39,7 +39,8 @@ def _down(cfg: Any) -> None:
 @pytest.mark.parametrize(("drill", "account"), [(True, "ibkr_prueba"), (False, "ibkr_paper")])
 def test_a_gateway_down_raises_one_urgent_alert_in_time(drill: bool, account: str) -> None:
     eng = _db()
-    out = GW.check(eng, THU, probe=_down, cfg=replace(CFG, drill=drill))
+    out = GW.check(eng, THU, probe=_down,
+                   cfg=replace(CFG, drill=drill, drill_round=1, drill_from=None))  # fmt: skip
     [(acc, level, kind, msg)] = _alerts(eng)
     assert (acc, level, kind) == (account, "urgente", "broker_caido")
     assert "10:05" in msg and "11:00" in msg and "ConnectionRefusedError" in msg

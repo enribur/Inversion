@@ -192,7 +192,15 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     ctx = Context(market, pit_reader(market), IDS, load_costs(), load_tax(), tables,
                   guard=load_guard_config())  # fmt: skip
     monkeypatch.setattr(IB, "build_context", lambda engine, today, now=None: (SYS, ctx))
-    real = replace(load_ibkr_config(), virtual=False, drill=False)  # aportaciones reales (Flex)
+    real = replace(
+        load_ibkr_config(),
+        virtual=False,
+        drill=False,
+        drill_round=1,
+        drill_from=None,
+        scale_eur=0.0,
+        scale_from=None,
+    )  # aportaciones reales (Flex)
     monkeypatch.setattr(IB, "load_ibkr_config", lambda: real)
     return market, days, ctx, FlexArchive(tmp_path / "flex")
 
@@ -203,7 +211,15 @@ CUSHION = 1_000_000.0
 @pytest.fixture
 def virtual(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """La cuenta paper real: nace con 1.000.000 EUR ficticios y el sistema opera una subcuenta."""
-    cfg = replace(load_ibkr_config(), virtual=True, drill=False)
+    cfg = replace(
+        load_ibkr_config(),
+        virtual=True,
+        drill=False,
+        drill_round=1,
+        drill_from=None,
+        scale_eur=0.0,
+        scale_from=None,
+    )
     monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
     return world
 
@@ -462,6 +478,30 @@ def test_a_long_outage_is_caught_up_and_the_subaccount_decides_again(virtual: An
             guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
     assert not frozen, frozen
     assert last == days[24]  # vuelve a decidir cada día tras recuperar
+
+
+def test_the_phase4_scale_enters_once_and_the_subaccount_trades_and_reconciles(
+    virtual: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fase 4 (D2): una aportación virtual única lleva la subcuenta a su escala en la fecha fijada;
+    no se repite, entra en el desfase (la conciliación cuadra) y con ella el sistema opera."""
+    market, days, _ctx, arch = virtual
+    start = days[15]
+    cfg = replace(IB.load_ibkr_config(), scale_eur=4900.0, scale_from=start)
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    _run(db, ex, days[:40], arch, deposits=False, repeat=2)  # cada mañana dos veces: sin duplicar
+    with db.connect() as conn:
+        events = load(conn, IB.ACCOUNT, datetime.combine(days[39], time(23, 0), MAD))
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+    scale = [e for e in events if e.ref.startswith(IB.SCALE_REF)]
+    assert len(scale) == 1 and scale[0].cash_eur == 4900.0
+    assert scale[0].valid_from >= start and IB.is_virtual(scale[0])
+    assert not frozen, frozen
+    assert any(d >= start for d, _c, _o in ex.placed)  # con la escala, el sistema opera
+    assert not any(d < start for d, _c, _o in ex.placed)  # con 100 €, no
 
 
 def test_the_statement_is_requested_for_the_exact_session() -> None:

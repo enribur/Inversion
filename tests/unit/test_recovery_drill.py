@@ -55,11 +55,11 @@ def test_refuses_while_the_order_drill_uses_the_broker(monkeypatch: pytest.Monke
     import inversion.runtime.ibkr_drill as D
 
     monkeypatch.setattr(R, "load_ibkr_config", lambda: SimpleNamespace(drill=True))
-    monkeypatch.setattr(D, "active", lambda engine, cfg: True)
+    monkeypatch.setattr(D, "active", lambda engine, cfg, now=None: True)
     with pytest.raises(RuntimeError, match="bróker"):
         R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 17, 12, tzinfo=UTC))
     # programado para más adelante (ronda 2 con `desde` futuro) o ya terminado: no lo impide
-    monkeypatch.setattr(D, "active", lambda engine, cfg: False)
+    monkeypatch.setattr(D, "active", lambda engine, cfg, now=None: False)
     with pytest.raises(Exception) as other:
         R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 17, 12, tzinfo=UTC))
     assert "bróker" not in str(other.value)

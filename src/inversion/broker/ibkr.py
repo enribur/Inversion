@@ -99,6 +99,8 @@ class IbkrConfig:
     drill: bool = False  # simulacro de órdenes activo (runtime.ibkr_drill; pausa la subcuenta)
     drill_round: int = 1  # 1: simulacro del 2.5 (ibkr_prueba); 2: repaso (ibkr_repaso)
     drill_from: date | None = None  # el simulacro no empieza antes de esta sesión
+    scale_eur: float = 0.0  # Fase 4 (D2): aportación virtual única que lleva el paper a su escala
+    scale_from: date | None = None  # primera sesión en que se apunta (None: sin escala)
 
 
 def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
@@ -123,7 +125,9 @@ def load_ibkr_config(path: Path | None = None) -> IbkrConfig:
                       bool(virtual.get("activa", False)),
                       bool(drill.get("activo", False)),
                       int(drill.get("ronda", 1)),
-                      _as_date(drill.get("desde")))  # fmt: skip
+                      _as_date(drill.get("desde")),
+                      float(virtual.get("escala_eur", 0.0) or 0.0),
+                      _as_date(virtual.get("escala_desde")))  # fmt: skip
 
 
 def _as_date(v: Any) -> date | None:

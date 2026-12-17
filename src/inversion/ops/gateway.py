@@ -42,11 +42,11 @@ def probe(cfg: IbkrConfig) -> None:
         ib.disconnect()
 
 
-def _account(engine: sa.Engine, cfg: IbkrConfig) -> str:
+def _account(engine: sa.Engine, cfg: IbkrConfig, now: datetime) -> str:
     from inversion.runtime import ibkr_drill as D
     from inversion.runtime.ibkr_paper import ACCOUNT
 
-    return D.account_of(cfg) if D.active(engine, cfg) else ACCOUNT
+    return D.account_of(cfg) if D.active(engine, cfg, now) else ACCOUNT
 
 
 def check(engine: sa.Engine, now: datetime,
@@ -63,7 +63,7 @@ def check(engine: sa.Engine, now: datetime,
         msg = (f"IB Gateway no responde a las {hour} ({err}): abre sesión antes del envío de "
                "las 11:00; si no, el envío de hoy no sale")  # fmt: skip
         with engine.begin() as conn:
-            K.raise_alert(conn, _account(engine, cfg), "urgente", "broker_caido", msg, now)
+            K.raise_alert(conn, _account(engine, cfg, now), "urgente", "broker_caido", msg, now)
         return msg
     return "IB Gateway con sesión iniciada"
 
@@ -109,11 +109,11 @@ def weekly(engine: sa.Engine, now: datetime,
         msg = (f"IB Gateway sin sesión ({err}): inicia sesión antes de la próxima sesión, el "
                f"{nxt:%d-%m-%Y} a las 10:05")  # fmt: skip
         with engine.begin() as conn:
-            K.raise_alert(conn, _account(engine, cfg), "urgente", "broker_caido", msg, now)
+            K.raise_alert(conn, _account(engine, cfg, now), "urgente", "broker_caido", msg, now)
         out.append(msg)
     if why := token_expiry(now.astimezone(MAD).date(), env):
         with engine.begin() as conn:
-            K.raise_alert_once(conn, _account(engine, cfg), "urgente", "flex_token", why, now,
+            K.raise_alert_once(conn, _account(engine, cfg, now), "urgente", "flex_token", why, now,
                                within=timedelta(days=6))  # fmt: skip
         out.append(why)
     return "; ".join(out)

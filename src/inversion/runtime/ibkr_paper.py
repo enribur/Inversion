@@ -28,11 +28,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import sqlalchemy as sa
 
+from inversion.backtest.engine import decision_as_of
 from inversion.broker import flex as F
 from inversion.broker.ibkr import IbkrBroker, connect, load_ibkr_config
 from inversion.calendar.exchanges import is_session, previous_session, sessions_between
@@ -236,7 +237,27 @@ def _virtual_flows(conn: sa.Connection, account: str, ctx: Any, day: date, now: 
     known = load(conn, account, now)
     first = min((e.valid_from for e in known), default=day)
     prev = previous_session(day) if known and previous_session(day) >= first else None
-    return len(owner_flows(conn, account, ctx, day, prev, first.year, INITIAL, MONTHLY))
+    n = len(owner_flows(conn, account, ctx, day, prev, first.year, INITIAL, MONTHLY))
+    return n + _scale_flow(conn, account, ctx, day, now, load_ibkr_config())
+
+
+SCALE_REF = "aportacion-escala-"  # prefijo de aportación virtual: entra en el desfase (is_virtual)
+
+
+def _scale_flow(conn: sa.Connection, account: str, ctx: Any, day: date, now: datetime,
+                cfg: Any) -> int:  # fmt: skip
+    """Fase 4 (D2): una sola aportación virtual que lleva la subcuenta paper a la escala fijada
+    por el titular, el primer día de sesión desde `escala_desde`. Nunca se repite (se busca por
+    su prefijo en todo el libro) y no se apunta con fecha anterior a `escala_desde`."""
+    amount, start = float(getattr(cfg, "scale_eur", 0.0)), getattr(cfg, "scale_from", None)
+    if amount <= 0 or start is None or day < start:
+        return 0
+    if any(e.ref.startswith(SCALE_REF) for e in load(conn, account, now)):
+        return 0
+    append(conn, [Event(account, f"{SCALE_REF}{day}", Kind.APORTACION, day, decision_as_of(day),
+                        amount, executed_at=datetime.combine(day, time(7, 0), UTC))],
+           ctx.tax_cfg)  # fmt: skip
+    return 1
 
 
 CATCH_UP_PER_RUN = 3  # IBKR admite 10 peticiones Flex por minuto y cada extracto lleva 2 o más
@@ -329,9 +350,9 @@ def _morning(engine: sa.Engine, now: datetime, account: str, fetch: Callable[[da
     archive = archive or F.default_archive()
     from inversion.runtime import ibkr_drill as D
 
-    if D.active(engine, cfg):  # el simulacro usa la cuenta paper: la subcuenta espera
+    if D.active(engine, cfg, now):  # el simulacro usa la cuenta paper: la subcuenta espera
         drill = D.morning(engine, now, fetch=fetch, archive=archive, last_try=last_try)
-        if D.active(engine, cfg):
+        if D.active(engine, cfg, now):
             return Waiting(drill)
         # el simulacro acaba de terminar: la subcuenta arranca hoy mismo
     day = previous_session(today)
@@ -385,7 +406,7 @@ def _submit_window(engine: sa.Engine, now: datetime, account: str, client: Any,
     archive = archive or F.default_archive()
     from inversion.runtime import ibkr_drill as D
 
-    if D.active(engine, cfg):
+    if D.active(engine, cfg, now):
         return Waiting(D.submit_window(engine, now, client=client, archive=archive))
     prev = previous_session(today)
     system, ctx = build_context(engine, today, now)

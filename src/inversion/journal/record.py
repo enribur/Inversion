@@ -48,16 +48,18 @@ def config_fingerprint(root: Path | None = None) -> dict[str, str]:
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(base.glob("*.yaml"))}
 
 
-def _known_at(conn: sa.Connection, iid: int, day: date) -> str | None:
-    """known_at de la versión del precio usada; None si no se puede saber (tests sin la tabla)."""
+def _known_at(conn: sa.Connection, iid: int, day: date, known_by: datetime) -> str | None:
+    """known_at de la versión del precio que leyó la decisión: la más reciente conocida hasta
+    `known_by` (antes, la más reciente al guardar la foto, que podía ser una corrección posterior;
+    revisión independiente del 17-12). None si no se puede saber (tests sin la tabla)."""
     try:
         with conn.begin_nested():
             v = conn.execute(
                 sa.text(
                     "SELECT max(known_at) FROM price_daily"
-                    " WHERE instrument_id = :i AND valid_from = :d"
+                    " WHERE instrument_id = :i AND valid_from = :d AND known_at <= :k"
                 ),
-                {"i": iid, "d": day},
+                {"i": iid, "d": day, "k": known_by},
             ).scalar()
     except sa.exc.DBAPIError:
         return None
@@ -91,7 +93,7 @@ def record_inputs(
             "bolsa": exchanges.get(c),
             "fecha": d.isoformat() if d else None,
             "cierre": closes.get(c),
-            "known_at": _known_at(conn, iid, d) if d else None,
+            "known_at": _known_at(conn, iid, d, known_by) if d else None,
         }
     # Bloqueos de calidad vigentes en las ETFs de la decisión (revisión 3.5, I3): la reconstrucción
     # sabe así qué datos estaban excluidos ese día aunque las incidencias cambien después.
