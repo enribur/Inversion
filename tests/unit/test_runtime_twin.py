@@ -21,7 +21,13 @@ from test_orders_runtime import IDS, _market
 import inversion.backtest.engine as E
 from inversion.backtest.config import load_costs, load_delisting, load_tax
 from inversion.backtest.synthetic import pit_reader
-from inversion.db.schema import instrument, order_plan, portfolio_event, risk_decision
+from inversion.db.schema import (
+    decision_input,
+    instrument,
+    order_plan,
+    portfolio_event,
+    risk_decision,
+)
 from inversion.portfolio.ledger import load, replay
 from inversion.portfolio.orders import FORCED_BY_RULE
 from inversion.risk.overlay import SurvivalWeights
@@ -157,7 +163,7 @@ def test_twin_through_the_real_submission_path_is_never_vetoed() -> None:
     days = sorted(rets)[:160]
     eng = sa.create_engine("sqlite://")
     for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
-              guard_event, alert):  # fmt: skip
+              guard_event, alert, decision_input):  # fmt: skip
         t.create(eng)
     subs: list = []
     ctx = Context(market, pit_reader(market), IDS, COSTS, TAX,
@@ -201,7 +207,7 @@ def test_an_extra_plan_runs_end_to_end_once_when_orders_expire(
     days = sorted(rets)[:160]
     eng = sa.create_engine("sqlite://")
     for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
-              guard_event, alert):  # fmt: skip
+              guard_event, alert, decision_input):  # fmt: skip
         t.create(eng)
     ctx = Context(market, pit_reader(market), IDS, COSTS, TAX,
                   _tables(days, np.zeros(len(SYS.steps))))  # fmt: skip

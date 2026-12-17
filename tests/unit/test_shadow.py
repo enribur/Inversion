@@ -20,6 +20,7 @@ from inversion.backtest.synthetic import pit_reader
 from inversion.calendar.exchanges import is_session
 from inversion.db.schema import (
     alert,
+    decision_input,
     guard_event,
     instrument,
     order_plan,
@@ -37,7 +38,7 @@ from inversion.runtime.twin import run_twin
 SYS = load_system()
 MAD = ZoneInfo("Europe/Madrid")
 TABLES = (instrument, portfolio_event, risk_decision, order_plan, order_submission, guard_event,
-          alert)  # fmt: skip
+          alert, decision_input)  # fmt: skip
 
 
 def _db() -> sa.Engine:

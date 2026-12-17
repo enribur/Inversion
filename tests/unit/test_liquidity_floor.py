@@ -31,6 +31,7 @@ from inversion.backtest.synthetic import pit_reader
 from inversion.core.config import config_dir
 from inversion.db.schema import (
     alert,
+    decision_input,
     guard_event,
     instrument,
     order_plan,
@@ -60,7 +61,7 @@ MON = IDS["mon"]
 def _db() -> sa.Engine:
     eng = sa.create_engine("sqlite://")
     for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
-              guard_event, alert):  # fmt: skip
+              guard_event, alert, decision_input):  # fmt: skip
         t.create(eng)
     return eng
 

@@ -60,7 +60,7 @@ def test_ledger_rejects_changes(engine: sa.Engine, stmt: str) -> None:
 
 @pytest.mark.parametrize(
     "stmt", ["UPDATE risk_decision SET step = 3", "DELETE FROM risk_decision",
-             "TRUNCATE risk_decision"],
+             "TRUNCATE risk_decision CASCADE"],  # sin CASCADE, ya lo impide la FK del diario
 )  # fmt: skip
 def test_risk_decisions_are_append_only_and_one_per_month(engine: sa.Engine, stmt: str) -> None:
     from inversion.risk.risk_engine import Decision, RiskEngine, save

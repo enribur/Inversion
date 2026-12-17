@@ -29,6 +29,7 @@ from inversion.backtest.market import Market
 from inversion.calendar.exchanges import exchange_sessions, sessions_since
 from inversion.guard import killswitch as K
 from inversion.guard.killswitch import GuardConfig
+from inversion.journal.record import record_inputs
 from inversion.pit.api import PitReader
 from inversion.portfolio.ledger import Event, load, order_ref_of, replay
 from inversion.portfolio.orders import OrderPlan, plan_orders, plan_state, save_plan
@@ -244,7 +245,21 @@ def run_day(
     sessions = {c: exchange_sessions(ctx.market.info[i].exchange, first, day + CALENDAR_AHEAD)
                 for c, i in ctx.ids.items()}  # fmt: skip
     decision = risk.decide(day, dd, ctx.s_tables.get(month), dates, sessions)
-    save(conn, account, decision)
+    decision_id = save(conn, account, decision)
+    if ctx.guard is not None:  # producción: foto de las entradas para el diario (hito 3.1)
+        s_table = ctx.s_tables.get(month)
+        last = max(events, key=lambda e: e.known_at, default=None)
+        record_inputs(
+            conn, decision_id=decision_id, account=account, day=day,
+            known_by=known_by or now, clock=clock or now, ids=ctx.ids, dates=dates,
+            exchanges={c: ctx.market.info[i].exchange for c, i in ctx.ids.items()},
+            closes={c: last_close_eur(ctx.market, i, day) for c, i in ctx.ids.items()},
+            drawdown_prev=dd, s_month=month,
+            s_table=None if s_table is None else [float(x) for x in s_table],
+            ledger={"movimientos": len(events), "ultima_ref": last.ref if last else None,
+                    "ultimo_known_at": last.known_at.isoformat() if last else None},
+            max_age_sessions=ctx.max_age_sessions,
+        )  # fmt: skip
     if ctx.guard is not None and (decision.abstain or decision.vetoes):  # no en el backtest
         # El Risk Engine se abstiene o veta: sin plan nuevo, así que el resumen no lo mostraba y
         # nadie se enteraba (segunda revisión independiente 2026-12-16, 2). Una vez al día.

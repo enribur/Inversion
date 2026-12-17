@@ -30,5 +30,10 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev
 
+# Versión del código desplegado (commit), para el diario de decisiones (hito 3.1):
+# docker build --build-arg REVISION=$(git rev-parse --short HEAD) ...
+ARG REVISION=desconocida
+ENV INVERSION_CODE_REV=$REVISION
+
 COPY docker/dagster/dagster.yaml docker/dagster/workspace.yaml /opt/dagster/home/
 WORKDIR /opt/dagster/home

@@ -503,6 +503,51 @@ notification = sa.Table(
     sa.Column("at", TS, nullable=False),
 )
 
+# Diario de decisiones (hito 3.1, migración 0016): solo altas (disparador de la 0012).
+# decision_input: la foto de lo que vio el Risk Engine en cada decisión de producción, para poder
+# recalcularla (journal.reconstruct). human_decision: decisiones del titular con su motivo.
+decision_input = sa.Table(
+    "decision_input",
+    metadata,
+    _id(),
+    sa.Column(
+        "risk_decision_id",
+        sa.BigInteger,
+        sa.ForeignKey("risk_decision.id"),
+        nullable=False,
+        unique=True,
+    ),
+    sa.Column("account", sa.String(32), nullable=False),
+    sa.Column("day", sa.Date, nullable=False),
+    sa.Column("known_by", TS, nullable=False),  # hasta cuándo se leyó el libro
+    sa.Column("clock", TS, nullable=False),  # hora real de la decisión
+    sa.Column("code_rev", sa.String(64), nullable=False),
+    sa.Column("config", sa.JSON, nullable=False),  # {fichero: sha256}
+    sa.Column("data", sa.JSON, nullable=False),  # {clase: último precio, fecha y known_at}
+    sa.Column("drawdown_prev", sa.Float, nullable=False),
+    sa.Column("s_month", sa.String(7), nullable=False),
+    sa.Column("s_table", sa.JSON, nullable=True),
+    sa.Column("ledger", sa.JSON, nullable=False),  # movimientos leídos y el último id
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Index("ix_decision_input_account_day", "account", "day"),
+)
+
+HUMAN_KINDS = ("config", "puerta", "descongelar", "plan", "operacion", "otro")
+human_decision = sa.Table(
+    "human_decision",
+    metadata,
+    _id(),
+    sa.Column("at", TS, nullable=False),  # cuándo decidió el titular
+    sa.Column("kind", sa.String(16), nullable=False),
+    sa.Column("account", sa.String(32), nullable=True),
+    sa.Column("summary", sa.Text, nullable=False),
+    sa.Column("reason", sa.Text, nullable=False),
+    sa.Column("ref", sa.String(128), nullable=True),  # commit o documento
+    sa.Column("recorded_by", sa.String(32), nullable=False),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.CheckConstraint(f"kind IN {HUMAN_KINDS}", name="human_decision_kind"),
+)
+
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
 # TRUNCATE (migración 0007): el contador de intentos no puede bajar.
 trial_ledger = sa.Table(

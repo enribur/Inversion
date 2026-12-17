@@ -25,6 +25,7 @@ from inversion.backtest.synthetic import pit_reader
 from inversion.core.config import config_dir
 from inversion.db.schema import (
     alert,
+    decision_input,
     guard_event,
     instrument,
     order_plan,
@@ -51,7 +52,7 @@ DRILLS = {d["fallo"] for d in _PRE["puerta"][3]["simulacros"]}
 def _db() -> sa.Engine:
     eng = sa.create_engine("sqlite://")
     for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
-              guard_event, alert):  # fmt: skip
+              guard_event, alert, decision_input):  # fmt: skip
         t.create(eng)
     return eng
 
@@ -536,6 +537,7 @@ def test_the_configured_price_age_reaches_the_context(tmp_path: Any) -> None:
     for bad in ("-1", "1.5", "true"):
         text = (config_dir() / "operacion.yaml").read_text("utf-8")
         (tmp_path / "operacion.yaml").write_text(
-            text.replace("antiguedad_maxima_sesiones: 0", f"antiguedad_maxima_sesiones: {bad}"))
+            text.replace("antiguedad_maxima_sesiones: 0", f"antiguedad_maxima_sesiones: {bad}")
+        )
         with pytest.raises(ValueError, match="antiguedad"):
             K.load_guard_config(tmp_path)

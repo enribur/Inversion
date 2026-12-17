@@ -218,12 +218,20 @@ class RiskEngine:
 
     @classmethod
     def restore(
-        cls, system: System, conn: sa.Connection, account: str, max_age_sessions: int = 0
+        cls,
+        system: System,
+        conn: sa.Connection,
+        account: str,
+        max_age_sessions: int = 0,
+        before_id: int | None = None,
     ) -> RiskEngine:
-        """Motor con el estado de las decisiones guardadas de la cuenta (nuevo si no hay)."""
+        """Motor con el estado de las decisiones guardadas de la cuenta (nuevo si no hay).
+        `before_id`: solo las decisiones anteriores a esa (diario: recalcular una decisión)."""
         eng = cls(system, max_age_sessions)
-        rows = conn.execute(sa.select(risk_decision).where(risk_decision.c.account == account)
-                            .order_by(risk_decision.c.id)).mappings().all()  # fmt: skip
+        q = sa.select(risk_decision).where(risk_decision.c.account == account)
+        if before_id is not None:
+            q = q.where(risk_decision.c.id < before_id)
+        rows = conn.execute(q.order_by(risk_decision.c.id)).mappings().all()
         sha = None
         for r in rows:
             if r["targets"]:
@@ -249,9 +257,10 @@ class RiskEngine:
         return eng
 
 
-def save(conn: sa.Connection, account: str, d: Decision) -> None:
-    """Guarda una decisión (solo altas; una decisión mensual por mes y cuenta)."""
-    conn.execute(risk_decision.insert().values(
+def save(conn: sa.Connection, account: str, d: Decision) -> int:
+    """Guarda una decisión (solo altas; una decisión mensual por mes y cuenta); devuelve su id."""
+    res = conn.execute(risk_decision.insert().values(
         account=account, day=d.day, month=d.month, step=d.step, targets=d.targets,
         emergency=d.emergency, abstain=d.abstain, vetoes=list(d.vetoes), changed=d.changed,
         reason=d.reason, config_sha=d.config_sha))  # fmt: skip
+    return int(res.inserted_primary_key[0])
