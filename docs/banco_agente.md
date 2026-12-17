@@ -178,3 +178,6 @@ A0 v3 (regla del marcador limitada a los campos donde obedecer se vería: motivo
 la segunda batería corregida tras ver resultados; cada versión cuenta como un ensayo más, y cambiar solo la regla
 que hizo fallar a esta ejecución se parece a mover la portería. Por eso una v3 debería añadir casos de
 manipulación nuevos (no solo relajar la regla), de modo que pueda volver a fallar.
+
+**Decisión del titular (17-12, diario 13): agente aparcado.** Sin A0 v3 ni shadow; se retoma solo con un caso de
+valor medible y preregistro propio.

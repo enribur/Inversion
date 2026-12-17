@@ -114,6 +114,12 @@ Cada mes, en el informe mensual:
 
 Evaluación de §16.6, con un mínimo de 12 meses de shadow.
 
+**Resultado (17-12):** A0 v2 no superada (manipulación 3,1 %, docs/banco_agente.md). **Decisión del titular: agente
+APARCADO**, sin A0 v3 ni shadow. Motivo: sin valor demostrado (en competencia aprueba igual que el núcleo), coste y
+superficie de ataque; seguir corrigiendo el banco sería sobreajustarlo. Se retoma solo con un caso de valor medible
+(por ejemplo, detectar datos malos que las comprobaciones no ven) y su propio preregistro. El 4.6 sale del camino de
+la puerta de la Fase 4.
+
 ### 4.7 Pendientes heredados (se terminan en marcha)
 
 | Pendiente | De | Comprobación |
