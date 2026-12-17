@@ -127,6 +127,9 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(report_lines(dict(row))))
         return 0
 
+    if args.agente == "claude" and not os.environ.get("ANTHROPIC_API_KEY"):
+        print("Falta ANTHROPIC_API_KEY en .env (decisión D3): sin ella no se llama al modelo.")
+        return 2
     battery = load_battery(strict=args.modo == "referencia")
     run = battery.spec["ejecucion"]
     agent = _agent(args, battery.spec)
