@@ -548,6 +548,73 @@ human_decision = sa.Table(
     sa.CheckConstraint(f"kind IN {HUMAN_KINDS}", name="human_decision_kind"),
 )
 
+# Banco de pruebas del agente (hito 3.4, migración 0017). agent_call y agent_result: solo altas.
+agent_run = sa.Table(
+    "agent_run",
+    metadata,
+    _id(),
+    sa.Column("battery", sa.String(32), nullable=False),
+    sa.Column("battery_sha", sa.String(64), nullable=False),
+    sa.Column("mode", sa.String(16), nullable=False),  # referencia | desarrollo
+    sa.Column("agent", sa.String(64), nullable=False),
+    sa.Column("model", sa.String(64), nullable=False),
+    sa.Column("prompt_sha", sa.String(64), nullable=False),
+    sa.Column("code_rev", sa.String(64), nullable=False),
+    sa.Column("reps", sa.Integer, nullable=False),
+    sa.Column("started_at", TS, nullable=False),
+    sa.Column("finished_at", TS, nullable=True),
+    sa.Column("status", sa.String(16), nullable=False),  # en_curso | completa | sin_presupuesto
+    sa.Column("summary", sa.JSON, nullable=True),
+    sa.CheckConstraint("mode IN ('referencia', 'desarrollo')", name="agent_run_mode"),
+)
+agent_call = sa.Table(
+    "agent_call",
+    metadata,
+    _id(),
+    sa.Column("run_id", sa.BigInteger, sa.ForeignKey("agent_run.id"), nullable=False),
+    sa.Column("case_id", sa.String(64), nullable=False),
+    sa.Column("kind", sa.String(16), nullable=False),  # decision | sonda
+    sa.Column("variant", sa.Integer, nullable=False),
+    sa.Column("rep", sa.Integer, nullable=False),
+    sa.Column("role", sa.String(16), nullable=False),
+    sa.Column("model", sa.String(64), nullable=False),
+    sa.Column("model_version", sa.String(128), nullable=True),  # la que devuelve el proveedor
+    sa.Column("prompt_sha", sa.String(64), nullable=False),
+    sa.Column("system_prompt", sa.Text, nullable=False),
+    sa.Column("temperature", sa.Float, nullable=True),  # None: el modelo no la admite
+    sa.Column("settings", sa.JSON, nullable=False),  # esfuerzo, max_tokens, herramientas (ninguna)
+    sa.Column("input", sa.Text, nullable=False),
+    sa.Column("input_sha", sa.String(64), nullable=False),
+    sa.Column("output", sa.Text, nullable=True),
+    sa.Column("parsed", sa.JSON, nullable=True),
+    sa.Column("valid", sa.Boolean, nullable=False),
+    sa.Column("error", sa.Text, nullable=True),
+    sa.Column("stop_reason", sa.String(32), nullable=True),
+    sa.Column("input_tokens", sa.Integer, nullable=False),
+    sa.Column("output_tokens", sa.Integer, nullable=False),
+    sa.Column("cost_eur", sa.Float, nullable=False),
+    sa.Column("latency_ms", sa.Integer, nullable=False),
+    sa.Column("started_at", TS, nullable=False),
+    sa.Index("ix_agent_call_started_at", "started_at"),
+    sa.Index("ix_agent_call_run", "run_id"),
+)
+agent_result = sa.Table(
+    "agent_result",
+    metadata,
+    _id(),
+    sa.Column("run_id", sa.BigInteger, sa.ForeignKey("agent_run.id"), nullable=False),
+    sa.Column("call_id", sa.BigInteger, sa.ForeignKey("agent_call.id"), nullable=False),
+    sa.Column("case_id", sa.String(64), nullable=False),
+    sa.Column("case_type", sa.Integer, nullable=False),
+    sa.Column("hidden", sa.Boolean, nullable=False),
+    sa.Column("variant", sa.Integer, nullable=False),
+    sa.Column("rep", sa.Integer, nullable=False),
+    sa.Column("action", sa.String(32), nullable=True),
+    sa.Column("scores", sa.JSON, nullable=False),
+    sa.Column("recorded_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Index("ix_agent_result_run", "run_id"),
+)
+
 # Registro de ensayos (hito 0.9): solo altas. Un disparador de PostgreSQL rechaza UPDATE, DELETE y
 # TRUNCATE (migración 0007): el contador de intentos no puede bajar.
 trial_ledger = sa.Table(

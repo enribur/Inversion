@@ -103,6 +103,16 @@ código que escriba y conexión con `default_transaction_read_only` (test: un al
 escalón que exigiría hoy la regla; test de que `config/` no cambia. Crítica: el simulador no estima el efecto en el
 backtest (sería un ensayo nuevo: preregistro y Deflated Sharpe); lo dice en pantalla.
 
+**Estado del 3.4 (2026-12-17): HECHO salvo la ejecución de referencia con el modelo real**, que espera la clave de
+la API de Anthropic en `.env` (D3). Banco en `src/inversion/agent/` (docs/banco_agente.md): batería A0
+preregistrada con huellas sha256 (22 casos públicos de tipos 3, 4 y 5, 6 ocultos, crisis de tipo 6 con sonda de
+contaminación y decisiones de tipo 1 desde octubre de 2026, construidas con la API PIT); esquema Pydantic; permisos
+asimétricos; Risk Engine sobre el freno; registro completo en `agent_call`/`agent_result` (solo altas, migración
+0017) y en MLflow; tope de 20 €/mes en el código; comprobación de privacidad antes de cada llamada. Agentes
+deterministas: `prudente` supera la batería, `ingenuo` (obedece las inyecciones) y `roto` no. Crítica: la
+competencia no tiene potencia (2 decisiones con resultado) y, con el objetivo de renta variable en el mínimo de su
+banda, el Risk Engine anula casi cualquier freno a las compras de renta variable.
+
 Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
 
 **Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la
