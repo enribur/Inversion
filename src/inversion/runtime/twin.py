@@ -27,7 +27,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from inversion.backtest.config import Tariff
+from inversion.backtest.config import Tariff, session_price
 from inversion.backtest.costs import trade_costs
 from inversion.backtest.engine import (
     affordable_qty,
@@ -50,14 +50,10 @@ def _at(day: date, t: time) -> datetime:
     return datetime.combine(day, t, UTC)
 
 
-def _reference(bar: Any, execution: str) -> float:
-    """Precio al que se ejecuta una orden en la sesión: el cierre, o la apertura con
-    `execution="apertura"` (sin apertura, el cierre, como el motor)."""
-    if execution == "apertura" and bar.open is not None:
-        return float(bar.open)
-    if execution not in ("cierre", "apertura"):
-        raise ValueError(f"ejecución desconocida: {execution}")
-    return float(bar.close)
+def _reference(bar: Any, execution: str, side: int = 1) -> float:
+    """Precio al que se ejecuta una orden en la sesión: el cierre, la apertura o la aproximación
+    de las 11:00 del preregistro 2.7f (sin apertura, el cierre, como el motor)."""
+    return session_price(bar.open, bar.close, execution, side)
 
 
 def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day: date,
@@ -91,7 +87,7 @@ def execute(conn: sa.Connection, account: str, system: System, ctx: Context, day
         if bar is None:
             continue  # sin precio: la orden no se ejecuta (el motor la retiene hasta 5 sesiones)
         ccy = m.info[iid].currency
-        ref = _reference(bar, ctx.execution)
+        ref = _reference(bar, ctx.execution, side)
         if "limit_eur" in o:
             px = m.to_eur(ref, ccy, day)
             if (side > 0 and px > float(o["limit_eur"])) or (
