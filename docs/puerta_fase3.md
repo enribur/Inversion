@@ -25,6 +25,17 @@ Puerta de §12: procesos operativos estables y banco de pruebas listo, medidos c
 - **Competencia del agente**: sin potencia estadística (2 decisiones de tipo 1 con resultado); se medirá en el shadow
   de la Fase 4 (§16.6).
 
+- **Calidad de datos y datos posteriores (revisión independiente, I3)**: los controles que solo miran
+  la propia fila (máximo < mínimo, cierre fuera de rango, fecha de conocimiento, fechas imposibles,
+  saltos día a día) son válidos a fecha t aunque se detecten después. Seis controles usan datos
+  posteriores al dato marcado (`NON_CAUSAL`: cierre ajustado del mes, salto sin evento, episodio de
+  factor 100, precio congelado, hueco de precios, distribuciones ausentes). Las 5 ETFs del sistema no
+  han tenido nunca un bloqueo, así que los resultados de las Fases 1 y 2 no cambian. Hecho: la foto
+  de cada decisión guarda los bloqueos vigentes en sus ETFs; un backtest con acciones se para si un
+  bloqueo procede de un control no causal; al reabrirse una incidencia se renuevan su detalle y su
+  fecha. **Condición de entrada de la Fase 6**: reescribir esos controles para que solo usen datos
+  conocidos hasta t, y calibrar el de cierre ajustado (72.000 bloqueos).
+
 ## Veredicto
 
 Pendiente (14-1-2027).

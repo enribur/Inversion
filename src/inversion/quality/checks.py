@@ -69,6 +69,9 @@ class Check:
     severity: str  # aviso | bloqueo | (por fila: columna "severity" en el SQL)
     sql: str  # devuelve entity, valid_from, detail (json) y opcionalmente severity
     description: str
+    # ¿Usa solo datos conocidos hasta la fecha del dato marcado? (revisión 3.5, I3). Si no, el
+    # bloqueo depende de datos posteriores y no sirve para filtrar un backtest a fecha t.
+    causal: bool = True
 
 
 CHECKS: tuple[Check, ...] = (
@@ -116,6 +119,7 @@ CHECKS: tuple[Check, ...] = (
             SELECT c.instrument_id::text, c.valid_from, json_build_object('mes', c.m)
             FROM c JOIN bad USING (instrument_id, m)""",
         "Mes con ≥ 50 % de cierres fuera de [mínimo, máximo]: cierre probablemente ajustado (todo el mes)",
+        causal=False,
     ),
     Check(
         "salto_sin_evento",
@@ -146,6 +150,7 @@ CHECKS: tuple[Check, ...] = (
               AND NOT EXISTS (SELECT 1 FROM distribution e WHERE e.instrument_id = ok.instrument_id
                               AND abs(e.ex_date - ok.valid_from) <= {EVENT_WINDOW_DAYS})""",
         f"Salto diario con |z robusto| > {JUMP_Z:g} sin split ni distribución a ±3 días",
+        causal=False,
     ),
     Check(
         "episodio_factor_100",
@@ -165,6 +170,7 @@ CHECKS: tuple[Check, ...] = (
             FROM ep JOIN c ON c.instrument_id = ep.iid
             WHERE ep.d2 IS NOT NULL AND c.valid_from >= ep.d1 AND c.valid_from < ep.d2""",
         "Episodio de ≤ 30 días en otra unidad (factor 100, p. ej. peniques/libras)",
+        causal=False,
     ),
     Check(
         "precio_congelado",
@@ -179,6 +185,7 @@ CHECKS: tuple[Check, ...] = (
                    json_build_object('sesiones', count(*), 'cierre', min(close), 'hasta', max(valid_from))
             FROM g GROUP BY instrument_id, close, grp HAVING count(*) >= {FROZEN_SESSIONS}""",
         f"≥ {FROZEN_SESSIONS} sesiones seguidas con el mismo cierre y volumen > 0",
+        causal=False,
     ),
     Check(
         "hueco_de_precios",
@@ -190,6 +197,7 @@ CHECKS: tuple[Check, ...] = (
             SELECT instrument_id::text, prev, json_build_object('hasta', valid_from, 'dias', valid_from - prev)
             FROM c WHERE prev IS NOT NULL AND valid_from - prev > {GAP_DAYS}""",
         f"Más de {GAP_DAYS} días naturales entre sesiones válidas",
+        causal=False,
     ),
     Check(
         "distribuciones_ausentes",
@@ -207,6 +215,7 @@ CHECKS: tuple[Check, ...] = (
               AND f.first_price < current_date - 3 * 365
               AND (d.first_div IS NULL OR d.first_div > f.first_price + 3 * 365)""",
         "ETF de distribución sin distribuciones en sus primeros 3 años",
+        causal=False,
     ),
     Check(
         "fecha_imposible_distribucion",
@@ -264,6 +273,11 @@ CHECKS: tuple[Check, ...] = (
     ),
 )
 
+# Controles cuyo resultado depende de datos posteriores al dato marcado (mes entero, serie entera,
+# vuelta de un episodio, eventos registrados más tarde, fecha de hoy). Sus bloqueos no se pueden
+# usar para filtrar acciones en un backtest hasta reescribirlos (condición de entrada de la Fase 6).
+NON_CAUSAL: frozenset[str] = frozenset(c.name for c in CHECKS if not c.causal)
+
 
 @dataclass(frozen=True)
 class RunSummary:
@@ -306,7 +320,11 @@ def refresh(engine: sa.Engine, watch: frozenset[str] = frozenset(),
                                               detail, detected_at)
                    SELECT :name, :table, entity, valid_from, severity, detail, :now FROM _qc_cur
                    ON CONFLICT ON CONSTRAINT uq_quality_issue
-                   DO UPDATE SET resolved_at = NULL, severity = EXCLUDED.severity
+                   DO UPDATE SET resolved_at = NULL, severity = EXCLUDED.severity,
+                                 detail = EXCLUDED.detail,
+                                 detected_at = CASE WHEN quality_issue.resolved_at IS NOT NULL
+                                                    THEN EXCLUDED.detected_at
+                                                    ELSE quality_issue.detected_at END
                    WHERE quality_issue.resolved_at IS NOT NULL
                       OR quality_issue.severity <> EXCLUDED.severity
                    RETURNING entity, valid_from, severity"""), params).all()  # fmt: skip

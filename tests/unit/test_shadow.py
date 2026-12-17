@@ -26,6 +26,7 @@ from inversion.db.schema import (
     order_plan,
     order_submission,
     portfolio_event,
+    quality_issue,
     risk_decision,
 )
 from inversion.guard.killswitch import load_guard_config
@@ -38,7 +39,7 @@ from inversion.runtime.twin import run_twin
 SYS = load_system()
 MAD = ZoneInfo("Europe/Madrid")
 TABLES = (instrument, portfolio_event, risk_decision, order_plan, order_submission, guard_event,
-          alert, decision_input)  # fmt: skip
+          alert, decision_input, quality_issue)  # fmt: skip
 
 
 def _db() -> sa.Engine:

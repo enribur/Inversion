@@ -19,6 +19,7 @@ import sqlalchemy as sa
 
 from inversion.backtest.market import Bar, InstrumentInfo, Market, build_bars, normalize_currency
 from inversion.core.config import _load_yaml, config_dir
+from inversion.quality.checks import NON_CAUSAL
 
 LATEST = """
     SELECT DISTINCT ON ({keys}) * FROM {table}
@@ -27,6 +28,10 @@ LATEST = """
 """
 
 WARMUP_DAYS = 400  # precios previos al inicio para el estimador del spread (≈ 270 sesiones)
+
+
+class LookaheadRisk(RuntimeError):
+    """Usar el dato (o excluirlo) dependería de información posterior a la fecha de decisión."""
 
 
 def _isin_aliases() -> dict[str, list[tuple[date, str]]]:
@@ -101,14 +106,22 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
                 isin,
                 tuple(aliases.get(str(symbol), [])),
             )
-        for iid, day in conn.execute(
+        for iid, day, check in conn.execute(
             sa.text(
-                "SELECT entity::bigint, valid_from FROM quality_issue"
+                "SELECT entity::bigint, valid_from, check_name FROM quality_issue"
                 " WHERE table_name = 'price_daily' AND severity = 'bloqueo' AND resolved_at IS NULL"
                 " AND entity = ANY(:ids)"
             ),
             {"ids": [str(i) for i in ids]},
         ).all():
+            # Cerrojo (revisión 3.5, I3): el bloqueo de un control que mira datos posteriores no
+            # puede filtrar acciones en un backtest. Hasta reescribir esos controles (entrada de
+            # la Fase 6) se para en lugar de usar el dato o de excluirlo con información futura.
+            if check in NON_CAUSAL and info.get(int(iid)) and info[int(iid)].kind == "accion":
+                raise LookaheadRisk(
+                    f"acción {iid}: bloqueo de «{check}» en {day}, un control que usa datos "
+                    "posteriores (reescribirlo es condición de entrada de la Fase 6)"
+                )
             blocked[int(iid)].add(day)
         # Eventos con fecha imposible (hito 3.0: un dividendo del año 2701): no se aplican.
         bad_events = {

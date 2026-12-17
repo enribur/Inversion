@@ -38,6 +38,7 @@ def test_every_production_decision_has_its_inputs(run: Any) -> None:
     for r in rows:
         assert r["config"] == cfg and r["code_rev"]
         assert set(r["data"]["precios"]) == set(SYS.classes)
+        assert r["data"]["bloqueos"] == {c: [] for c in SYS.classes}  # sin incidencias
 
 
 def test_no_input_is_later_than_the_decision(run: Any) -> None:

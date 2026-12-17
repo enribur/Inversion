@@ -31,6 +31,7 @@ from inversion.db.schema import (
     order_plan,
     order_submission,
     portfolio_event,
+    quality_issue,
     risk_decision,
 )
 from inversion.guard import killswitch as K
@@ -52,7 +53,7 @@ DRILLS = {d["fallo"] for d in _PRE["puerta"][3]["simulacros"]}
 def _db() -> sa.Engine:
     eng = sa.create_engine("sqlite://")
     for t in (instrument, portfolio_event, risk_decision, order_plan, order_submission,
-              guard_event, alert, decision_input):  # fmt: skip
+              guard_event, alert, decision_input, quality_issue):  # fmt: skip
         t.create(eng)
     return eng
 

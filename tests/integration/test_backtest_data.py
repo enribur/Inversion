@@ -138,3 +138,23 @@ def test_load_market(engine: sa.Engine) -> None:
     assert m.info[2].kind == "accion"
     # Aena: ISIN antiguo hasta 2025-06-18 (config/isin_historico.yaml) → sujeta al ITF en 2024.
     assert m.itf_applies(2, date(2024, 3, 1))
+
+
+def test_stocks_cannot_use_blocks_from_checks_that_look_ahead(engine: sa.Engine) -> None:
+    """Revisión 3.5 (I3): un bloqueo de un control que usa datos posteriores (aquí, el salto sin
+    evento, que mide la dispersión con toda la serie) no puede filtrar una acción en un backtest.
+    En una ETF sí se aplica: el sistema en vivo la lee con lo conocido hoy."""
+    from inversion.backtest.data import LookaheadRisk
+
+    ids = symbol_ids(engine, ["TST.LSE", "AENA.MC"])
+    issue = {"check_name": "salto_sin_evento", "table_name": "price_daily", "severity": "bloqueo"}
+    with engine.begin() as conn:
+        conn.execute(sa.insert(s.quality_issue), [{**issue, "entity": "2",
+                                                   "valid_from": date(2024, 1, 9)}])  # fmt: skip
+    try:
+        with pytest.raises(LookaheadRisk, match="salto_sin_evento"):
+            load_market(engine, list(ids.values()), date(2024, 1, 1), date(2024, 1, 31))
+        load_market(engine, [ids["TST.LSE"]], date(2024, 1, 1), date(2024, 1, 31))
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.delete(s.quality_issue).where(s.quality_issue.c.entity == "2"))

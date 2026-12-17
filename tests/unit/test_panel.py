@@ -14,7 +14,7 @@ from test_shadow import MAD, SYS, _db, setup  # noqa: F401  (fixture)
 
 import inversion.runtime.shadow as SH
 from inversion.core.config import config_dir
-from inversion.db.schema import human_decision, notification, quality_issue
+from inversion.db.schema import human_decision, notification
 from inversion.panel import data as D
 
 
@@ -22,7 +22,7 @@ from inversion.panel import data as D
 def shadow(setup: Any) -> tuple[sa.Engine, list[date], Any]:  # noqa: F811
     _, days, ctx = setup
     db = _db()
-    for t in (human_decision, notification, quality_issue):
+    for t in (human_decision, notification):
         t.create(db)
     for d in days[1:90]:
         SH.morning(db, datetime.combine(d, time(7, 30), MAD))

@@ -223,3 +223,81 @@ def test_scheduled_quality_alerts_once_for_system_instruments(engine: sa.Engine)
             sa.text("SELECT level, kind, message FROM alert WHERE kind = 'calidad_bloqueo'")
         ).all()
     assert len(alerts) == 1 and alerts[0][0] == "aviso" and "TEST.XETRA 2701-01-26" in alerts[0][2]
+
+
+def test_causal_checks_do_not_change_with_later_data(engine: sa.Engine) -> None:
+    """No-lookahead de los controles (revisión 3.5, I3): lo que marca un control causal hasta la
+    fecha t no cambia al llegar datos posteriores a t. Los no causales están en NON_CAUSAL."""
+    from inversion.quality.checks import CHECKS, NON_CAUSAL, refresh
+
+    assert {
+        "cierre_ajustado_sospechoso",
+        "salto_sin_evento",
+        "episodio_factor_100",
+        "precio_congelado",
+        "hueco_de_precios",
+        "distribuciones_ausentes",
+    } == NON_CAUSAL
+    causal = [c.name for c in CHECKS if c.causal]
+    days = _weekdays(date(2024, 1, 2), 160)
+    t = days[79]
+    rows = []
+    for n, d in enumerate(days):
+        c = 100 * math.exp(0.01 * math.sin(n * 1.7) + 0.0002 * n)
+        rows.append((d, c, c * 1.005, c * 0.995))
+    for k in (20, 110):  # máximo < mínimo, antes y después de t
+        rows[k] = (days[k], rows[k][1], rows[k][1] * 0.99, rows[k][1] * 1.01)
+    for k in (40, 130):  # cierre 5 % sobre el máximo
+        c = rows[k][1]
+        rows[k] = (days[k], c * 1.05, c * 1.005, c * 0.995)
+    for k in range(100, 125):  # un mes entero "ajustado" y saltos después de t
+        c = rows[k][1] * (3.0 if k % 2 else 1.0)
+        rows[k] = (days[k], c, c * 1.005, c * 0.995)
+
+    def marked() -> set[tuple[str, date]]:
+        with engine.connect() as conn:
+            return {
+                (str(n), d)
+                for n, d in conn.execute(sa.text(
+                    "SELECT check_name, valid_from FROM quality_issue WHERE resolved_at IS NULL"
+                    " AND entity = '7' AND valid_from <= :t AND check_name = ANY(:c)"),
+                    {"t": t, "c": causal}).all()
+            }  # fmt: skip
+
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM quality_issue"))
+        conn.execute(sa.text("DELETE FROM price_daily"))
+        conn.execute(sa.text(
+            "INSERT INTO instrument (instrument_id, instrument_type, asset_class, first_known_at)"
+            " VALUES (7, 'etf', 'sin_clasificar', :k) ON CONFLICT DO NOTHING"),
+            {"k": KNOWN})  # fmt: skip
+        _insert_prices(conn, 7, [r for r in rows if r[0] <= t])
+    refresh(engine)
+    before = marked()
+    assert {n for n, _ in before} >= {"ohlc_maximo_menor_que_minimo", "ohlc_cierre_fuera_de_rango"}
+    with engine.begin() as conn:
+        _insert_prices(conn, 7, [r for r in rows if r[0] > t])
+    refresh(engine)
+    assert marked() == before
+
+
+def test_a_reopened_issue_renews_its_detail_and_detection_time(engine: sa.Engine) -> None:
+    from inversion.quality.checks import refresh
+
+    days = _weekdays(date(2024, 1, 2), 10)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM quality_issue"))
+        conn.execute(sa.text("DELETE FROM price_daily"))
+        _insert_prices(conn, 1, [(d, 100.0, 98.0, 99.0) if d == days[5] else (d, 100.0, 101.0, 99.0)
+                                 for d in days])  # fmt: skip
+    t1 = datetime(2026, 12, 1, tzinfo=UTC)
+    refresh(engine, at=t1)
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE quality_issue SET resolved_at = :t"), {"t": t1})
+    t2 = datetime(2026, 12, 10, tzinfo=UTC)
+    refresh(engine, at=t2)
+    with engine.connect() as conn:
+        row = conn.execute(sa.text(
+            "SELECT detected_at, resolved_at FROM quality_issue"
+            " WHERE check_name = 'ohlc_maximo_menor_que_minimo'")).one()  # fmt: skip
+    assert row == (t2, None)

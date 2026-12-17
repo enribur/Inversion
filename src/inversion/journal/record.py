@@ -20,7 +20,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from inversion.core.config import REPO_ROOT, config_dir
-from inversion.db.schema import HUMAN_KINDS, decision_input, human_decision
+from inversion.db.schema import HUMAN_KINDS, decision_input, human_decision, quality_issue
 
 CODE_REV_ENV = "INVERSION_CODE_REV"  # la pone la imagen de Docker (ARG REVISION)
 
@@ -93,6 +93,21 @@ def record_inputs(
             "cierre": closes.get(c),
             "known_at": _known_at(conn, iid, d) if d else None,
         }
+    # Bloqueos de calidad vigentes en las ETFs de la decisión (revisión 3.5, I3): la reconstrucción
+    # sabe así qué datos estaban excluidos ese día aunque las incidencias cambien después.
+    blocks: dict[str, list[dict[str, str]]] = {c: [] for c in ids}
+    by_id = {str(iid): c for c, iid in ids.items()}
+    for entity, day_, check in conn.execute(
+        sa.select(quality_issue.c.entity, quality_issue.c.valid_from, quality_issue.c.check_name)
+        .where(
+            quality_issue.c.table_name == "price_daily",
+            quality_issue.c.severity == "bloqueo",
+            quality_issue.c.resolved_at.is_(None),
+            quality_issue.c.entity.in_(list(by_id)),
+        )
+        .order_by(quality_issue.c.entity, quality_issue.c.valid_from)
+    ).all():
+        blocks[by_id[str(entity)]].append({"fecha": day_.isoformat(), "control": str(check)})
     conn.execute(
         decision_input.insert().values(
             risk_decision_id=decision_id,
@@ -102,7 +117,7 @@ def record_inputs(
             clock=clock,
             code_rev=code_rev(),
             config=dict(config if config is not None else config_fingerprint()),
-            data={"precios": prices, "max_age_sessions": max_age_sessions},
+            data={"precios": prices, "bloqueos": blocks, "max_age_sessions": max_age_sessions},
             drawdown_prev=float(drawdown_prev),
             s_month=s_month,
             s_table=None if s_table is None else [float(x) for x in s_table],
