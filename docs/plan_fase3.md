@@ -96,6 +96,13 @@ la selección de acciones (Fase 6). Prueba con datos reales (noviembre, diciembr
 noviembre −0,37 % dentro de −2,20 % a +3,07 %; las dos cuentas, todo en caja, y el informe lo dice; misma decisión
 mensual en paper y sombra.
 
+**Estado del 3.3 (2026-12-17): HECHO.** Panel Streamlit en el servicio `panel` (127.0.0.1:8501, D1), seis
+páginas con fecha de datos y naturaleza de cada cifra; probado con la base real. Solo lectura por partida doble: sin
+código que escriba y conexión con `default_transaction_read_only` (test: un alta falla en PostgreSQL). Simulador
+(D2) sobre una copia temporal de la configuración: vetos de cada escalón con los límites actuales y los propuestos y
+escalón que exigiría hoy la regla; test de que `config/` no cambia. Crítica: el simulador no estima el efecto en el
+backtest (sería un ensayo nuevo: preregistro y Deflated Sharpe); lo dice en pantalla.
+
 Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
 
 **Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la

@@ -83,3 +83,10 @@ añadirla y reiniciar, se activan solos.
 
 Dos semanas de ejecución diaria sin intervención, **en paper** (con la cuenta de IBKR). La cuenta
 sombra sirve para llegar a ese momento con la operación ya probada.
+
+## Panel (hito 3.3)
+
+Abre **http://127.0.0.1:8501** en el navegador del Mac (servicio `panel` de docker-compose; no se ve desde fuera
+del Mac). Páginas: Cartera, Riesgos, Rendimiento (siempre con su intervalo esperado), Diario, Operación y
+Simulador de límites. Es de solo lectura: el simulador prueba cambios de `config/risk_limits.yaml` sobre una copia
+y dice qué cambiar; aplicarlos sigue siendo un cambio del fichero, con commit revisado.
