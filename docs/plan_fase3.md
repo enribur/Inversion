@@ -85,6 +85,17 @@ decisiones reales anteriores (15 y 16-12) no tienen foto («sin_foto»). Decisio
 commit (`INVERSION_CODE_REV`). Crítica: el recálculo depende de que el calendario de bolsas no cambie de versión; si
 cambiara, la diferencia saldría como «difiere» y se revisaría.
 
+**Estado del 3.2 (2026-12-17): HECHO** salvo el informe de un mes real completo (el de diciembre sale solo el
+1-1-2027 a las 08:30). `evaluation.report` y `evaluation.render`; trabajo `informe_mensual`. Desviaciones del plan,
+declaradas: (1) el intervalo esperado sale de la mezcla del escalón 0 en todas las ventanas históricas de la misma
+duración (series mensuales empalmadas, 1972-2026), no de los 75 arranques del motor: es la misma idea (arranques
+escalonados) con más ventanas y sin volver a correr el backtest; solo usa meses anteriores al periodo (test). (2) El
+benchmark es esa mezcla sin costes (ESTIMACIÓN); con costes y operativa reales solo tiene sentido cuando la
+subcuenta invierta. (3) La atribución trimestral es peso × rentabilidad por clase; la de Brinson de §10.3 es para
+la selección de acciones (Fase 6). Prueba con datos reales (noviembre, diciembre hasta el 17 y el 3.er trimestre):
+noviembre −0,37 % dentro de −2,20 % a +3,07 %; las dos cuentas, todo en caja, y el informe lo dice; misma decisión
+mensual en paper y sombra.
+
 Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
 
 **Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la

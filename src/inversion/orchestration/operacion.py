@@ -9,6 +9,7 @@
   urgente a tiempo de abrirla antes del envío de las 11:00 (ops.gateway).
 - avisos_urgentes (cada 10 min): email de las alertas urgentes nuevas.
 - resumen_diario (21:00 L-V) y resumen_mensual (día 1, 08:00): emails.
+- informe_mensual (día 1, 08:30): evaluación del mes y, al cerrar trimestre, del trimestre (3.2).
 - salud (06:00) y calidad_datos (06:15 L-V): espacio en disco y MLflow; controles de calidad de
   datos con aviso si bloquean un dato de las ETFs del sistema (hito 3.0).
 - copia_seguridad (03:30): base de datos, raw y MLflow al disco externo.
@@ -116,6 +117,16 @@ def op_resumen_mensual(context: dg.OpExecutionContext) -> None:
 
 
 @dg.op
+def op_informe_mensual(context: dg.OpExecutionContext) -> None:
+    from inversion.evaluation.render import send_report
+
+    now = datetime.now(UTC)
+    last_month = now.astimezone(N.MAD).date().replace(day=1) - timedelta(days=1)
+    sent = send_report(_engine(context), N.SmtpMailer.from_env(), last_month, now)
+    context.log.info(f"informes de evaluación enviados: {sent or 'ninguno (ya enviados)'}")
+
+
+@dg.op
 def op_copia_seguridad(context: dg.OpExecutionContext) -> None:
     url = os.environ["INVERSION_DATABASE_URL"]
     dirs = [("raw", data_dir() / "raw"), ("mlflow", data_dir() / "mlflow")]
@@ -145,6 +156,8 @@ JOBS = {
     "avisos_urgentes": (op_avisos_urgentes, "*/10 * * * *"),
     "resumen_diario": (op_resumen_diario, "0 21 * * 1-5"),
     "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),
+    # Evaluación del mes (y del trimestre en enero, abril, julio y octubre): hito 3.2.
+    "informe_mensual": (op_informe_mensual, "30 8 1 * *"),
     "copia_seguridad": (op_copia_seguridad, "30 3 * * *"),
     "prueba_restauracion": (op_prueba_restauracion, "0 5 * * 0"),
 }
@@ -170,7 +183,7 @@ def build_jobs() -> list[dg.JobDefinition]:
     return [_job_of(name, op) for name, (op, _cron) in JOBS.items()]
 
 
-MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual")
+MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual", "informe_mensual")
 BACKUP = ("copia_seguridad", "prueba_restauracion")
 IBKR = ("ibkr_manana", "ibkr_envio", "ibkr_gateway", "ibkr_semana")
 

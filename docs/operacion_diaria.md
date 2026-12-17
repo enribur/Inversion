@@ -19,6 +19,7 @@ al terminar, la subcuenta del sistema.
 | cada 10 min | avisos_urgentes | email si hay alertas urgentes |
 | 21:00 L-V | resumen_diario | email con el día |
 | día 1, 08:00 | resumen_mensual | email con el mes |
+| día 1, 08:30 | informe_mensual | informe de evaluación del mes (y del trimestre en enero, abril, julio y octubre): rentabilidad frente a la mezcla de referencia y su intervalo esperado, costes, fidelidad paper/sombra y decisiones del titular |
 | domingo 05:00 | prueba_restauracion | restaura la última copia en una base temporal y la comprueba |
 | 10:05 L-V | ibkr_gateway | comprueba (solo lectura) que IB Gateway tiene la sesión iniciada antes del envío |
 | domingo 19:00 | ibkr_semana | comprueba la sesión de IB Gateway para el lunes (IBKR pide iniciarla cada semana) y avisa 30 días antes de que caduque el token del Flex |
