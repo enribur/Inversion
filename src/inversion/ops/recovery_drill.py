@@ -5,13 +5,15 @@ que con la copia se puede **volver a operar**:
 
 1. Restaura la última copia (verificada por su sha256) en una base NUEVA y aparte
    (`inversion_simulacro`), con los pasos de TimescaleDB, y compara los recuentos.
-2. Sobre esa base corre la mañana de las dos cuentas para la sesión anterior a hoy, igual que en
+2. Lleva la base restaurada al esquema del código (`alembic upgrade head`): una copia hecha antes
+   de una migración no sirve tal cual al código nuevo (lo encontró el primer simulacro, 2026-12-17).
+3. Sobre esa base corre la mañana de las dos cuentas para la sesión anterior a hoy, igual que en
    producción pero **sin red**: la sombra no sale nunca; la cuenta paper toma los extractos Flex de
    una COPIA temporal del archivo (no los descarga, no escribe en el archivo de producción, no se
    conecta a IB Gateway). Si el simulacro de órdenes de la Fase 2 estuviera activo, no corre.
-3. Compara con producción: la decisión del día de cada cuenta (escalón, objetivos, abstención,
+4. Compara con producción: la decisión del día de cada cuenta (escalón, objetivos, abstención,
    vetos), el libro (caja y posiciones) y la conciliación de la cuenta paper (que no congele).
-4. Borra la base del simulacro (nunca la de producción) y devuelve el informe con los tiempos.
+5. Borra la base del simulacro (nunca la de producción) y devuelve el informe con los tiempos.
 
 Las alertas que la mañana escriba van a la base del simulacro: ni correos ni avisos reales.
 """
@@ -34,6 +36,7 @@ from inversion.backtest.config import load_tax
 from inversion.broker import flex as F
 from inversion.broker.ibkr import load_ibkr_config
 from inversion.calendar.exchanges import is_session, previous_session
+from inversion.core.config import REPO_ROOT
 from inversion.db.schema import alert, risk_decision
 from inversion.guard import killswitch as K
 from inversion.ops.backup import Runner, drop_database, latest_manifest, restore_into
@@ -58,6 +61,21 @@ def offline_fetch(root: Path) -> Callable[[date], bytes]:
         return path.read_bytes()
 
     return fetch
+
+
+def schema_version(engine: sa.Engine) -> str:
+    with engine.connect() as conn:
+        return str(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one())
+
+
+def migrate(url: str) -> None:
+    """`alembic upgrade head` sobre la base del simulacro (nunca sobre la de producción)."""
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.attributes["url"] = url
+    command.upgrade(cfg, "head")
 
 
 def decision(engine: sa.Engine, account: str, day: date) -> dict[str, Any] | None:
@@ -131,6 +149,9 @@ def drill(
         report["recuentos"] = "coinciden" if not bad else f"distintos: {bad}"
         eng = sa.create_engine(make_url(url).set(database=scratch))
         try:
+            before = schema_version(eng)
+            migrate(make_url(url).set(database=scratch).render_as_string(hide_password=False))
+            report["esquema"] = f"{before} → {schema_version(eng)}"
             report.update(_mornings(admin, eng, archive_root, now, day))
         finally:
             eng.dispose()
@@ -198,6 +219,7 @@ def lines(report: dict[str, Any]) -> list[str]:
         f"Simulacro de recuperación: {'SUPERADO' if r['superado'] else 'NO SUPERADO'}",
         f"Copia {r['copia']} · restauración {r.get('restauracion_s')} s · mañana "
         f"{r.get('manana_s')} s · total {r['duracion_s']} s · recuentos {r['recuentos']}",
+        f"Esquema de la copia → código: {r.get('esquema')}",
         f"Sesión repetida: {r['sesion']} (mañana del {r['hoy']})",
     ]
     for a in ACCOUNTS:

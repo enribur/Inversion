@@ -29,6 +29,9 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev
+# Migraciones: el simulacro de recuperación (hito 3.5) lleva la copia restaurada al esquema del código.
+COPY alembic.ini ./
+COPY migrations ./migrations
 
 # Versión del código desplegado (commit), para el diario de decisiones (hito 3.1):
 # docker build --build-arg REVISION=$(git rev-parse --short HEAD) ...
