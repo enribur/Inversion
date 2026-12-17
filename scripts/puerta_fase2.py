@@ -78,11 +78,15 @@ from inversion.simulation.selection import load_prereg
 from inversion.validation.tracking import MlflowTracker, SinRegistro, Tracker
 
 FAMILY = "fase2_implementacion"
+LIMITADA = "--limitada" in sys.argv  # octava: preregistro 2.7f (limitada de las 11:00)
 CONTROL = "--control" in sys.argv
-RUN_NAME = "ejecucion7_control" if CONTROL else "ejecucion6"
-PREREG_E = "preregistro_2_7e.yaml"
+RUN_NAME = ("ejecucion8_limitada" if LIMITADA else
+            "ejecucion7_control" if CONTROL else "ejecucion6")  # fmt: skip
+PREREG_E = "preregistro_2_7f.yaml" if LIMITADA else "preregistro_2_7e.yaml"
 EXECUTIONS = {"cierre_sesion_siguiente": (Execution.CIERRE_SIGUIENTE, "cierre"),
-              "apertura_sesion_siguiente": (Execution.APERTURA_SIGUIENTE, "apertura")}  # fmt: skip
+              "apertura_sesion_siguiente": (Execution.APERTURA_SIGUIENTE, "apertura"),
+              "sesion_peor": (Execution.SESION_PEOR, "sesion_peor"),
+              "sesion_media": (Execution.SESION_MEDIA, "sesion_media")}  # fmt: skip
 
 
 def load_variants() -> dict[str, dict[str, Any]]:
@@ -555,7 +559,16 @@ def render_all(results: dict[str, dict[str, Any]], oc: dict[str, dict[str, float
                pre_e: dict[str, Any], smoke: bool, secs: float) -> str:  # fmt: skip
     L: list[str] = []
     a = L.append
-    if CONTROL:
+    if LIMITADA:
+        a(f"# Puerta de la Fase 2: octava ejecución, LIMITADA DE LAS 11:00 (preregistro 2.7f) — "
+          f"{datetime.now(UTC).date()}")  # fmt: skip
+        a("")
+        a("La ejecución real (limitada del día a las 11:00, collar del 3 %) nunca se validó en el "
+          "backtest. Con solo apertura y cierre diarios, el precio de las 11:00 se aproxima con el "
+          "peor de los dos para cada operación (E, decide) y con su media (F, se publica). Misma "
+          "política y tolerancias; criterios y regla de parada en config/preregistro_2_7f.yaml.")
+        a("")
+    elif CONTROL:
         a(f"# Puerta de la Fase 2: séptima ejecución, CONTROL DE REGRESIÓN (no decide) — "
           f"{datetime.now(UTC).date()}")  # fmt: skip
         a("")
@@ -573,7 +586,8 @@ def render_all(results: dict[str, dict[str, Any]], oc: dict[str, dict[str, float
       "envío real (verificador, títulos al precio límite, ejecución solo si el precio de la "
       "variante alcanza el límite). Motor y gemelo con los mismos costes, el mismo precio de "
       "ejecución y la liquidez mínima siempre. 100 € iniciales y 250 €/mes. Tiempo total: "
-      f"{secs / 60:.0f} min. Es la ejecución número {'siete' if CONTROL else 'seis'} sobre el "
+      f"{secs / 60:.0f} min. Es la ejecución número "
+      f"{'ocho' if LIMITADA else 'siete' if CONTROL else 'seis'} sobre el "
       "mismo recorrido.")  # fmt: skip
     a("")
     sections, table = [], []

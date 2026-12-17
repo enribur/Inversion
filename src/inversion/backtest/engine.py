@@ -33,6 +33,7 @@ from inversion.backtest.config import (
     Execution,
     IncomePolicy,
     TaxConfig,
+    session_price,
 )
 from inversion.backtest.costs import TradeCosts, trade_costs
 from inversion.backtest.market import Market, normalize_currency
@@ -420,12 +421,9 @@ def run_backtest(
                 else:
                     still.append(o)
                 continue
-            ref = bar.close
-            if cfg.execution is Execution.APERTURA_SIGUIENTE:
-                if bar.open is None:
-                    warnings.append(f"{day}: sin apertura para {o.iid}, se usa el cierre")
-                else:
-                    ref = bar.open
+            if cfg.execution is not Execution.CIERRE_SIGUIENTE and bar.open is None:
+                warnings.append(f"{day}: sin apertura para {o.iid}, se usa el cierre")
+            ref = session_price(bar.open, bar.close, cfg.execution, o.side)
             ccy = market.info[o.iid].currency
             if o.side < 0:
                 q = min(o.qty, book.qty(o.iid))

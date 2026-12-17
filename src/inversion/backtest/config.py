@@ -14,6 +14,26 @@ from inversion.core.config import FrozenModel, _load_yaml, config_dir
 class Execution(StrEnum):
     CIERRE_SIGUIENTE = "cierre_siguiente"  # subasta de cierre de la sesión siguiente (por defecto)
     APERTURA_SIGUIENTE = "apertura_siguiente"  # prueba de sensibilidad
+    # Limitada del día a las 11:00 (preregistro 2.7f). Solo hay apertura y cierre diarios: el precio
+    # de las 11:00 se aproxima con el peor de los dos para la operación (compra: el mayor; venta: el
+    # menor), o con su media.
+    SESION_PEOR = "sesion_peor"
+    SESION_MEDIA = "sesion_media"
+
+
+def session_price(open_: float | None, close: float, execution: str, side: int) -> float:
+    """Precio de ejecución en la sesión según la ejecución (sin apertura, el cierre)."""
+    if execution in (Execution.APERTURA_SIGUIENTE, "apertura"):
+        return float(open_) if open_ is not None else float(close)
+    if execution in (Execution.SESION_PEOR, "sesion_peor"):
+        if open_ is None:
+            return float(close)
+        return float(max(open_, close) if side > 0 else min(open_, close))
+    if execution in (Execution.SESION_MEDIA, "sesion_media"):
+        return float(close) if open_ is None else (float(open_) + float(close)) / 2
+    if execution in (Execution.CIERRE_SIGUIENTE, "cierre"):
+        return float(close)
+    raise ValueError(f"ejecución desconocida: {execution}")
 
 
 class OrderPolicy(StrEnum):
