@@ -74,6 +74,17 @@ los datos nuevos: declarado). Fechas de evento imposibles (> 400 días entre `kn
 bloqueados, entre ellos el del año 2701; el backtester no los aplica. `salud` (06:00): disco del Mac, de Docker y de
 copias, y MLflow. Primera ejecución real: 17 bloqueos y 566 avisos abiertos, 8 y 117 resueltos, 0 en el sistema.
 
+**Estado del 3.1 (2026-12-17, 6fb4b2b): HECHO** salvo la comprobación con sesiones reales (desde el 18-12).
+`decision_input` (foto de entradas en la misma transacción que cada decisión de producción) y `human_decision`, solo
+altas (migración 0016; disparador probado en PostgreSQL). `journal.reconstruct` vuelve a decidir con la foto y el
+estado anterior y compara: en el ciclo de la sombra sobre datos sintéticos, todas coinciden y una foto alterada se
+detecta. Test de no-lookahead: precios con fecha ≤ día de la decisión y libro sin movimientos conocidos después de
+la lectura. Vista unificada (`journal.view`) para panel e informes; CLI `python -m inversion.journal`. Las 2
+decisiones reales anteriores (15 y 16-12) no tienen foto («sin_foto»). Decisiones del titular apuntadas desde el
+3-12 (8; las horas sin commit son aproximadas: perfil, token del Flex y aprobación de este plan). La imagen lleva el
+commit (`INVERSION_CODE_REV`). Crítica: el recálculo depende de que el calendario de bolsas no cambie de versión; si
+cambiara, la diferencia saldría como «difiere» y se revisaría.
+
 Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
 
 **Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la

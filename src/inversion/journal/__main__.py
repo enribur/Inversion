@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import os
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 
@@ -21,6 +22,8 @@ from inversion.journal.reconstruct import reconstruct_all
 from inversion.journal.record import record_human
 from inversion.journal.view import entries
 from inversion.risk.system import load_system
+
+MAD = ZoneInfo("Europe/Madrid")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -46,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
         start = datetime.now(UTC) - timedelta(days=a.dias)
         with engine.connect() as conn:
             for e in entries(conn, a.cuenta, start, daily=not a.sin_diarias):
-                print(f"{e.at:%Y-%m-%d %H:%M} [{e.account or '-'}] {e.title} — {e.detail}")
+                when = e.at.astimezone(MAD)
+                print(f"{when:%Y-%m-%d %H:%M} [{e.account or '-'}] {e.title} — {e.detail}")
     elif a.cmd == "reconstruir":
         with engine.connect() as conn:
             checks = reconstruct_all(conn, a.cuenta, load_system())
