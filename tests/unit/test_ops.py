@@ -376,3 +376,34 @@ def test_the_daily_digest_picks_up_alerts_after_the_previous_one() -> None:
     _alert(db, "aviso", "martes", mon + timedelta(hours=1))
     assert N.daily_digest(db, m, date(2027, 3, 9), mon + timedelta(days=1))
     assert "domingo" not in m.sent[-1][1] and "martes" in m.sent[-1][1]  # sin repetir
+
+
+def test_a_phase_transition_copy_goes_apart_is_restored_and_never_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import inversion.ops.transition as T
+
+    restored: list[Path] = []
+
+    def fake_restore(engine: Any, url: str, root: Path, run: Any, scratch: str) -> dict[str, Any]:
+        restored.append(Path(root))
+        return {"copia": "x", "recuentos": {"portfolio_event": 2}}
+
+    monkeypatch.setattr(T, "restore_test", fake_restore)
+    raw = tmp_path / "datos" / "raw"
+    raw.mkdir(parents=True)
+    (raw / "a.parquet").write_bytes(b"x")
+    disk = tmp_path / "copias"
+    disk.mkdir()
+    with pytest.raises(B.TargetMissing):  # sin el disco conectado no se copia nada
+        T.transition_copy(_ledger_db(), URL, "fase4-a-fase5", [("raw", raw)], disk, _fake_pg([]))
+    (disk / B.MARKER).write_text("")
+    with pytest.raises(ValueError, match="no válido"):
+        T.transition_copy(_ledger_db(), URL, "../x", [("raw", raw)], disk, _fake_pg([]))
+    out = T.transition_copy(_ledger_db(), URL, "fase4-a-fase5", [("raw", raw)], disk, _fake_pg([]))
+    dest = disk / "transiciones" / "fase4-a-fase5"
+    assert out["recuentos"]["portfolio_event"] == 2 and restored == [dest]
+    assert (dest / "transicion.json").exists() and list((dest / "db").glob("*.dump"))
+    assert not (disk / "db").exists()  # nada en la carpeta de las diarias (fuera de la poda)
+    with pytest.raises(FileExistsError):
+        T.transition_copy(_ledger_db(), URL, "fase4-a-fase5", [("raw", raw)], disk, _fake_pg([]))
