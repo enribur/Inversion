@@ -1,8 +1,13 @@
-# Puerta de la Fase 3 — informe (BORRADOR, abierto el 2026-12-17)
+# Puerta de la Fase 3 — informe (CERRADA el 2026-12-17 por decisión del titular)
 
 Puerta de §12: procesos operativos estables y banco de pruebas listo, medidos como fija docs/plan_fase3.md §0.1-0.2
-(decisión D5: ventana de 4 semanas con un cierre de mes dentro). Este informe se completa al terminar la ventana
-(14-1-2027) y lo cierra el titular; hasta entonces es un borrador con lo que ya consta.
+(decisión D5: ventana de 4 semanas con un cierre de mes dentro).
+
+**Cierre (2026-12-17):** el titular decide no esperar a la ventana del 14-1. Lo que la puerta deja abierto **no es una
+salvedad**: es trabajo pendiente que se termina en marcha durante la Fase 4, con su comprobación y su fecha (abajo),
+como en la Fase 2. La barrera dura sigue siendo la entrada a la Fase 5 (dinero real): ninguno de estos pendientes
+se relaja allí. Transición: copia en el disco de copias (`transiciones/fase3-a-fase4`, fuera de la poda) y etiqueta
+git `fase3-cierre`; revisión independiente del código de la fase lanzada el mismo día.
 
 ## Criterios y estado
 
@@ -38,4 +43,18 @@ Puerta de §12: procesos operativos estables y banco de pruebas listo, medidos c
 
 ## Veredicto
 
-Pendiente (14-1-2027).
+**Cerrada el 2026-12-17.** Hecho: banco de pruebas con batería A0 preregistrada y ejecución de referencia registrada
+(no supera A0: el agente no entra en shadow hasta una A0 v2), simulacro de recuperación superado, controles de
+calidad programados, diario, panel, informes y alertas en producción, revisión independiente con sus hallazgos
+corregidos.
+
+## Pendientes que se terminan en marcha (Fase 4)
+
+| Pendiente | Cómo se comprueba | Cuándo |
+|---|---|---|
+| 4 semanas sin intervención manual | diario `operacion`, alertas y Dagster; cuenta desde el fin del repaso | 4 semanas tras el fin del repaso (≈ 29-12 → 26-1) |
+| Cierre de mes completo | aportación virtual del 1-1, informe del 1-1, decisión del 4-1 y conciliación diaria | 4-1-2027 |
+| Simulacro de recuperación con la decisión mensual | simulacro del 5-1 (o el automático del miércoles siguiente) | 5-1 / 6-1 |
+| Criterio para revisar los bloqueos de calidad de las acciones | muestreo + reescritura causal | condición de entrada de la Fase 6 |
+| Agente: A0 v2 preregistrada y ejecutada una vez | docs/banco_agente.md | antes de que el agente entre en shadow |
+| Simulacro de repaso de IBKR (condición 1 de la 1.ª orden) | alerta «simulacro_fin» | desde el 18-12 |
