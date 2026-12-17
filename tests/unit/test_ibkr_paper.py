@@ -11,6 +11,7 @@ día, nada se congela y repetir un momento no duplica nada. Mercado sintético
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from pathlib import Path
@@ -32,7 +33,7 @@ from inversion.backtest.synthetic import pit_reader
 from inversion.broker.flex import FlexArchive, parse
 from inversion.broker.ibkr import load_ibkr_config
 from inversion.calendar.exchanges import is_session
-from inversion.db.schema import alert, guard_event, portfolio_event, risk_decision
+from inversion.db.schema import alert, guard_event, order_submission, portfolio_event, risk_decision
 from inversion.guard import killswitch as K
 from inversion.guard.killswitch import load_guard_config
 from inversion.portfolio.ledger import load, replay
@@ -62,6 +63,8 @@ class FakeExchange:
     eod: dict[date, bytes] = field(default_factory=dict)
     held: set[int] = field(default_factory=set)  # permId de órdenes que IBKR mantiene vivas
     no_fill: set[date] = field(default_factory=set)  # días sin ejecuciones (mercado sin cruce)
+    partial: dict[date, float] = field(default_factory=dict)  # día → fracción ejecutada (parciales)
+    reject: set[date] = field(default_factory=set)  # días en que IBKR rechaza todas las órdenes
     seq: int = 0
 
     def open(self, day: date, deposit: float = 0.0) -> None:
@@ -86,6 +89,10 @@ class FakeExchange:
             if d != day or order.orderType != "LMT" or day in self.no_fill:
                 continue
             con, qty, side = contract.conId, float(order.totalQuantity), order.action
+            if day in self.partial:
+                qty = float(math.floor(qty * self.partial[day]))
+                if qty <= 0:
+                    continue
             px = round(self.market.bars[con][day].close, 2)
             value = round(qty * px, 2)
             if side == "BUY" and px <= order.lmtPrice and self.cash >= value + FEE:
@@ -151,6 +158,10 @@ class FakeIB:
         assert self.ex.today is not None
         self.ex.placed.append((self.ex.today, contract, order))
         order.permId = 7000 + len(self.ex.placed)
+        if self.ex.today in self.ex.reject:  # IBKR la recibe y la rechaza (tiene identificador)
+            self.ex.placed.pop()
+            log = [NS(message="Order rejected - reason: sintético")]
+            return NS(order=order, orderStatus=NS(status="Inactive", filled=0), log=log)
         return NS(order=order, orderStatus=NS(status="PreSubmitted", filled=0), log=[])
 
     def cancelOrder(self, order: Any) -> Any:
@@ -502,6 +513,65 @@ def test_the_phase4_scale_enters_once_and_the_subaccount_trades_and_reconciles(
     assert not frozen, frozen
     assert any(d >= start for d, _c, _o in ex.placed)  # con la escala, el sistema opera
     assert not any(d < start for d, _c, _o in ex.placed)  # con 100 €, no
+
+
+def _scaled(virtual: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    market, days, _ctx, arch = virtual
+    cfg = replace(IB.load_ibkr_config(), scale_eur=4900.0, scale_from=days[3])
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
+    ref = FakeExchange(market, cash=CUSHION)
+    _run(_db(), ref, days[:40], FlexArchive(arch.root.parent / "ref"), deposits=False)
+    first = min(d for d, _c, _o in ref.placed)  # primer día con órdenes del sistema
+    return market, days, arch, first
+
+
+def _booked(db: sa.Engine, day: date) -> dict[str, float]:
+    from inversion.runtime.submit import filled_qty
+
+    with db.connect() as conn:
+        return filled_qty(load(conn, IB.ACCOUNT, datetime.combine(day, time(23, 0), MAD)))
+
+
+def test_a_partial_fill_sends_only_the_rest_and_ends_complete(
+    virtual: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Condición 2 de la Fase 2: una parcial ya no cuenta como orden completa. El resto se reenvía
+    en la sesión siguiente con los títulos que faltan; al final se ejecuta lo que quiso el plan."""
+    market, days, arch, first = _scaled(virtual, monkeypatch)
+    db, ex = _db(), FakeExchange(market, cash=CUSHION, partial={first: 0.5})
+    _run(db, ex, days[:40], arch, deposits=False)
+    day1 = [(c.conId, float(o.totalQuantity), o.orderRef) for d, c, o in ex.placed if d == first]
+    nxt = min(d for d, _c, _o in ex.placed if d > first)
+    day2 = {o.orderRef.split("@")[0]: float(o.totalQuantity)
+            for d, _c, o in ex.placed if d == nxt}  # fmt: skip
+    big = [(q, r.split("@")[0]) for _c, q, r in day1 if q >= 2]
+    assert big, day1
+    for q, r in big:  # cada orden con al menos 2 títulos se reenvía con lo que falta
+        assert day2.get(r) == q - math.floor(q * 0.5), (r, day2)
+    booked = _booked(db, days[39])
+    for q, r in big:
+        assert booked[r] == q  # completa, sin reenvío de más
+    with db.connect() as conn:
+        frozen = conn.execute(sa.select(guard_event.c.reason).where(
+            guard_event.c.kind.in_([K.TOTAL, K.RISK]))).scalars().all()  # fmt: skip
+    assert not frozen, frozen
+
+
+def test_an_order_rejected_by_ibkr_is_retried_in_its_window(
+    virtual: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Condición 2 de la Fase 2: un rechazo de IBKR se reintenta en la sesión siguiente de la
+    ventana (el motor retiene sus órdenes); el lote acaba ejecutado."""
+    market, days, arch, first = _scaled(virtual, monkeypatch)
+    db, ex = _db(), FakeExchange(market, cash=CUSHION, reject={first})
+    _run(db, ex, days[:40], arch, deposits=False)
+    assert not [o for d, _c, o in ex.placed if d == first]  # todas rechazadas ese día
+    with db.connect() as conn:
+        rejected = set(conn.execute(sa.select(order_submission.c.order_ref).where(
+            order_submission.c.status == "rechazada")).scalars().all())  # fmt: skip
+    assert rejected
+    booked = _booked(db, days[39])
+    assert rejected <= set(booked)  # reintentadas y ejecutadas después
 
 
 def test_the_statement_is_requested_for_the_exact_session() -> None:

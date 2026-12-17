@@ -49,7 +49,7 @@ from inversion.calendar.exchanges import (
 from inversion.db.schema import order_submission, risk_decision
 from inversion.guard import killswitch as K
 from inversion.guard.verifier import Verdict, cost_of, load_rules, verify
-from inversion.portfolio.ledger import load, order_ref_of, replay
+from inversion.portfolio.ledger import Event, Kind, load, order_ref_of, replay
 from inversion.portfolio.orders import plan_state, tax_reserve
 from inversion.risk.system import System
 
@@ -123,6 +123,32 @@ def _record(conn: sa.Connection, account: str, ref: str, day: date, status: str,
     conn.execute(order_submission.insert().values(
         account=account, order_ref=ref, day=day, status=status, detail=detail, broker_id=broker_id,
         order=dict(order) if order is not None else None, **values))  # fmt: skip
+
+
+def _first_qty(conn: sa.Connection, account: str, ref: str) -> float | None:
+    """Títulos de la PRIMERA vez que se registró la orden (tras el recorte al límite): lo que se
+    quiso ejecutar. Los reenvíos de un resto parcial se registran con menos títulos."""
+    row = conn.execute(sa.select(order_submission.c.order).where(
+        order_submission.c.account == account, order_submission.c.order_ref == ref,
+        order_submission.c.order.is_not(None)).order_by(order_submission.c.id)
+        .limit(1)).scalar()  # fmt: skip
+    return float(dict(row)["qty"]) if row and "qty" in dict(row) else None
+
+
+def _last_broker_id(conn: sa.Connection, account: str, ref: str) -> str | None:
+    return conn.execute(sa.select(order_submission.c.broker_id).where(
+        order_submission.c.account == account, order_submission.c.order_ref == ref)
+        .order_by(order_submission.c.id.desc()).limit(1)).scalar()  # fmt: skip
+
+
+def filled_qty(events: list[Event]) -> dict[str, float]:
+    """Títulos ejecutados por orden del sistema (suma de sus ejecuciones, de todos los días)."""
+    done: dict[str, float] = {}
+    for e in events:
+        if e.kind in (Kind.COMPRA, Kind.VENTA) and e.qty:
+            r = order_ref_of(e.ref)
+            done[r] = done.get(r, 0.0) + float(e.qty)
+    return done
 
 
 def _recorded(conn: sa.Connection, account: str, ref: str) -> dict[str, Any] | None:
@@ -310,7 +336,20 @@ def submit_plan(
                        "good_till": str(day), "broker_ref": f"{o['order_ref']}@{day}"})  # fmt: skip
     # Ya ejecutadas (las ejecuciones entran en el libro con la referencia de la orden): nunca se
     # reenvían, ni tras un envío incierto (revisión del 2026-12-04, I4).
-    filled = {order_ref_of(e.ref) for e in events}
+    # Condición 2 de la Fase 2: una ejecución PARCIAL ya no cuenta como orden completa. El resto
+    # se reenvía en la ventana como una orden del día no ejecutada (el motor retiene sus órdenes
+    # hasta la quinta sesión), con los títulos que faltan.
+    done = filled_qty(events)
+    remaining: dict[str, float] = {}
+    for o in orders:
+        want = _first_qty(conn, account, o["ref"])
+        want = float(o["qty"]) if want is None else want
+        remaining[o["ref"]] = max(0.0, round(want - done.get(o["ref"], 0.0), 9))
+    filled = {o["ref"] for o in orders if remaining[o["ref"]] <= 1e-9}
+    filled |= {r for r in done if r not in remaining}
+    for o in orders:
+        if done.get(o["ref"], 0.0) > 0 and o["ref"] not in filled:
+            o["qty"] = remaining[o["ref"]]
     orders = [o for o in orders if o["ref"] not in filled]
     if fz is not None:  # congelado sin riesgo nuevo: solo ventas y compras de liquidez
         liquid = {s for c, s in system.instruments.items()
@@ -364,7 +403,18 @@ def submit_plan(
                                   "reenvía", now)  # fmt: skip
                     continue
                 status.pop(o["ref"])
-                o["qty"] = float(rec.get("qty", o["qty"]))
+                o["qty"] = min(float(rec.get("qty", o["qty"])), remaining[o["ref"]])
+    # Condición 2 de la Fase 2: una orden RECHAZADA por IBKR en una sesión anterior se reintenta
+    # dentro de su ventana, como el motor retiene la suya. No se reintenta lo que rechazó el propio
+    # adaptador antes de llegar a IBKR (sin identificador del bróker: títulos no enteros, divisa…),
+    # que se repetiría igual. Los rechazos siguen contando para el kill switch de rechazos.
+    for o in orders:
+        if status.get(o["ref"]) == "rechazada":
+            rec = _recorded(conn, account, o["ref"]) or {}
+            if (str(rec.get("good_till", day)) < str(day)
+                    and _last_broker_id(conn, account, o["ref"]) is not None):  # fmt: skip
+                status.pop(o["ref"])
+                o["qty"] = min(float(rec.get("qty", o["qty"])), remaining[o["ref"]])
     # Bolsa cerrada hoy (Xetra el 24 y el 31 de diciembre, con Madrid abierta): esas órdenes no
     # salen hoy (IBKR podría retenerlas o ejecutarlas en otro mercado) y esperan a la sesión
     # siguiente de su ventana.
