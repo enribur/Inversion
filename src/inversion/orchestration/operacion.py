@@ -26,6 +26,8 @@ from typing import Any
 
 import dagster as dg
 
+from inversion.broker import flex as F
+from inversion.calendar.exchanges import is_session
 from inversion.core.config import data_dir
 from inversion.guard import killswitch as K
 from inversion.ops import data_quality as DQ
@@ -33,6 +35,7 @@ from inversion.ops import gateway as GW
 from inversion.ops import health as HL
 from inversion.ops import heartbeat as H
 from inversion.ops import notify as N
+from inversion.ops import recovery_drill as RD
 from inversion.ops.backup import backup, restore_test
 from inversion.runtime import ibkr_paper as IB
 from inversion.runtime import shadow as SH
@@ -141,6 +144,22 @@ def op_prueba_restauracion(context: dg.OpExecutionContext) -> None:
     context.log.info(f"restauración correcta: {out}")
 
 
+@dg.op
+def op_simulacro_recuperacion(context: dg.OpExecutionContext) -> None:
+    """Hito 3.5: restaurar la última copia en una base aparte, migrarla y repetir sin red la mañana
+    de las dos cuentas; falla (y alerta) si la decisión, el libro o la conciliación no coinciden."""
+    now = datetime.now(UTC)
+    if not is_session(now.date()):
+        context.log.info(f"{now.date()}: sin sesión; el simulacro repite una mañana de sesión")
+        return
+    rep = RD.drill(_engine(context), os.environ["INVERSION_DATABASE_URL"],
+                   F.default_archive().root, now)  # fmt: skip
+    for line in RD.lines(rep):
+        context.log.info(line)
+    if not rep["superado"]:
+        raise RuntimeError("simulacro de recuperación no superado: " + RD.lines(rep)[0])
+
+
 JOBS = {
     "sombra_manana": (op_sombra_manana, "30 7 * * 1-5"),
     "sombra_envio": (op_sombra_envio, "0 11 * * 1-5"),
@@ -160,6 +179,8 @@ JOBS = {
     "informe_mensual": (op_informe_mensual, "30 8 1 * *"),
     "copia_seguridad": (op_copia_seguridad, "30 3 * * *"),
     "prueba_restauracion": (op_prueba_restauracion, "0 5 * * 0"),
+    # Hito 3.5: después de la mañana de las dos cuentas (unos 2 minutos, base aparte).
+    "simulacro_recuperacion": (op_simulacro_recuperacion, "30 12 * * 3"),
 }
 
 
@@ -184,7 +205,7 @@ def build_jobs() -> list[dg.JobDefinition]:
 
 
 MAIL = ("avisos_urgentes", "resumen_diario", "resumen_mensual", "informe_mensual")
-BACKUP = ("copia_seguridad", "prueba_restauracion")
+BACKUP = ("copia_seguridad", "prueba_restauracion", "simulacro_recuperacion")
 IBKR = ("ibkr_manana", "ibkr_envio", "ibkr_gateway", "ibkr_semana")
 
 

@@ -21,6 +21,7 @@ al terminar, la subcuenta del sistema.
 | día 1, 08:00 | resumen_mensual | email con el mes |
 | día 1, 08:30 | informe_mensual | informe de evaluación del mes (y del trimestre en enero, abril, julio y octubre): rentabilidad frente a la mezcla de referencia y su intervalo esperado, costes, fidelidad paper/sombra y decisiones del titular |
 | domingo 05:00 | prueba_restauracion | restaura la última copia en una base temporal y la comprueba |
+| miércoles 12:30 | simulacro_recuperacion | simulacro de recuperación completa (hito 3.5): restaura la última copia en una base aparte, la migra al esquema del código y repite sin red la mañana de las dos cuentas; falla y avisa si la decisión, el libro o la conciliación no coinciden con producción (unos 2 min) |
 | 10:05 L-V | ibkr_gateway | comprueba (solo lectura) que IB Gateway tiene la sesión iniciada antes del envío |
 | domingo 19:00 | ibkr_semana | comprueba la sesión de IB Gateway para el lunes (IBKR pide iniciarla cada semana) y avisa 30 días antes de que caduque el token del Flex |
 
