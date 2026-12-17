@@ -1,5 +1,7 @@
 # Plan de la Fase 2: riesgo, cartera y ejecución — revisión 1 (APROBADA por el titular el 2026-12-03)
 
+**Fase CERRADA el 2026-12-17 por decisión del titular, con salvedades: ver §6.**
+
 Referencia: `docs/diseno.md` §12 (fila Fase 2), §6.3, §7.5, §9, §15.3-15.6 y §18.4. Entrada: el sistema congelado
 de la Fase 1 (`config/sistema_fase1.yaml`) y la puerta cerrada (`docs/calidad/2026-12-03_puerta_fase1.md`).
 
@@ -654,3 +656,43 @@ no cuenta para el Deflated Sharpe.
   dato del año 2701. **Pendiente para el núcleo actual:** (4) los controles de calidad no están programados (la
   última ejecución fue el 2026-12-02; los bloqueos del mercado son de entonces) y los bloqueos no caducan si el
   proveedor corrige; menores: mes recién cerrado con huecos al final, un registro raro que bloquea un dataset.
+
+## 6. Cierre de la fase (2026-12-17, decisión del titular)
+
+El titular decidió el 2026-12-16 cerrar la fase el 17 («cerramos la fase 2 mañana como último día») y lo confirmó
+el 17, tras revisar la mañana con todo el código y la configuración finales: importación del extracto del 16 a la
+primera (pedido por fecha), IB Gateway con sesión a las 10:05, envío de las 11:00 sin plan (100 € < umbral de
+500 €), ninguna alerta. Conciliación de la subcuenta al céntimo (tolerancia 0,01 € desde el 16-12) los días 15 y
+16: libro 100,00 € = bróker menos colchón 100,00 €. Último despliegue: 384344b (730 tests).
+
+**Lo que se cerró el último día:** la conciliación solo corría en el envío y solo con órdenes; con 100 € la
+subcuenta no se habría conciliado en meses. Ahora concilia cada mañana con el extracto, haya plan o no, y congela
+el mismo día si descuadra (comprobado contra los extractos reales del 15 y 16, sin escribir).
+
+**Salvedades (la fase NO se cierra con la puerta de §12 superada en sentido estricto):**
+- **2.7 (backtest de la puerta):** aceptada por el titular el 2026-12-09, **no superada**; la fidelidad de la
+  cartera A quedó al límite. Se aceptó a sabiendas, con el riesgo declarado.
+- **2.6 (operación diaria):** superada con el **criterio acortado** aprobado por el titular (2026-12-14), no con
+  las dos semanas completas sin intervención.
+- **2.5 (IBKR paper):** «reconciliadas al céntimo» se cumplió **después** del simulacro: hubo un céntimo de
+  diferencia (redondeo por ejecución) que se corrigió en código y en el libro (anulación y asiento nuevo) el
+  2026-12-16. Los **límites preventivos de la cuenta en el propio IBKR** no constan configurados.
+
+**Condiciones previas a la primera orden de la subcuenta** (con 100 € y el umbral de 500 €, meses; no se
+envía nada antes de cumplirlas):
+1. simulacro de repaso con el código final en paper (medio céntimo, rechazo, anulación, mañana saltada, orden
+   con Xetra cerrada);
+2. ejecuciones parciales y reintento de una orden rechazada dentro de su ventana, validados frente al motor;
+3. límites cerca del mercado (aviso 2161 de IBKR), con validación;
+4. impuesto por operación antes del bloque español;
+5. límites preventivos de la cuenta configurados en IBKR por el titular (tamaño por orden, importe diario,
+   productos) y comprobados;
+6. desmarcar «API solo lectura» en IB Gateway (marcada el 2026-12-16).
+
+**Pendiente de la tercera revisión (datos):** programar los controles de calidad (última ejecución 2026-12-02)
+con una prueba previa de lo que bloquearían en las 5 ETFs; y, antes de usar acciones individuales, splits
+corregidos de tipo, retiradas del proveedor, símbolos reutilizados y el dato del año 2701.
+
+**Siguiente:** plan de la Fase 3 (`docs/diseno.md` §12: interfaz, diario y banco de pruebas) para aprobación del
+titular antes de escribir código.
+
