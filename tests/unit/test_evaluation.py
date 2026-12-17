@@ -146,3 +146,43 @@ def test_report_is_sent_once(shadow: Any, monkeypatch: pytest.MonkeyPatch) -> No
     again = R.send_report(db, Mail(), month, now)
     assert first and again == []
     assert len(sent) == len(first) and sent[0][2] and "INFORME" in str(sent[0][2])
+
+
+def test_execution_measures_count_partials_rejections_2161_and_price_gaps() -> None:
+    """Fase 4 (plan 4.4): medidas de ejecución con HECHOS (ejecuciones y registro de envíos);
+    nada se inventa y solo cuenta lo del periodo."""
+    from inversion.evaluation.report import execution_measures, month_period
+    from inversion.portfolio.ledger import Event, Kind
+
+    at = datetime(2027, 1, 6, 12, tzinfo=UTC)
+    d1, d2 = date(2027, 1, 5), date(2027, 1, 6)
+    ev = [  # compra de 10 a 101 (comisión 3,75): 2 ejecuciones de 5 en dos días; venta de 4 a 49
+        Event("p", "a@2027-01-05#1", Kind.COMPRA, d1, at, -(5 * 101 + 3.75), 1, 5, 3.75),
+        Event("p", "a@2027-01-06#1", Kind.COMPRA, d2, at, -(5 * 101 + 3.75), 1, 5, 3.75),
+        Event("p", "b@2027-01-05#1", Kind.VENTA, d1, at, 4 * 49 - 3.75, 2, 4, 3.75),
+    ]
+    subs = [
+        {"order_ref": "a", "day": d1, "status": "enviada", "detail": "avisos de IBKR: 2161 x",
+         "order": {"qty": 10.0}},
+        {"order_ref": "b", "day": d1, "status": "enviada", "detail": "", "order": {"qty": 6.0}},
+        {"order_ref": "c", "day": d1, "status": "rechazada", "detail": "", "order": {"qty": 3.0}},
+        {"order_ref": "c", "day": d2, "status": "enviada", "detail": "", "order": {"qty": 3.0}},
+        {"order_ref": "z", "day": date(2026, 12, 2), "status": "enviada", "detail": "2161",
+         "order": {"qty": 1.0}},  # otro mes: no cuenta
+    ]  # fmt: skip
+    closes = {1: 100.0, 2: 50.0}
+    x = execution_measures(ev, subs, month_period(d1), lambda i, d: closes[i],
+                           lambda i, d: closes[i], lambda i, v: 3.75, 2.0)  # fmt: skip
+    assert (x.sent, x.filled, x.partial, x.unfilled, x.rejected, x.warn_2161) == (3, 1, 1, 1, 1, 1)
+    assert x.fills == 3
+    # compras a 101 frente a 100 (+100 pb, peor), venta a 49 frente a 50 (+200 pb, peor)
+    assert x.shortfall_close_bp == pytest.approx((100 + 100 + 200) / 3)
+    assert x.fees_real == 11.25 and x.fees_model == 11.25
+
+
+def test_without_orders_the_execution_section_says_so() -> None:
+    from inversion.evaluation.render import _exec_lines
+    from inversion.evaluation.report import ExecMeasures
+
+    empty = ExecMeasures(0, 0, 0, 0, 0, 0, 0, None, None, 2.0, 0.0, 0.0)
+    assert "ninguna orden" in _exec_lines(empty)[0]

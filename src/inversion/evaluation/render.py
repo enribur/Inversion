@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from inversion.evaluation.report import (
     MAD,
+    ExecMeasures,
     Period,
     Report,
     build,
@@ -27,6 +28,24 @@ def _p(x: float | None, digits: int = 2) -> str:
 
 def _e(x: float | None) -> str:
     return "—" if x is None else f"{x:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _bp(v: float | None) -> str:
+    return "sin dato" if v is None else f"{v:+.1f} pb"
+
+
+def _exec_lines(x: ExecMeasures) -> list[str]:
+    """Fase 4 (plan 4.4): ejecución de lo enviado al bróker."""
+    if not x.sent and not x.fills:
+        return ["  Ejecución: ninguna orden enviada al bróker en el periodo (nada que medir)."]
+    return [
+        f"  Ejecución: {x.sent} enviadas; {x.filled} completas, {x.partial} parciales, "
+        f"{x.unfilled} sin ejecutar, {x.rejected} con rechazo, {x.warn_2161} con aviso 2161",
+        f"  Precio frente al cierre anterior al envío {_bp(x.shortfall_prev_close_bp)} y frente "
+        f"al cierre del día {_bp(x.shortfall_close_bp)} (> 0 = peor; modelo "
+        f"{x.model_slippage_bp:.0f} pb; {x.fills} ejecuciones); comisiones reales "
+        f"{_e(x.fees_real)} frente a {_e(x.fees_model)} del modelo",
+    ]
 
 
 def lines(r: Report, quarterly: bool = False) -> list[str]:
@@ -76,6 +95,8 @@ def lines(r: Report, quarterly: bool = False) -> list[str]:
             f"  Abstenciones {a.abstentions}, vetos {a.vetoes}, congelaciones {a.freezes}; "
             "alertas " + (", ".join(f"{k} {n}" for k, n in sorted(a.alerts.items())) or "ninguna")
         )
+        if a.execution is not None:
+            out += _exec_lines(a.execution)
         for m, (step, _t) in sorted(a.monthly.items()):
             out.append(f"  Decisión mensual {m}: escalón {step}")
     if r.fidelity:

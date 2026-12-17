@@ -19,7 +19,7 @@ dice (docs/plan_fase3.md §0.4).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -28,9 +28,9 @@ import numpy as np
 import pandas as pd
 import sqlalchemy as sa
 
-from inversion.db.schema import alert, guard_event, order_plan, risk_decision
+from inversion.db.schema import alert, guard_event, order_plan, order_submission, risk_decision
 from inversion.journal.view import Entry, entries
-from inversion.portfolio.ledger import Event, Kind, load, replay
+from inversion.portfolio.ledger import Event, Kind, load, order_ref_of, replay
 from inversion.risk.system import System
 from inversion.runtime.daily import Context, class_weights, last_close_eur, real_twr
 
@@ -74,6 +74,77 @@ def quarter_period(last_month_day: date) -> Period:
 
 
 @dataclass(frozen=True)
+class ExecMeasures:
+    """Fase 4 (plan 4.4, preregistro_fase4.yaml): cómo se ejecutó lo enviado al bróker. HECHOS del
+    libro (ejecuciones del extracto Flex) y del registro de envíos; nada estimado."""
+
+    sent: int  # órdenes del sistema enviadas en el periodo
+    filled: int  # con lo buscado ejecutado entero
+    partial: int  # con alguna ejecución, pero menos de lo buscado
+    unfilled: int  # enviadas y sin ninguna ejecución
+    rejected: int  # con algún rechazo del bróker
+    warn_2161: int  # con el aviso 2161 de IBKR (precio límite acotado)
+    fills: int  # ejecuciones (una por orden y día)
+    shortfall_prev_close_bp: float | None  # media; > 0 = peor que el cierre anterior al envío
+    shortfall_close_bp: float | None  # media; > 0 = peor que el cierre del día de ejecución
+    model_slippage_bp: float
+    fees_real: float
+    fees_model: float
+
+
+def _mean(xs: Sequence[float]) -> float | None:
+    return sum(xs) / len(xs) if xs else None
+
+
+def execution_measures(
+    events: Sequence[Event],
+    submissions: Sequence[Mapping[str, object]],
+    period: Period,
+    close: Callable[[int, date], float | None],
+    prev_close: Callable[[int, date], float | None],
+    model_fee: Callable[[int, float], float],
+    model_slippage_bp: float,
+) -> ExecMeasures:
+    """`submissions`: filas de order_submission (order_ref, day, status, detail, order) de la
+    cuenta, en orden de alta. `close(iid, día)`: cierre en euros de ese día; `prev_close`: el de la
+    sesión anterior (la base del precio límite). Solo datos hasta el final del periodo."""
+    subs = [s for s in submissions if period.first <= s["day"] <= period.last]  # type: ignore[operator]
+    sent = {str(s["order_ref"]) for s in subs if s["status"] == "enviada"}
+    rejected = {str(s["order_ref"]) for s in subs if s["status"] == "rechazada"}
+    warn = {str(s["order_ref"]) for s in subs if "2161" in str(s.get("detail") or "")}
+    want: dict[str, float] = {}
+    for s in submissions:  # la primera vez que se registró (tras el recorte al límite)
+        o = s.get("order")
+        if isinstance(o, Mapping) and "qty" in o:
+            want.setdefault(str(s["order_ref"]), float(o["qty"]))
+    trades = [e for e in events if e.kind in (Kind.COMPRA, Kind.VENTA) and e.qty
+              and e.valid_from <= period.last]  # fmt: skip
+    done: dict[str, float] = {}
+    for e in trades:
+        done[order_ref_of(e.ref)] = done.get(order_ref_of(e.ref), 0.0) + float(e.qty)
+    filled = sum(1 for r in sent if done.get(r, 0.0) >= want.get(r, float("inf")) - 1e-9)
+    partial = sum(1 for r in sent if 0 < done.get(r, 0.0) < want.get(r, 0.0) - 1e-9)
+    unfilled = sum(1 for r in sent if done.get(r, 0.0) <= 0)
+    gaps_prev: list[float] = []
+    gaps_close: list[float] = []
+    fees_real = fees_model = 0.0
+    inside = [e for e in trades if period.first <= e.valid_from]
+    for e in inside:
+        gross = (-e.cash_eur - e.fee_eur) if e.kind == Kind.COMPRA else (e.cash_eur + e.fee_eur)
+        price, side = gross / float(e.qty), (1 if e.kind == Kind.COMPRA else -1)
+        fees_real += abs(e.fee_eur)
+        assert e.instrument_id is not None
+        fees_model += model_fee(e.instrument_id, abs(gross))
+        for ref, out in ((prev_close(e.instrument_id, e.valid_from), gaps_prev),
+                         (close(e.instrument_id, e.valid_from), gaps_close)):  # fmt: skip
+            if ref:
+                out.append(side * (price / ref - 1.0) * 1e4)
+    return ExecMeasures(len(sent), filled, partial, unfilled, len(rejected), len(warn),
+                        len(inside), _mean(gaps_prev), _mean(gaps_close), model_slippage_bp,
+                        round(fees_real, 2), round(fees_model, 2))  # fmt: skip
+
+
+@dataclass(frozen=True)
 class AccountEval:
     account: str
     nav_start: float | None
@@ -92,6 +163,7 @@ class AccountEval:
     freezes: int
     alerts: dict[str, int]
     monthly: dict[str, tuple[int, dict[str, float]]]  # mes → (escalón, objetivos)
+    execution: ExecMeasures | None = None  # solo las cuentas del bróker (Fase 4, plan 4.4)
 
 
 @dataclass(frozen=True)
@@ -232,7 +304,11 @@ def account_eval(
         .where(alert.c.account == account, alert.c.at >= start, alert.c.at < end)
         .group_by(alert.c.level)
     ).all()
+    execution = None
+    if account.startswith("ibkr"):
+        execution = _execution(conn, account, ctx, events, period)
     return AccountEval(
+        execution=execution,
         account=account,
         nav_start=nav_start,
         nav_end=nav_end,
@@ -251,6 +327,34 @@ def account_eval(
         alerts={str(k): int(n) for k, n in levels},
         monthly=monthly,
     )
+
+
+def _execution(conn: sa.Connection, account: str, ctx: Context, events: Sequence[Event],
+               period: Period) -> ExecMeasures:  # fmt: skip
+    from inversion.backtest.config import Tariff
+    from inversion.backtest.costs import commission
+    from inversion.calendar.exchanges import previous_session
+
+    rows = conn.execute(sa.select(order_submission.c.order_ref, order_submission.c.day,
+                                  order_submission.c.status, order_submission.c.detail,
+                                  order_submission.c.order)
+                        .where(order_submission.c.account == account)
+                        .order_by(order_submission.c.id)).mappings().all()  # fmt: skip
+
+    def close(iid: int, d: date) -> float | None:
+        bar = ctx.market.bars.get(iid, {}).get(d)
+        return (
+            None if bar is None else ctx.market.to_eur(bar.close, ctx.market.info[iid].currency, d)
+        )
+
+    def prev_close(iid: int, d: date) -> float | None:
+        return last_close_eur(ctx.market, iid, previous_session(d))
+
+    def fee(iid: int, value: float) -> float:
+        return commission(ctx.costs, Tariff.FIJA, ctx.market.info[iid].exchange, value)
+
+    return execution_measures(events, [dict(r) for r in rows], period, close, prev_close, fee,
+                              float(ctx.costs.slippage_bp))  # fmt: skip
 
 
 def fidelity(evals: Sequence[AccountEval]) -> list[str]:
