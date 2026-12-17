@@ -60,7 +60,7 @@ def load_closes(
             for r in conn.execute(
                 sa.text(
                     "SELECT valid_from FROM quality_issue WHERE table_name = 'price_daily'"
-                    " AND severity = 'bloqueo' AND entity = :e"
+                    " AND severity = 'bloqueo' AND resolved_at IS NULL AND entity = :e"
                 ),
                 {"e": str(iid)},
             ).all()

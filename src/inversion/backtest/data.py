@@ -104,11 +104,24 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
         for iid, day in conn.execute(
             sa.text(
                 "SELECT entity::bigint, valid_from FROM quality_issue"
-                " WHERE table_name = 'price_daily' AND severity = 'bloqueo' AND entity = ANY(:ids)"
+                " WHERE table_name = 'price_daily' AND severity = 'bloqueo' AND resolved_at IS NULL"
+                " AND entity = ANY(:ids)"
             ),
             {"ids": [str(i) for i in ids]},
         ).all():
             blocked[int(iid)].add(day)
+        # Eventos con fecha imposible (hito 3.0: un dividendo del año 2701): no se aplican.
+        bad_events = {
+            (str(t), int(i), d)
+            for t, i, d in conn.execute(
+                sa.text(
+                    "SELECT table_name, entity::bigint, valid_from FROM quality_issue"
+                    " WHERE table_name IN ('distribution', 'corporate_action')"
+                    " AND severity = 'bloqueo' AND resolved_at IS NULL AND entity = ANY(:ids)"
+                ),
+                {"ids": [str(i) for i in ids]},
+            ).all()
+        }
         for r in conn.execute(
             sa.text(
                 LATEST.format(
@@ -119,6 +132,8 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
             ),
             {"ids": ids},
         ).mappings():
+            if ("corporate_action", int(r["instrument_id"]), r["ex_date"]) in bad_events:
+                continue
             if r["ratio"] and r["action_type"] in ("split", "contrasplit", "scrip"):
                 day_ratios = splits[int(r["instrument_id"])]
                 day_ratios[r["ex_date"]] = day_ratios.get(r["ex_date"], 1.0) * float(r["ratio"])
@@ -132,6 +147,8 @@ def load_market(engine: sa.Engine, ids: list[int], start: date, end: date) -> Ma
             ),
             {"ids": ids},
         ).mappings():
+            if ("distribution", int(r["instrument_id"]), r["ex_date"]) in bad_events:
+                continue
             ccy, amount = normalize_currency(str(r["currency"]), float(r["amount"]))
             dists[int(r["instrument_id"])][r["ex_date"]] = (amount, ccy)
         fx: dict[str, dict[date, float]] = defaultdict(dict)

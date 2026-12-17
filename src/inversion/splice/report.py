@@ -40,7 +40,7 @@ def blocked_sessions(conn: sa.Connection, ids: list[int]) -> dict[int, frozenset
     rows = conn.execute(
         sa.text(
             "SELECT entity, valid_from FROM quality_issue WHERE table_name = 'price_daily'"
-            " AND severity = 'bloqueo' AND entity = ANY(:ids)"
+            " AND severity = 'bloqueo' AND resolved_at IS NULL AND entity = ANY(:ids)"
         ),
         {"ids": [str(i) for i in ids]},
     ).all()

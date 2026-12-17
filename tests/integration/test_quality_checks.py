@@ -141,3 +141,85 @@ def test_checks_detect_cases_and_are_repeatable(engine: sa.Engine) -> None:
 
     again = run_checks(engine)
     assert again == first  # repetible: sin duplicados
+
+
+def test_blocks_expire_when_the_provider_fixes_the_datum(engine: sa.Engine) -> None:
+    """Hito 3.0: el bloqueo que el control ya no devuelve se resuelve (no se borra) y deja de
+    excluir el dato; si el error vuelve, se reabre. Un bloqueo nuevo en una entidad vigilada se
+    devuelve aparte (para el aviso al titular)."""
+    from inversion.quality.checks import refresh
+
+    days = _weekdays(date(2024, 1, 2), 10)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM quality_issue"))
+        conn.execute(sa.text("DELETE FROM price_daily"))
+        _insert_prices(conn, 1, [(d, 100.0, 101.0, 99.0) for d in days])
+        # el proveedor publica una versión con máximo < mínimo...
+        conn.execute(sa.text(
+            "INSERT INTO price_daily (instrument_id, valid_from, open, high, low, close, volume,"
+            " currency, known_at, source, naturaleza, quality_flag)"
+            " VALUES (1, :d, 100, 98, 99, 100, 100, 'EUR', :k, 'test', 'hecho', 'ok')"),
+            {"d": days[5], "k": KNOWN + timedelta(days=1)})  # fmt: skip
+    first = refresh(engine, frozenset({"1"}))
+    assert ("ohlc_maximo_menor_que_minimo", "price_daily", "1", days[5]) in first.watched_blocks
+    assert refresh(engine, frozenset({"1"})).watched_blocks == []  # ya abierta: no se repite
+
+    with engine.begin() as conn:  # ...y después la corrige
+        conn.execute(sa.text(
+            "INSERT INTO price_daily (instrument_id, valid_from, open, high, low, close, volume,"
+            " currency, known_at, source, naturaleza, quality_flag)"
+            " VALUES (1, :d, 100, 101, 99, 100, 100, 'EUR', :k, 'test', 'hecho', 'ok')"),
+            {"d": days[5], "k": KNOWN + timedelta(days=2)})  # fmt: skip
+    fixed = refresh(engine)
+    assert fixed.resolved["ohlc_maximo_menor_que_minimo"] == {"bloqueo": 1}
+    assert "ohlc_maximo_menor_que_minimo" not in fixed.open_counts
+    with engine.connect() as conn:
+        row = conn.execute(sa.text(
+            "SELECT resolved_at IS NOT NULL FROM quality_issue"
+            " WHERE check_name = 'ohlc_maximo_menor_que_minimo'")).one()  # fmt: skip
+    assert row == (True,)  # se conserva, resuelta
+
+
+def test_impossible_event_dates_are_blocked_and_not_applied(engine: sa.Engine) -> None:
+    """El dividendo del año 2701 (revisión de datos 2026-12-16): bloqueado y el backtester no
+    lo aplica; uno anunciado para dentro de un mes es normal."""
+    from inversion.backtest.data import load_market
+    from inversion.quality.checks import refresh
+
+    days = _weekdays(date(2024, 1, 2), 30)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM quality_issue"))
+        conn.execute(sa.text("DELETE FROM price_daily"))
+        conn.execute(sa.text("DELETE FROM distribution"))
+        _insert_prices(conn, 1, [(d, 100.0, 101.0, 99.0) for d in days])
+        for ex, known in ((date(2701, 1, 26), KNOWN), (days[20], datetime(2024, 1, 5, tzinfo=UTC))):
+            conn.execute(sa.text(
+                "INSERT INTO distribution (instrument_id, ex_date, amount, currency, valid_from,"
+                " known_at, source, naturaleza)"
+                " VALUES (1, :e, 0.45, 'EUR', :e, :k, 'test', 'hecho')"),
+                {"e": ex, "k": known})  # fmt: skip
+    out = refresh(engine, frozenset({"1"}))
+    assert ("fecha_imposible_distribucion", "distribution", "1", date(2701, 1, 26)) in (
+        out.watched_blocks
+    )
+    assert out.open_counts["fecha_imposible_distribucion"] == {"bloqueo": 1}
+    market = load_market(engine, [1], days[0], days[-1])
+    assert set(market.distributions[1]) == {days[20]}
+
+
+def test_scheduled_quality_alerts_once_for_system_instruments(engine: sa.Engine) -> None:
+    from inversion.ops import data_quality as DQ
+
+    now = datetime(2026, 12, 18, 5, 15, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM quality_issue"))
+        conn.execute(sa.text("DELETE FROM alert"))
+    text = DQ.run(engine, now, watch={"1": "TEST.XETRA"})
+    assert "en el sistema: 1" in text
+    again = DQ.run(engine, now, watch={"1": "TEST.XETRA"})
+    assert "en el sistema: 0" in again
+    with engine.connect() as conn:
+        alerts = conn.execute(
+            sa.text("SELECT level, kind, message FROM alert WHERE kind = 'calidad_bloqueo'")
+        ).all()
+    assert len(alerts) == 1 and alerts[0][0] == "aviso" and "TEST.XETRA 2701-01-26" in alerts[0][2]

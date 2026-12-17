@@ -46,6 +46,11 @@ ADJUSTED_SHARE = 0.5  # cierre fuera de [mínimo, máximo] en más de un 1 %: bl
 INDEX_JUMP = 0.15
 FX_JUMP = 0.08
 CURVE_JUMP_PCT = 1.0  # 100 pb
+# Un dividendo o un split se anuncia, como mucho, con meses de antelación: más de 400 días entre
+# cuando se supo y la fecha ex es un error del proveedor (un dividendo del año 2701, revisión de
+# datos del 2026-12-16). Los anunciados para dentro de unas semanas son normales.
+EVENT_HORIZON_DAYS = 400
+EVENT_MIN_DATE = "1900-01-01"
 
 # Versión vigente: no hay otra versión del mismo dato con known_at posterior.
 CUR_PRICE = """
@@ -148,7 +153,7 @@ CHECKS: tuple[Check, ...] = (
         "bloqueo",
         f"""WITH j AS (SELECT entity::bigint AS iid, valid_from AS d,
                               sign((detail->>'log_ret')::float) AS s
-                       FROM quality_issue WHERE check_name = 'salto_sin_evento'
+                       FROM quality_issue WHERE check_name = 'salto_sin_evento' AND resolved_at IS NULL
                          AND abs(abs((detail->>'log_ret')::float) - ln(100)) < {UNIT_TOL}),
             ep AS (SELECT j.iid, j.d AS d1,
                           (SELECT min(k.d) FROM j k WHERE k.iid = j.iid AND k.d > j.d
@@ -204,6 +209,24 @@ CHECKS: tuple[Check, ...] = (
         "ETF de distribución sin distribuciones en sus primeros 3 años",
     ),
     Check(
+        "fecha_imposible_distribucion",
+        "distribution",
+        "bloqueo",
+        f"""SELECT instrument_id::text, ex_date, json_build_object('importe', amount, 'known_at', known_at)
+            FROM distribution
+            WHERE ex_date > known_at::date + {EVENT_HORIZON_DAYS} OR ex_date < DATE '{EVENT_MIN_DATE}'""",
+        f"Distribución con fecha ex a más de {EVENT_HORIZON_DAYS} días de cuando se supo o anterior a {EVENT_MIN_DATE[:4]} (p. ej., año 2701)",
+    ),
+    Check(
+        "fecha_imposible_evento",
+        "corporate_action",
+        "bloqueo",
+        f"""SELECT instrument_id::text, ex_date, json_build_object('tipo', action_type, 'known_at', known_at)
+            FROM corporate_action
+            WHERE ex_date > known_at::date + {EVENT_HORIZON_DAYS} OR ex_date < DATE '{EVENT_MIN_DATE}'""",
+        f"Evento corporativo con fecha a más de {EVENT_HORIZON_DAYS} días de cuando se supo o anterior a {EVENT_MIN_DATE[:4]}",
+    ),
+    Check(
         "salto_indice",
         "index_level_daily",
         "aviso",
@@ -242,31 +265,78 @@ CHECKS: tuple[Check, ...] = (
 )
 
 
-def run_checks(engine: sa.Engine) -> dict[str, dict[str, int]]:
-    """Ejecuta los controles; devuelve {control: {aviso: n, bloqueo: n}} de incidencias vigentes."""
+@dataclass(frozen=True)
+class RunSummary:
+    """Lo que cambió en una pasada: incidencias nuevas, reabiertas y resueltas por control y
+    gravedad, y las nuevas (o reabiertas) de bloqueo en las entidades vigiladas."""
+
+    opened: dict[str, dict[str, int]]
+    resolved: dict[str, dict[str, int]]
+    open_counts: dict[str, dict[str, int]]
+    watched_blocks: list[tuple[str, str, str, date]]  # (control, tabla, entidad, fecha)
+
+
+def _bump(acc: dict[str, dict[str, int]], name: str, sev: str, n: int = 1) -> None:
+    acc.setdefault(name, {})[sev] = acc.get(name, {}).get(sev, 0) + n
+
+
+def refresh(engine: sa.Engine, watch: frozenset[str] = frozenset(),
+            at: datetime | None = None) -> RunSummary:  # fmt: skip
+    """Ejecuta los controles. Cada incidencia que el control devuelve queda abierta (nueva o
+    reabierta); la que ya no devuelve (el proveedor corrigió el dato, llegó el split que explicaba
+    el salto) se marca resuelta, sin borrarla. Todo en una transacción. `watch`: entidades (p. ej.
+    los instrumentos del sistema) cuyos bloqueos nuevos se devuelven aparte para avisar."""
+    now = at or datetime.now(UTC)
+    opened: dict[str, dict[str, int]] = {}
+    resolved: dict[str, dict[str, int]] = {}
+    watched: list[tuple[str, str, str, date]] = []
     with engine.begin() as conn:
         for check in CHECKS:
-            # Gravedad fija del control o, si está vacía, la que devuelve el SQL por fila.
             cols = "entity, valid_from, detail" + ("" if check.severity else ", sev")
             select_sev = f"'{check.severity}'" if check.severity else "s.sev"
-            conn.execute(
-                sa.text(
-                    f"""INSERT INTO quality_issue (check_name, table_name, entity, valid_from,
-                                                    severity, detail)
-                        SELECT :name, :table, s.entity, s.valid_from, {select_sev}, s.detail
-                        FROM ({check.sql}) AS s({cols})
-                        ON CONFLICT ON CONSTRAINT uq_quality_issue DO NOTHING"""
-                ),
-                {"name": check.name, "table": check.table},
-            )
-            log.info("control", control=check.name)
-        rows = conn.execute(
-            sa.text("SELECT check_name, severity, count(*) FROM quality_issue GROUP BY 1, 2")
-        ).all()
-    out: dict[str, dict[str, int]] = {}
-    for name, sev, n in rows:
-        out.setdefault(str(name), {})[str(sev)] = int(n)
-    return out
+            conn.execute(sa.text("DROP TABLE IF EXISTS _qc_cur"))
+            conn.execute(sa.text(
+                f"""CREATE TEMP TABLE _qc_cur ON COMMIT DROP AS
+                    SELECT DISTINCT ON (s.entity, s.valid_from) s.entity, s.valid_from,
+                           {select_sev}::text AS severity, s.detail::json AS detail
+                    FROM ({check.sql}) AS s({cols})"""))  # fmt: skip
+            params = {"name": check.name, "table": check.table, "now": now}
+            rows = conn.execute(sa.text(
+                """INSERT INTO quality_issue (check_name, table_name, entity, valid_from, severity,
+                                              detail, detected_at)
+                   SELECT :name, :table, entity, valid_from, severity, detail, :now FROM _qc_cur
+                   ON CONFLICT ON CONSTRAINT uq_quality_issue
+                   DO UPDATE SET resolved_at = NULL, severity = EXCLUDED.severity
+                   WHERE quality_issue.resolved_at IS NOT NULL
+                      OR quality_issue.severity <> EXCLUDED.severity
+                   RETURNING entity, valid_from, severity"""), params).all()  # fmt: skip
+            for entity, day, sev in rows:
+                _bump(opened, check.name, str(sev))
+                if sev == "bloqueo" and str(entity) in watch:
+                    watched.append((check.name, check.table, str(entity), day))
+            gone = conn.execute(sa.text(
+                """UPDATE quality_issue q SET resolved_at = :now
+                   WHERE q.check_name = :name AND q.table_name = :table AND q.resolved_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM _qc_cur c
+                                     WHERE c.entity = q.entity AND c.valid_from = q.valid_from)
+                   RETURNING q.severity"""), params).all()  # fmt: skip
+            for (sev,) in gone:
+                _bump(resolved, check.name, str(sev))
+            conn.execute(sa.text("DROP TABLE _qc_cur"))
+            log.info("control", control=check.name, tabla=check.table, nuevas=len(rows),
+                     resueltas=len(gone))  # fmt: skip
+        counts = conn.execute(sa.text(
+            "SELECT check_name, severity, count(*) FROM quality_issue WHERE resolved_at IS NULL"
+            " GROUP BY 1, 2")).all()  # fmt: skip
+    open_counts: dict[str, dict[str, int]] = {}
+    for name, sev, n in counts:
+        _bump(open_counts, str(name), str(sev), int(n))
+    return RunSummary(opened, resolved, open_counts, sorted(watched))
+
+
+def run_checks(engine: sa.Engine) -> dict[str, dict[str, int]]:
+    """Ejecuta los controles; devuelve {control: {aviso: n, bloqueo: n}} de incidencias abiertas."""
+    return refresh(engine).open_counts
 
 
 # --- Reconciliaciones (informe; sin incidencias) -------------------------------------------------
@@ -333,7 +403,7 @@ FLAG_SQL = """
     UNION ALL SELECT 'long_history_series:' || naturaleza, '', count(*) FROM long_history_series GROUP BY 1
 """
 TOP_SQL = """
-    SELECT entity, count(*) FROM quality_issue WHERE check_name = :c GROUP BY 1 ORDER BY 2 DESC LIMIT 5
+    SELECT entity, count(*) FROM quality_issue WHERE check_name = :c AND resolved_at IS NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 5
 """
 
 

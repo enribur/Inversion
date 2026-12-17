@@ -9,6 +9,8 @@
   urgente a tiempo de abrirla antes del envío de las 11:00 (ops.gateway).
 - avisos_urgentes (cada 10 min): email de las alertas urgentes nuevas.
 - resumen_diario (21:00 L-V) y resumen_mensual (día 1, 08:00): emails.
+- salud (06:00) y calidad_datos (06:15 L-V): espacio en disco y MLflow; controles de calidad de
+  datos con aviso si bloquean un dato de las ETFs del sistema (hito 3.0).
 - copia_seguridad (03:30): base de datos, raw y MLflow al disco externo.
 - prueba_restauracion (domingo 05:00): restaura la última copia en una base temporal.
 
@@ -25,7 +27,9 @@ import dagster as dg
 
 from inversion.core.config import data_dir
 from inversion.guard import killswitch as K
+from inversion.ops import data_quality as DQ
 from inversion.ops import gateway as GW
+from inversion.ops import health as HL
 from inversion.ops import heartbeat as H
 from inversion.ops import notify as N
 from inversion.ops.backup import backup, restore_test
@@ -79,6 +83,16 @@ def op_ibkr_semana(context: dg.OpExecutionContext) -> None:
 
 
 @dg.op
+def op_calidad_datos(context: dg.OpExecutionContext) -> None:
+    context.log.info(f"calidad: {DQ.run(_engine(context), datetime.now(UTC))}")
+
+
+@dg.op
+def op_salud(context: dg.OpExecutionContext) -> None:
+    context.log.info(f"salud: {HL.check(_engine(context), datetime.now(UTC))}")
+
+
+@dg.op
 def op_avisos_urgentes(context: dg.OpExecutionContext) -> None:
     n = N.dispatch_urgent(_engine(context), N.SmtpMailer.from_env(), datetime.now(UTC))
     context.log.info(f"avisos urgentes enviados: {n}")
@@ -125,6 +139,9 @@ JOBS = {
     # A las 10:05 (después del intento de las 10:00 de la mañana): casi una hora para abrir sesión.
     "ibkr_gateway": (op_ibkr_gateway, "5 10 * * 1-5"),
     "ibkr_semana": (op_ibkr_semana, "0 19 * * 0"),  # domingo: sesión del Gateway y token
+    # Después de EODHD (23:00, 2-3 h) y antes de la mañana de IBKR (07:00); unos 4 minutos.
+    "calidad_datos": (op_calidad_datos, "15 6 * * 1-5"),
+    "salud": (op_salud, "0 6 * * *"),  # disco y MLflow
     "avisos_urgentes": (op_avisos_urgentes, "*/10 * * * *"),
     "resumen_diario": (op_resumen_diario, "0 21 * * 1-5"),
     "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),

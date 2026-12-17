@@ -107,6 +107,25 @@ GUIDES: dict[str, Guide] = {
         "El Risk Engine ha vetado un cambio y mantiene los objetivos anteriores.",
         "Es el sistema protegiéndose con sus límites. Si se repite varios días, avísame.",
     ),
+    "calidad_bloqueo": Guide(
+        "Los controles de calidad han bloqueado un dato de una de las ETFs del sistema.",
+        "No hay que hacer nada hoy: el sistema ya no usa ese precio o ese evento. Si el bloqueo "
+        "cae en la última sesión, la mañana se abstendrá por precio atrasado hasta que llegue uno "
+        "bueno. Si el aviso se repite varios días con la misma ETF, avísame: puede ser un error "
+        "del proveedor que haya que comunicar.",
+    ),
+    "disco": Guide(
+        "Queda poco espacio en un disco que usa el sistema (base de datos o disco de copias).",
+        "Si es el disco de copias, conecta el disco externo o libera espacio en él (las copias "
+        "antiguas se podan solas). Si es el del Mac, libera espacio (Docker puede crecer). Con el "
+        "disco lleno, la base de datos se detiene y las copias fallan.",
+    ),
+    "servicio_caido": Guide(
+        "Un servicio auxiliar del sistema no responde.",
+        "Abre Docker Desktop en el Mac y comprueba que los contenedores de «inversion» están en "
+        "marcha (Start si alguno está parado). La operación diaria sigue si el que falta es "
+        "MLflow; si es la base de datos, no.",
+    ),
     "flex_token": Guide(
         "El token del extracto diario de IBKR (Flex) caduca pronto, o falta su fecha.",
         "Renuévalo en el Portal de IBKR (Informes → Configuración → Flex Web Service), cambia "

@@ -301,6 +301,8 @@ quality_issue = sa.Table(
     sa.Column("severity", sa.String(16), nullable=False),  # aviso | bloqueo
     sa.Column("detail", sa.JSON, nullable=True),
     sa.Column("detected_at", TS, nullable=False, server_default=sa.func.now()),
+    # Hito 3.0 (migración 0015): el control dejó de devolverla (dato corregido); no se borra.
+    sa.Column("resolved_at", TS, nullable=True),
     sa.CheckConstraint("severity IN ('aviso', 'bloqueo')", name="ck_quality_issue_severity"),
     sa.UniqueConstraint(
         "check_name", "table_name", "entity", "valid_from", name="uq_quality_issue"

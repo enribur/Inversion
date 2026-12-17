@@ -1,8 +1,14 @@
-# Plan de la Fase 3: interfaz, diario y banco de pruebas — revisión 0 (PROPUESTA, pendiente de aprobación)
+# Plan de la Fase 3: interfaz, diario y banco de pruebas — revisión 1 (APROBADO el 2026-12-17)
 
 Referencia: `docs/diseno.md` §12 (fila Fase 3), §9.2 (dashboard), §10 (diario y evaluación), §15.1.1 (cambio de
 límites), §15.6 (operación) y §16.4-16.9 (agente y banco de pruebas). Entrada: Fase 2 cerrada el 2026-12-17 con
 salvedades (`docs/plan_fase2.md` §6).
+
+**Aprobación (2026-12-17):** el titular aprueba el plan y pide ejecutarlo hito a hito sin parar salvo que haga
+falta algo suyo. Decisiones tomadas con las opciones recomendadas: **D1** panel solo en el Mac; **D2** el panel solo
+simula; **D3** modelo de Claude por la API de Anthropic con tope de 20 €/mes que el código hace cumplir (la clave la
+pone el titular en `.env`; hasta entonces el banco corre con agentes deterministas de prueba); **D4** informe
+mensual (día 1) y trimestral; **D5** ventana de estabilidad de 4 semanas con un cierre de mes dentro.
 
 **Entregables de §12:** dashboard multiactivo, diario de decisiones, evaluación periódica, alertas y banco de
 pruebas del agente (§16.9).
