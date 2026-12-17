@@ -1,0 +1,55 @@
+# Preregistro de la evaluación de la Fase 4 (docs/plan_fase4.md §2, plan aprobado por el titular el 2026-12-17).
+# Escrito y subido a git ANTES de que empiece a contar el paper a escala y de ver ninguno de sus datos. Las
+# tolerancias no se cambian después de ver datos; un cambio es una versión nueva, declarada y con su motivo.
+version: 1
+sistema: config/sistema_fase1.yaml          # sistema congelado: no cambia en esta fase
+familia: fase4_paper                        # seleccion: false (mide la implementación; no elige)
+
+periodo:
+  inicio: "primera sesión con la aportación de escala apuntada (config/ibkr.yaml subcuenta_virtual.escala_desde)"
+  duracion: "1 mes (D1, decisión del titular) con al menos una decisión mensual completa dentro"
+  no_cuenta: "el simulacro de repaso (cuenta ibkr_repaso) ni nada anterior al inicio"
+
+cuentas:
+  paper: {cuenta: ibkr_paper, escala_eur: 5000, aportacion_mensual_eur: 250}   # D2
+  sombra: {cuenta: sombra, inicial_eur: 100, aportacion_mensual_eur: 250}      # escalón real, sin ejecuciones
+
+# Lo que se mide cada mes y en el cierre (se publica siempre, pase o no).
+medidas:
+  implementation_shortfall:
+    que: "por orden ejecutada: (precio de ejecución / precio de referencia − 1) × lado, en pb"
+    referencias: [ultimo_cierre_antes_del_envio, cierre_de_la_sesion_de_ejecucion]
+  deslizamiento_frente_al_modelado: "media del shortfall frente al cierre / deslizamiento del modelo (2 pb)"
+  comisiones: "reales del extracto Flex frente a las del modelo de costes (config/costes.yaml, ibkr_fija)"
+  no_ejecutadas_y_parciales: "proporción de órdenes enviadas sin ejecutar o con ejecución parcial, por motivo"
+  aviso_2161: "proporción de órdenes con el aviso 2161 de IBKR y su efecto en el precio límite"
+  fidelidad_gemelo: "TWR del paper frente al gemelo con los mismos precios y la misma ejecución, en pp"
+  conciliacion: "descuadres de posiciones y caja en cada mañana (tolerancia: la del guardarraíl)"
+  incidencias: "alertas urgentes, congelaciones, abstenciones y bajadas de nivel, con causa"
+  bandas_entre_revisiones: "días con el peso real de una clase fuera de [min − banda, max + banda] (solo aviso)"
+  rentabilidad: "TWR y caída del paper frente al intervalo del 90 % del bootstrap por bloques del backtest
+    del mismo sistema y patrimonio; control grueso, sin potencia en 1 mes (se declara)"
+
+# Para cerrar la Fase 4 y entrar en la Fase 5 en N1 con el capital real mínimo (100 € + 250 €/mes).
+puerta_cierre:
+  - "al menos una decisión mensual completa en paper a escala: plan, envío, ejecución, extracto, conciliación e informe"
+  - "cero descuadres de conciliación sin explicar; toda incidencia con causa y corrección"
+  - "simulacro de repaso IBKR superado (alerta simulacro_fin)"
+  - "límites preventivos puestos en IBKR por el titular"
+  - "copia de transición, revisión completa y análisis (forma de trabajar del titular)"
+
+# Para cada aumento del capital real en la Fase 5 (el paper sigue en paralelo).
+puerta_aumento_capital:
+  - "al menos 6 meses acumulados de paper en N3 (objetivo 12)"
+  - "deslizamiento real ≤ 1,5 × el modelado (con al menos 20 órdenes ejecutadas; con menos, no se decide)"
+  - "comisiones reales dentro del modelo (± 10 %)"
+  - "fidelidad frente al gemelo: |diferencia de TWR anualizada| ≤ 0,25 pp"
+  - "rentabilidad dentro del intervalo del 90 % del bootstrap"
+  - "cero descuadres sin explicar; kill switches y recuperación probados en simulacro durante el periodo"
+  - "pendientes heredados (plan §4.7) cerrados"
+
+regla_de_parada: "Una desviación significativa a la baja (fuera del intervalo del 90 % dos meses seguidos) o un
+  fallo grave de implementación (pérdida por error del sistema, orden no prevista, descuadre sin explicar)
+  devuelve a investigación (diseno.md §7.1.9). No se cambian tolerancias tras ver datos."
+dsr: "no aplica: mide la implementación del sistema congelado; cada evaluación se registra en MLflow (familia
+  fase4_paper) y cuenta como ensayo"

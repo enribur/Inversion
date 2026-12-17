@@ -13,6 +13,9 @@ bolsas:                         # sufijo del símbolo del sistema → código de
 subcuenta_virtual:              # la cuenta paper nace con 1.000.000 EUR ficticios (2026-12-08)
   activa: true                  # el sistema opera una subcuenta de 100 € + 250 €/mes dentro; el colchón es la
                                 # caja del extracto Flex del primer día de la subcuenta (se mide, no se fija)
+  escala_eur: 4900              # Fase 4 (D2, titular 2026-12-17): aportación virtual única que lleva la subcuenta a
+                                # 5.000 € ficticios (100 € + 4.900 €); después, 250 €/mes. La sombra sigue con 100 €
+  escala_desde: 2026-12-29      # tras el repaso (preregistro_fase4.yaml: el paper cuenta desde esta aportación)
 simulacro:                      # simulacro de órdenes de 5 sesiones (puerta del 2.5; plan aprobado 2026-12-08)
   activo: true                  # ronda 1 terminada el 2026-12-15. Ronda 2 = simulacro de repaso (condición 1 de la primera
                                 # orden), programado el 2026-12-17 por orden del titular («lanza los puntos del 1 al 4»)
