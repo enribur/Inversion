@@ -52,7 +52,8 @@ def show(t: D.Table) -> None:
 
 def header() -> tuple[str, object, object, pd.DataFrame, datetime]:
     system, ctx, history, now = context()
-    account = st.sidebar.selectbox("Cuenta", list(D.ACCOUNTS), format_func=D.ACCOUNTS.get)
+    options: list[str] = list(D.ACCOUNTS)
+    account = st.sidebar.selectbox("Cuenta", options, format_func=lambda k: D.ACCOUNTS[k])
     st.sidebar.caption(
         f"Contexto cargado a las {now.astimezone(MAD):%H:%M} (se renueva cada 10 min)"
     )

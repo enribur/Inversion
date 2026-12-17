@@ -263,4 +263,6 @@ def save(conn: sa.Connection, account: str, d: Decision) -> int:
         account=account, day=d.day, month=d.month, step=d.step, targets=d.targets,
         emergency=d.emergency, abstain=d.abstain, vetoes=list(d.vetoes), changed=d.changed,
         reason=d.reason, config_sha=d.config_sha))  # fmt: skip
-    return int(res.inserted_primary_key[0])
+    pk = res.inserted_primary_key
+    assert pk is not None
+    return int(pk[0])

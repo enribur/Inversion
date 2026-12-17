@@ -81,7 +81,7 @@ def mlflow_up(url: str = MLFLOW_HEALTH, timeout: float = 5.0) -> bool:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return 200 <= resp.status < 300
+            return bool(200 <= resp.status < 300)
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
 

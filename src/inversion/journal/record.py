@@ -140,4 +140,6 @@ def record_human(
             recorded_by=recorded_by,
         )
     )
-    return int(res.inserted_primary_key[0])
+    pk = res.inserted_primary_key
+    assert pk is not None
+    return int(pk[0])

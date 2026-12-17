@@ -85,8 +85,10 @@ def token_expiry(today: date, env: dict[str, str] | None = None) -> str | None:
         return f"{TOKEN_EXPIRY_ENV} ilegible ({raw!r}): use aaaa-mm-dd"
     left = (when - today).days
     if left <= TOKEN_NOTICE_DAYS:
-        return (f"el token del Flex caduca el {when:%d-%m-%Y} ({left} días): renuévalo en el "
-                "Portal de IBKR (Informes → Flex Web Service) y cambia IBKR_FLEX_TOKEN en .env")
+        return (
+            f"el token del Flex caduca el {when:%d-%m-%Y} ({left} días): renuévalo en el "
+            "Portal de IBKR (Informes → Flex Web Service) y cambia IBKR_FLEX_TOKEN en .env"
+        )
     return None
 
 

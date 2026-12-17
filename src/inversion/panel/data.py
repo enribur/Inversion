@@ -180,7 +180,7 @@ def performance(
     monthly = mix_monthly(history[history.index < start], system.weights(0))
     growth = np.log1p(monthly.to_numpy())
     rows = []
-    for ts, v in idx.items():
+    for ts, v in zip(pd.DatetimeIndex(idx.index), idx.to_numpy(), strict=True):
         months = max(1, round((ts - start).days / 30.44))
         lo = hi = None
         if len(growth) > months + 12:
@@ -368,7 +368,7 @@ def simulate_limits(
                 "vetos propuestos": "; ".join(b) or "—",
             }
         )
-    req = (None, None)
+    req: tuple[int | None, int | None] = (None, None)
     if s_table is not None:
         s = np.asarray(s_table)
         req = (required_step(s, dd, now_sys.max_dd), required_step(s, dd, new_sys.max_dd))

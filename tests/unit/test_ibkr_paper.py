@@ -417,7 +417,6 @@ def test_interest_on_the_paper_cushion_is_the_cushions_and_reconciles(virtual: A
     assert round(broker - offset(days[30]), 2) == round(state.cash, 2)
 
 
-
 def test_a_missed_morning_is_caught_up_and_its_fills_reach_the_book(virtual: Any) -> None:
     """Una mañana que no corre (o un extracto que IBKR entrega con otra fecha) justo después de
     una sesión con ejecuciones: al día siguiente el extracto de esa sesión se pide por su fecha y
@@ -504,6 +503,7 @@ def test_an_order_the_broker_still_holds_is_not_sent_again(world: Any) -> None:
     _run(_db(), ref_ex, days[:60], FlexArchive(arch.root.parent / "ref"))
     k = next(i for i in range(2, 58) if _placed_on(ref_ex, days[i]))
     again = set(_placed_on(ref_ex, days[k]))
+
     def run(held: bool) -> tuple[FakeExchange, sa.Engine]:
         db, ex = _db(), FakeExchange(market, no_fill={days[k]})  # el día k no se ejecuta nada
         _run(db, ex, days[: k + 1], FlexArchive(arch.root.parent / f"h{held}"))
@@ -535,8 +535,11 @@ def test_orders_wait_while_their_exchange_is_closed(
              if any(c.conId in {SYM[s] for s in xetra} for d, c, _ in ref_ex.placed
                     if d == days[i]))  # fmt: skip
     shut = days[k]
-    monkeypatch.setattr(S, "exchange_sessions", lambda ex, a, b: [
-        d for d in real(ex, a, b) if not (ex == "XETRA" and d == shut)])
+    monkeypatch.setattr(
+        S,
+        "exchange_sessions",
+        lambda ex, a, b: [d for d in real(ex, a, b) if not (ex == "XETRA" and d == shut)],
+    )
     db, ex = _db(), FakeExchange(market)
     outs = _run(db, ex, days[: k + 2], arch)
     placed_shut = [c.conId for d, c, _ in ex.placed if d == shut]

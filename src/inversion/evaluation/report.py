@@ -182,9 +182,9 @@ def account_eval(
             nav_start = nav0 if w0 else None
         else:
             nav_start = 0.0
-    inside = [e for e in events if period.first <= e.valid_from]
-    real = sum(abs(e.fee_eur) for e in inside if e.kind in (Kind.COMPRA, Kind.VENTA))
-    real += sum(-e.cash_eur for e in inside if e.kind == Kind.COMISION)
+    in_period = [e for e in events if period.first <= e.valid_from]
+    real = sum(abs(e.fee_eur) for e in in_period if e.kind in (Kind.COMPRA, Kind.VENTA))
+    real += sum(-e.cash_eur for e in in_period if e.kind == Kind.COMISION)
     fills = sum(
         1 for e in events if period.first <= e.valid_from and e.kind in (Kind.COMPRA, Kind.VENTA)
     )
