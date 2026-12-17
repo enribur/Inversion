@@ -103,6 +103,11 @@ GUIDES: dict[str, Guide] = {
         "Falta un dato fiable (un precio antiguo o erróneo) o la configuración necesita tu "
         "revisión. No se crean órdenes nuevas. Si se repite más de dos sesiones, avísame.",
     ),
+    "fuera_de_banda": Guide(
+        "El peso real de alguna clase ha salido de su banda entre dos revisiones mensuales.",
+        "No hay que hacer nada: es un aviso para medir cuántas veces pasa (Fase 4). La próxima "
+        "revisión mensual lo corrige; si se repite mucho, se estudiará con un preregistro.",
+    ),
     "diario_sin_foto": Guide(
         "La decisión de hoy se ha tomado, pero no se ha guardado su foto en el diario.",
         "La operación sigue normal: solo falta el registro de las entradas de esa decisión. "

@@ -164,6 +164,50 @@ def plan_expired_unfilled(plan: Mapping[str, object], filled: set[str], day: dat
     return [str(o["order_ref"]) for o in orders if o["order_ref"] not in filled]
 
 
+def band_breaches(system: System, weights: Mapping[str, float], spain_share: float,
+                  emergency: bool = False) -> list[tuple[str, float]]:  # fmt: skip
+    """Clases con el peso real fuera de [mínimo − banda, máximo + banda] (con los límites de
+    emergencia si la decisión lo es) y España fuera de su banda dentro de la renta variable."""
+    from inversion.simulation.validate import BAND
+
+    dd = system.limits.drawdown
+    out = []
+    for cls, band in system.limits.outer_limits.items():
+        lo, hi = band.min, band.max
+        if emergency and cls.value == "renta_variable":
+            lo = min(lo, dd.emergency_min_equity)
+        if emergency and cls.value == "liquidez":
+            hi = max(hi, dd.emergency_max_liquidity)
+        x = weights.get(cls.value, 0.0)
+        if x < lo - BAND - 1e-9 or x > hi + BAND + 1e-9:
+            out.append((cls.value, x))
+    if spain_share > system.limits.spain_band_within_equity.max + BAND + 1e-9:
+        out.append(("España (dentro de la renta variable)", spain_share))
+    return out
+
+
+def _band_watch(conn: sa.Connection, account: str, system: System, ctx: Context, day: date,
+                events: Sequence[Any], emergency: bool, at: datetime) -> None:  # fmt: skip
+    """Fase 4 (plan 4.5): aviso, SIN operar, cuando el peso real sale de la banda entre dos
+    revisiones mensuales. Se mide con lo conocido hasta la decisión del día (libro y cierres hasta
+    `day`) y desde el patrimonio en que la orden mínima permite corregir (≈ 6.667 €, como la puerta
+    de la Fase 2); por debajo, el peso real no es corregible y no se avisa. Una vez por episodio
+    (mismas clases) en 31 días."""
+    from inversion.simulation.validate import BAND
+
+    state = replay(list(events), ctx.tax_cfg, until=day)
+    prices = {i: last_close_eur(ctx.market, i, day) for i in state.positions()}
+    w, nav, spain = class_weights(system, state.positions(), state.cash, prices, ctx.ids)
+    if not w or nav < system.min_order_eur / BAND:
+        return
+    out = band_breaches(system, w, spain, emergency)
+    if out:
+        names = ", ".join(name for name, _x in out)
+        K.raise_alert_once(conn, account, "aviso", "fuera_de_banda",
+                           f"peso real fuera de banda entre revisiones (solo aviso): {names}", at,
+                           within=timedelta(days=31))  # fmt: skip
+
+
 def replan_due(system: System, plan: Mapping[str, object], filled: set[str], day: date,
                weights: Mapping[str, float], nav: float, spain_share: float,
                retry_sessions: int, emergency: bool = False) -> str | None:  # fmt: skip
@@ -177,19 +221,7 @@ def replan_due(system: System, plan: Mapping[str, object], filled: set[str], day
     unfilled = plan_expired_unfilled(plan, filled, day, retry_sessions)
     if not unfilled or nav < system.min_order_eur / BAND:
         return None
-    dd = system.limits.drawdown
-    out = []
-    for cls, band in system.limits.outer_limits.items():
-        lo, hi = band.min, band.max
-        if emergency and cls.value == "renta_variable":
-            lo = min(lo, dd.emergency_min_equity)
-        if emergency and cls.value == "liquidez":
-            hi = max(hi, dd.emergency_max_liquidity)
-        x = weights.get(cls.value, 0.0)
-        if x < lo - BAND - 1e-9 or x > hi + BAND + 1e-9:
-            out.append(f"{cls.value} {x:.3f}")
-    if spain_share > system.limits.spain_band_within_equity.max + BAND + 1e-9:
-        out.append(f"España {spain_share:.3f} de la renta variable")
+    out = [f"{name} {x:.3f}" for name, x in band_breaches(system, weights, spain_share, emergency)]
     if not out:
         return None
     return f"{len(unfilled)} órdenes caducadas sin ejecutar y fuera de banda: " + ", ".join(out)
@@ -295,6 +327,8 @@ def run_day(
                                ctx.reader, ctx.ids, ctx.costs, ctx.tax_cfg, account)  # fmt: skip
             plan = replace(plan, notes=(*plan.notes, f"plan extra (preregistro 2.7c): {why}"))
             save_plan(conn, account, month + REPLAN, plan, decision.targets)
+    if ctx.guard is not None and decision.abstain is None:
+        _band_watch(conn, account, system, ctx, day, events, decision.emergency, clock or now)
     if ctx.guard is not None:
         loss = _daily_loss(events, ctx, day, ctx.guard)
         if loss and not K.frozen(conn, account):

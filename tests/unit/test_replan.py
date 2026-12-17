@@ -4,6 +4,7 @@ banda (el caso del arranque 2015-10 de la tercera ejecución de la puerta)."""
 from __future__ import annotations
 
 from datetime import date
+from typing import Any
 
 from inversion.risk.system import load_system
 from inversion.runtime.daily import class_weights, replan_due
@@ -53,3 +54,54 @@ def test_class_weights_by_limit_class_and_no_price_means_no_valuation() -> None:
     assert abs(w["liquidez"] - 0.45) < 1e-12 and abs(spain - 100 / 1100) < 1e-12
     px[ids["es"]] = None
     assert class_weights(SYS, pos, 400.0, px, ids)[1] == 0.0
+
+
+def test_band_breaches_lists_each_class_out_of_band() -> None:
+    from inversion.runtime.daily import band_breaches
+
+    assert band_breaches(SYS, OK, 0.10) == []
+    assert [n for n, _x in band_breaches(SYS, LOW_RV, 0.10)] == ["renta_variable"]
+    assert band_breaches(SYS, OK, 0.23)  # España por encima de su banda dentro de la RV
+
+
+def test_the_band_watch_alerts_once_per_episode_without_trading(monkeypatch: Any) -> None:
+    """Fase 4 (plan 4.5): solo aviso, una vez por episodio; nada por debajo del patrimonio en que
+    la orden mínima permite corregir; los cierres se leen hasta el día de la decisión."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace as NS
+
+    import sqlalchemy as sa
+
+    import inversion.runtime.daily as DL
+    from inversion.db.schema import alert, order_submission
+
+    eng = sa.create_engine("sqlite://")
+    alert.create(eng)
+    order_submission.create(eng)
+    seen: list[date] = []
+
+    def close(_market: Any, _iid: int, d: date) -> float:
+        seen.append(d)
+        return 1.0
+
+    nav = {"v": 9000.0}
+    monkeypatch.setattr(DL, "replay", lambda *a, **k: NS(positions=lambda: {1: 1.0}, cash=0.0))
+    monkeypatch.setattr(DL, "last_close_eur", close)
+    monkeypatch.setattr(DL, "class_weights", lambda *a: (LOW_RV, nav["v"], 0.10))
+    ctx = NS(tax_cfg=None, market=None, ids={})
+    day = date(2027, 12, 14)
+    at = datetime(2027, 12, 14, 7, 30, tzinfo=UTC)
+    with eng.begin() as conn:
+        for k in range(3):  # tres mañanas seguidas con el mismo episodio: un solo aviso
+            DL._band_watch(conn, "ibkr_paper", SYS, ctx, day, [], False,
+                           at.replace(day=14 + k))  # fmt: skip
+        rows = conn.execute(sa.select(alert.c.kind, alert.c.level, alert.c.message)).all()
+        assert [(k, lv) for k, lv, _m in rows] == [("fuera_de_banda", "aviso")]
+        assert "renta_variable" in rows[0][2]
+        assert not conn.execute(sa.select(sa.func.count()).select_from(order_submission)).scalar()
+    assert seen and all(d <= day for d in seen)  # sin datos posteriores a la decisión
+    nav["v"] = 5000.0  # por debajo de ≈ 6.667 €: la orden mínima no permite corregir
+    with eng.begin() as conn:
+        conn.execute(alert.delete())
+        DL._band_watch(conn, "ibkr_paper", SYS, ctx, day, [], False, at)
+        assert not conn.execute(sa.select(sa.func.count()).select_from(alert)).scalar()
