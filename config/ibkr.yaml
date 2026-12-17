@@ -14,5 +14,9 @@ subcuenta_virtual:              # la cuenta paper nace con 1.000.000 EUR fictici
   activa: true                  # el sistema opera una subcuenta de 100 € + 250 €/mes dentro; el colchón es la
                                 # caja del extracto Flex del primer día de la subcuenta (se mide, no se fija)
 simulacro:                      # simulacro de órdenes de 5 sesiones (puerta del 2.5; plan aprobado 2026-12-08)
-  activo: false                 # terminado el 2026-12-15 (desactivado con autorización del titular, 16-12). Mientras dure, la subcuenta del sistema espera; termina solo (alerta
-                                # «simulacro_fin») y después la subcuenta arranca con su colchón medido
+  activo: true                  # ronda 1 terminada el 2026-12-15. Ronda 2 = simulacro de repaso (condición 1 de la primera
+                                # orden), programado el 2026-12-17 por orden del titular («lanza los puntos del 1 al 4»)
+  ronda: 2                      # cuenta del libro «ibkr_repaso»; en el paso 3 anula la orden fuera de mercado
+  desde: 2027-01-15             # no empieza antes: fuera de la ventana de estabilidad de la Fase 3 (18-12 al 14-1).
+                                # Mientras dure, la subcuenta espera y después recupera esos días; termina solo
+                                # (alerta «simulacro_fin»). Desmarcar «API solo lectura» el 14-1 por la tarde.
