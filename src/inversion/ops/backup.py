@@ -183,37 +183,58 @@ def restore_test(
     scratch: str = "inversion_restore_test",
 ) -> dict[str, Any]:  # fmt: skip
     """Restaura la última copia en `scratch` y compara los recuentos con su manifiesto."""
-    base = target(root)
-    manifests = sorted((base / "db").glob("*-????-??-??.json"))
-    if not manifests:
-        raise RuntimeError("no hay copias que probar")
-    man = json.loads(manifests[-1].read_text())
-    dump = base / "db" / man["dump"]
-    if _sha(dump) != man["sha256"]:
-        raise RuntimeError(f"{dump.name}: el sha256 no coincide con el manifiesto")
-    args, env = _pg(url)
-    ac = admin.execution_options(isolation_level="AUTOCOMMIT")
-    with ac.connect() as conn:
-        conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{scratch}"'))
-        conn.execute(sa.text(f'CREATE DATABASE "{scratch}"'))
-    test_url = make_url(url).set(database=scratch)
-    eng = sa.create_engine(test_url)
+    man = latest_manifest(root)
     try:
-        with eng.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
-            conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS timescaledb"))
-            conn.execute(sa.text("SELECT timescaledb_pre_restore()"))
-        run(["pg_restore", *args, "--dbname", scratch, "--no-owner", str(dump)], env=env,
-            check=True, capture_output=True, text=True)  # fmt: skip
-        with eng.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
-            conn.execute(sa.text("SELECT timescaledb_post_restore()"))
-        got = _counts(eng)
+        got = restore_into(admin, url, man, scratch, run)
     finally:
-        eng.dispose()
-        with ac.connect() as conn:
-            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{scratch}"'))
+        drop_database(admin, scratch)
     bad = {
         t: (man["counts"][t], got.get(t)) for t in man["counts"] if got.get(t) != man["counts"][t]
     }
     if bad:
         raise RuntimeError(f"restauración con recuentos distintos: {bad}")
     return {"copia": man["dump"], "recuentos": got}
+
+
+def latest_manifest(root: str | Path | None = None) -> dict[str, Any]:
+    """Manifiesto de la última copia, con la ruta del volcado comprobada por su sha256."""
+    base = target(root)
+    manifests = sorted((base / "db").glob("*-????-??-??.json"))
+    if not manifests:
+        raise RuntimeError("no hay copias que probar")
+    man: dict[str, Any] = json.loads(manifests[-1].read_text())
+    dump = base / "db" / man["dump"]
+    if _sha(dump) != man["sha256"]:
+        raise RuntimeError(f"{dump.name}: el sha256 no coincide con el manifiesto")
+    man["path"] = str(dump)
+    return man
+
+
+def drop_database(admin: sa.Engine, name: str) -> None:
+    if name == (admin.url.database or ""):
+        raise ValueError("no se borra la base de producción")
+    with admin.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+        conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}"'))
+
+
+def restore_into(
+    admin: sa.Engine, url: str, man: dict[str, Any], scratch: str, run: Runner = subprocess.run
+) -> dict[str, int]:
+    """Restaura el volcado del manifiesto en una base NUEVA `scratch` (con los pasos de
+    TimescaleDB) y devuelve sus recuentos. La base queda creada: la borra quien llama."""
+    args, env = _pg(url)
+    drop_database(admin, scratch)
+    with admin.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+        conn.execute(sa.text(f'CREATE DATABASE "{scratch}"'))
+    eng = sa.create_engine(make_url(url).set(database=scratch))
+    try:
+        with eng.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+            conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS timescaledb"))
+            conn.execute(sa.text("SELECT timescaledb_pre_restore()"))
+        run(["pg_restore", *args, "--dbname", scratch, "--no-owner", man["path"]], env=env,
+            check=True, capture_output=True, text=True)  # fmt: skip
+        with eng.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+            conn.execute(sa.text("SELECT timescaledb_post_restore()"))
+        return _counts(eng)
+    finally:
+        eng.dispose()
