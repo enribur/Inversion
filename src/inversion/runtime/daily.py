@@ -208,6 +208,32 @@ def _band_watch(conn: sa.Connection, account: str, system: System, ctx: Context,
                            within=timedelta(days=31))  # fmt: skip
 
 
+STRONG_DROP = 0.05  # preregistro 4.9: el umbral de la hipótesis del titular; aquí solo avisa
+
+
+def _drop_watch(conn: sa.Connection, account: str, system: System, ctx: Context, day: date,
+                at: datetime) -> None:  # fmt: skip
+    """Aviso, SIN operar, cuando un ETF de renta variable cae un 5 % o más en su última sesión
+    conocida (cierre a cierre, con cierres hasta `day`). Petición del titular (2026-12-17); la
+    prueba del preregistro 4.9 no encontró ventaja en vender tras esas caídas, así que el sistema
+    sigue su regla. Una vez por ETF y sesión."""
+    for c in system.equity:
+        iid = ctx.ids.get(c)
+        if iid is None:
+            continue
+        last = ctx.market.last_valid(iid, day)
+        if last is None or (day - last[0]).days > 5:
+            continue
+        prev = ctx.market.last_valid(iid, last[0] - timedelta(days=1))
+        if prev is None or prev[1] <= 0:
+            continue
+        r = last[1] / prev[1] - 1.0
+        if r <= -STRONG_DROP:
+            K.raise_alert_once(conn, account, "aviso", "caida_fuerte",
+                               f"{c}: {r:+.1%} en la sesión del {last[0]} (solo aviso; el sistema "
+                               "sigue su regla)", at, within=timedelta(days=7))  # fmt: skip
+
+
 def replan_due(system: System, plan: Mapping[str, object], filled: set[str], day: date,
                weights: Mapping[str, float], nav: float, spain_share: float,
                retry_sessions: int, emergency: bool = False) -> str | None:  # fmt: skip
@@ -327,6 +353,8 @@ def run_day(
                                ctx.reader, ctx.ids, ctx.costs, ctx.tax_cfg, account)  # fmt: skip
             plan = replace(plan, notes=(*plan.notes, f"plan extra (preregistro 2.7c): {why}"))
             save_plan(conn, account, month + REPLAN, plan, decision.targets)
+    if ctx.guard is not None:
+        _drop_watch(conn, account, system, ctx, day, clock or now)
     if ctx.guard is not None and decision.abstain is None:
         _band_watch(conn, account, system, ctx, day, events, decision.emergency, clock or now)
     if ctx.guard is not None:

@@ -105,3 +105,36 @@ def test_the_band_watch_alerts_once_per_episode_without_trading(monkeypatch: Any
         conn.execute(alert.delete())
         DL._band_watch(conn, "ibkr_paper", SYS, ctx, day, [], False, at)
         assert not conn.execute(sa.select(sa.func.count()).select_from(alert)).scalar()
+
+
+def test_a_strong_equity_drop_alerts_once_without_lookahead() -> None:
+    """Aviso de caída fuerte (petición del titular, 2026-12-17): solo aviso, una vez por sesión, y
+    solo con cierres hasta el día de la decisión."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace as NS
+
+    import sqlalchemy as sa
+
+    import inversion.runtime.daily as DL
+    from inversion.db.schema import alert
+
+    closes = {date(2027, 3, 1): 100.0, date(2027, 3, 2): 94.0, date(2027, 3, 3): 80.0}
+
+    def last_valid(_iid: int, d: date) -> tuple[date, float] | None:
+        known = [(k, v) for k, v in closes.items() if k <= d]
+        return max(known) if known else None
+
+    ctx = NS(ids={c: i for i, c in enumerate(SYS.equity, 1)}, market=NS(last_valid=last_valid))
+    eng = sa.create_engine("sqlite://")
+    alert.create(eng)
+    at = datetime(2027, 3, 3, 7, tzinfo=UTC)
+    with eng.begin() as conn:
+        DL._drop_watch(conn, "ibkr_paper", SYS, ctx, date(2027, 3, 1), at)
+        assert not conn.execute(sa.select(sa.func.count()).select_from(alert)).scalar()
+        # El 2-3 cae un 6 %: se ve con el cierre del 2-3, no antes; la caída del 3-3 aún no se usa.
+        for k in range(2):
+            DL._drop_watch(conn, "ibkr_paper", SYS, ctx, date(2027, 3, 2), at + timedelta(hours=k))
+        msgs = conn.execute(sa.select(alert.c.message)).scalars().all()
+        assert len(msgs) == len(SYS.equity) and all(
+            "-6.0%" in m and "2027-03-02" in m for m in msgs
+        )

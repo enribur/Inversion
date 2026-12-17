@@ -103,6 +103,13 @@ GUIDES: dict[str, Guide] = {
         "Falta un dato fiable (un precio antiguo o erróneo) o la configuración necesita tu "
         "revisión. No se crean órdenes nuevas. Si se repite más de dos sesiones, avísame.",
     ),
+    "caida_fuerte": Guide(
+        "La renta variable ha caído un 5 % o más en una sola sesión.",
+        "No hay que hacer nada y es mejor no reaccionar en caliente. La renta variable es "
+        "≈ 30 % de la cartera; si la caída acumulada se acerca a tu límite, el sistema baja "
+        "escalones por sí solo. Vender tras estas caídas no mejoró a mantener en la prueba del "
+        "preregistro 4.9.",
+    ),
     "fuera_de_banda": Guide(
         "El peso real de alguna clase ha salido de su banda entre dos revisiones mensuales.",
         "No hay que hacer nada: es un aviso para medir cuántas veces pasa (Fase 4). La próxima "
