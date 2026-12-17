@@ -28,6 +28,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
@@ -44,6 +45,8 @@ from inversion.portfolio.ledger import load, replay
 from inversion.runtime import ibkr_paper as IB
 from inversion.runtime import shadow as SH
 from inversion.runtime.submit import BrokerDown
+
+MADRID = ZoneInfo("Europe/Madrid")
 
 SCRATCH = "inversion_simulacro"
 ACCOUNTS = (SH.ACCOUNT, IB.ACCOUNT)
@@ -143,6 +146,10 @@ def drill(
     t0 = time.monotonic()
     man = latest_manifest(backup_root)
     report["copia"] = man["dump"]
+    # Revisión 3.5 (I2): la copia debe ser la de esta madrugada, anterior a la mañana de hoy; una
+    # copia vieja o hecha después de la mañana no prueba nada.
+    madrid_today = now.astimezone(MADRID).date()
+    report["copia_de_hoy"] = man.get("day") == madrid_today.isoformat()
     try:
         counts = restore_into(admin, url, man, scratch, run)
         report["restauracion_s"] = round(time.monotonic() - t0, 1)
@@ -153,6 +160,11 @@ def drill(
             before = schema_version(eng)
             migrate(make_url(url).set(database=scratch).render_as_string(hide_password=False))
             report["esquema"] = f"{before} → {schema_version(eng)}"
+            # Si la copia ya tiene la decisión de `day`, la mañana no decide nada y todo
+            # «coincide» por construcción.
+            report["ya_decidido_en_copia"] = {
+                a: decision(eng, a, day) is not None for a in ACCOUNTS
+            }
             report.update(_mornings(admin, eng, archive_root, now, day))
         finally:
             eng.dispose()
@@ -160,7 +172,9 @@ def drill(
         if not keep:
             drop_database(admin, scratch)
     report["duracion_s"] = round(time.monotonic() - t0, 1)
-    checks = [report["recuentos"] == "coinciden"]
+    checks = [report["recuentos"] == "coinciden", report["copia_de_hoy"]]
+    checks += [not v for v in report["ya_decidido_en_copia"].values()]
+    checks.append(report["manana"][IB.ACCOUNT].startswith("Imported("))
     checks += [v["coincide"] for v in report["decisiones"].values()]
     checks += [v["coincide"] for v in report["libros"].values()]
     checks += [not report["congelada"][a] or report["congelada_produccion"][a] for a in ACCOUNTS]
@@ -222,6 +236,8 @@ def lines(report: dict[str, Any]) -> list[str]:
         f"{r.get('manana_s')} s · total {r['duracion_s']} s · recuentos {r['recuentos']}",
         f"Esquema de la copia → código: {r.get('esquema')}",
         f"Sesión repetida: {r['sesion']} (mañana del {r['hoy']})",
+        f"Copia de esta madrugada: {'sí' if r.get('copia_de_hoy') else 'NO'} · decisión ya en la "
+        f"copia: {r.get('ya_decidido_en_copia')}",
     ]
     for a in ACCOUNTS:
         d, b = r["decisiones"][a], r["libros"][a]
