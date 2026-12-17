@@ -58,3 +58,9 @@ familias:
       guardarraíles) frente al motor de la Fase 1 y frente al benchmark, según config/preregistro_fase2.yaml.
       Comprueba; no elige nada
     seleccion: false
+  fase4_reaccion_caidas:
+    hito: "4.9"
+    descripcion: >-
+      Hipótesis del titular (2026-12-17): vender la renta variable tras un día de caída fuerte y volver tras un plazo
+      frente a mantener, según config/preregistro_4_9.yaml. Elige entre 4 variantes
+    seleccion: true
