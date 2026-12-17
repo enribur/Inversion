@@ -79,7 +79,7 @@ def test_simulator_never_touches_config() -> None:
     assert tighter.ok and len(tighter.changes) == 2
     assert (tighter.ladder["vetos propuestos"] != "—").any()  # algún escalón deja de caber
     a, b = tighter.required_now
-    assert a is not None and b is not None and b >= a  # menos caída tolerada: escalón igual o más prudente
+    assert a is not None and b is not None and b >= a  # menos caída tolerada: igual o más prudente
 
 
 def test_simulator_rejects_unknown_limits_and_reports_invalid_ones() -> None:
