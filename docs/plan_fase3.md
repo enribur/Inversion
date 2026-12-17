@@ -67,6 +67,13 @@ fase dure semanas, no meses.
 | **3.4** | **Banco de pruebas del agente (§16.9):** motor de repetición sobre la API PIT, sin internet, con el Risk Engine y costes simulados; esquema Pydantic de salida (lo que no cumple, no cuenta); registro completo de cada llamada (modelo, versión, prompt, temperatura, entradas, salida, coste); casos de tipo 3 (sintéticos de conducta), 4 (adversariales), 5 (fallos operativos), 1 (posteriores al corte) y 6 (crisis anonimizadas, solo conducta), con sondas de contaminación; repeticiones para medir consistencia; parte oculta. Papeles probados: **freno** y **supervisor de operaciones** (los que tienen sentido con 5 ETFs) | Batería A0 preregistrada en git; una ejecución de referencia completa y registrada |
 | **3.5** | **Puerta:** simulacro de recuperación completa; ventana de estabilidad de §0.1; revisión independiente del código nuevo; informe de la puerta | Las condiciones de §0.1 y §0.2 |
 
+**Estado del 3.0 (2026-12-17, 4e0c28d): HECHO.** Controles programados (`calidad_datos`, 06:15 L-V) con caducidad
+(`resolved_at`, migración 0015; la incidencia resuelta se conserva). Prueba previa en una transacción deshecha: ningún
+bloqueo nuevo ni resuelto en las 5 ETFs; caducan 8 bloqueos de saltos en 7 instrumentos ajenos (el MAD cambia con
+los datos nuevos: declarado). Fechas de evento imposibles (> 400 días entre `known_at` y la fecha ex): 4 dividendos
+bloqueados, entre ellos el del año 2701; el backtester no los aplica. `salud` (06:00): disco del Mac, de Docker y de
+copias, y MLflow. Primera ejecución real: 17 bloqueos y 566 avisos abiertos, 8 y 117 resueltos, 0 en el sistema.
+
 Orden: 3.0 → 3.1 → (3.2 y 3.3 en paralelo) → 3.4 → 3.5. La ventana de estabilidad de §0.1 corre durante 3.1-3.4.
 
 **Condiciones previas a la primera orden de la subcuenta** (heredadas de la Fase 2, §6): se trabajan cuando la

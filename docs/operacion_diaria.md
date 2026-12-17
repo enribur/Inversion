@@ -10,6 +10,8 @@ al terminar, la subcuenta del sistema.
 |---|---|---|
 | 23:00 L-V | eodhd_diario | descarga los cierres del día |
 | 03:30 | copia_seguridad | base de datos, raw y MLflow al disco externo |
+| 06:00 | salud | espacio libre en el disco del Mac, el de Docker y el de copias; MLflow responde (aviso < 15 % o 20 GB, urgente < 5 % o 5 GB) |
+| 06:15 L-V | calidad_datos | controles de calidad de toda la base (unos 4 min): abre las incidencias nuevas, resuelve las que el proveedor corrigió y avisa si bloquea un dato de las ETFs del sistema |
 | 07:30 L-V | sombra_manana | cierra la sesión anterior y decide el plan; señal de vida |
 | 07:00-10:30 L-V, cada 30 min | ibkr_manana | descarga el extracto Flex de IBKR de la víspera, lo archiva, lo apunta en el libro y decide (avisa si en el último intento no ha llegado) |
 | 11:00 L-V | sombra_envio | envía el plan por el circuito real (verificador incluido) |
