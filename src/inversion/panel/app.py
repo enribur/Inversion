@@ -128,6 +128,33 @@ def page_operacion() -> None:
             show(t)
 
 
+def page_noticias() -> None:
+    from inversion.providers.news import SYMBOLS, TOPICS
+
+    eng, _ = engines()
+    now = datetime.now(UTC)
+    st.title("Noticias")
+    st.caption(
+        "Para leer, no para decidir: el sistema no usa estas noticias y no hace falta reaccionar "
+        "a ellas. Vender tras una caída fuerte no mejoró a mantener (preregistro 4.9)."
+    )
+    c1, c2 = st.columns(2)
+    days = c1.slider("Días", 1, 14, 3)
+    topics = ["(todos)", "BCE (oficial)", *TOPICS, *SYMBOLS.values()]
+    topic = c2.selectbox("Tema", topics)
+    t = D.news(eng, now, days, None if topic == "(todos)" else topic)
+    st.subheader(t.title)
+    st.caption(f"Datos a {t.as_of} · {t.nature} · {t.note}")
+    if t.frame.empty:
+        st.info(t.note)
+    else:
+        cols = {
+            "Enlace": st.column_config.LinkColumn("Enlace", display_text="abrir"),
+            "Tono": st.column_config.NumberColumn("Tono", format="%.2f"),
+        }
+        st.dataframe(t.frame, hide_index=True, use_container_width=True, column_config=cols)
+
+
 def page_simulador() -> None:
     account, system, ctx, _h, now = header()
     st.info(
@@ -172,6 +199,7 @@ pg = st.navigation(
         st.Page(page_diario, title="Diario"),
         st.Page(page_operacion, title="Operación"),
         st.Page(page_simulador, title="Simulador de límites"),
+        st.Page(page_noticias, title="Noticias"),
     ]
 )
 pg.run()

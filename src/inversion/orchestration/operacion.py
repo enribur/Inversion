@@ -130,6 +130,23 @@ def op_informe_mensual(context: dg.OpExecutionContext) -> None:
 
 
 @dg.op
+def op_noticias(context: dg.OpExecutionContext) -> None:
+    """Noticias para el panel (solo las lee el titular). Nunca falla el trabajo: un fallo de las
+    noticias no debe dar una alerta urgente; se anota en el registro de Dagster."""
+    from inversion.providers import news as NW
+
+    try:
+        items, errors = NW.fetch_all(os.environ.get("EODHD_API_KEY"))
+        with _engine(context).begin() as conn:
+            n = NW.store(conn, items, datetime.now(UTC))
+        context.log.info(f"noticias: {len(items)} leídas, {n} nuevas")
+        for e in errors:
+            context.log.warning(f"noticias: {e}")
+    except Exception as e:
+        context.log.warning(f"noticias: sin actualizar ({type(e).__name__})")
+
+
+@dg.op
 def op_copia_seguridad(context: dg.OpExecutionContext) -> None:
     url = os.environ["INVERSION_DATABASE_URL"]
     dirs = [("raw", data_dir() / "raw"), ("mlflow", data_dir() / "mlflow")]
@@ -177,6 +194,7 @@ JOBS = {
     "resumen_mensual": (op_resumen_mensual, "0 8 1 * *"),
     # Evaluación del mes (y del trimestre en enero, abril, julio y octubre): hito 3.2.
     "informe_mensual": (op_informe_mensual, "30 8 1 * *"),
+    "noticias": (op_noticias, "20 7-23/2 * * *"),  # cada 2 h; ≈ 9 consultas a EODHD por vez
     "copia_seguridad": (op_copia_seguridad, "30 3 * * *"),
     "prueba_restauracion": (op_prueba_restauracion, "0 5 * * 0"),
     # Hito 3.5: después de la mañana de las dos cuentas (unos 2 minutos, base aparte).

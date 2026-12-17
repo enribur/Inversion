@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -25,7 +26,7 @@ import sqlalchemy as sa
 import yaml
 
 from inversion.core.config import config_dir
-from inversion.db.schema import alert, notification, quality_issue
+from inversion.db.schema import alert, news_item, notification, quality_issue
 from inversion.evaluation.report import QUANTILES, mix_monthly
 from inversion.guard import killswitch as K
 from inversion.journal.view import entries
@@ -36,6 +37,7 @@ from inversion.risk.survival import cushion, required_step
 from inversion.risk.system import System, load_system
 from inversion.runtime.daily import Context, class_weights, last_close_eur, real_twr
 
+MAD = ZoneInfo("Europe/Madrid")
 ACCOUNTS = {"ibkr_paper": "Subcuenta paper (IBKR)", "sombra": "Sombra"}
 
 
@@ -377,3 +379,31 @@ def simulate_limits(
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
+
+
+def news(engine: sa.Engine, now: datetime, days: int = 3, topic: str | None = None) -> Table:
+    """Noticias de los últimos días (solo lectura del titular; el sistema no las usa)."""
+    q = (sa.select(news_item.c.published_at, news_item.c.topic, news_item.c.title,
+                   news_item.c.sentiment, news_item.c.source, news_item.c.url)
+         .where(news_item.c.published_at >= now - timedelta(days=days))
+         .order_by(news_item.c.published_at.desc()).limit(300))  # fmt: skip
+    if topic:
+        q = q.where(news_item.c.topic == topic)
+    with engine.connect() as conn:
+        rows = conn.execute(q).all()
+    frame = pd.DataFrame(
+        [
+            {
+                "Hora": r.published_at.astimezone(MAD).strftime("%d-%m %H:%M"),
+                "Tema": r.topic,
+                "Titular": r.title,
+                "Tono": None if r.sentiment is None else round(float(r.sentiment), 2),
+                "Fuente": "BCE" if r.source == "bce" else "EODHD",
+                "Enlace": r.url,
+            }
+            for r in rows
+        ]
+    )
+    return Table("Noticias", str(now.astimezone(MAD).date()), "INFORMACIÓN (no la usa el sistema)",
+                 frame, "Sin noticias en esos días." if frame.empty else
+                 "Tono: polaridad del proveedor de −1 a 1 (estimación suya).")  # fmt: skip

@@ -491,6 +491,25 @@ alert = sa.Table(
     sa.CheckConstraint("level IN ('info', 'aviso', 'urgente')", name="alert_level"),
 )
 
+# Noticias (petición del titular, 2026-12-17): SOLO para que las lea el titular en el panel.
+# Ningún módulo de decisión (Risk Engine, cartera, órdenes, agente) las lee: un test lo comprueba.
+# Se guarda titular, enlace, temas y sentimiento del proveedor; no el texto (licencia e inyección).
+news_item = sa.Table(
+    "news_item",
+    metadata,
+    _id(),
+    sa.Column("source", sa.String(16), nullable=False),  # eodhd | bce
+    sa.Column("external_id", sa.String(512), nullable=False),  # enlace: único por fuente
+    sa.Column("published_at", TS, nullable=False),
+    sa.Column("known_at", TS, nullable=False),  # cuándo lo descargamos
+    sa.Column("title", sa.Text, nullable=False),
+    sa.Column("url", sa.Text, nullable=False),
+    sa.Column("topic", sa.String(48), nullable=False),  # lo que se pidió (tema o índice)
+    sa.Column("symbols", sa.JSON, nullable=True),
+    sa.Column("sentiment", sa.Float, nullable=True),  # polaridad del proveedor (−1 a 1), ESTIMACIÓN
+    sa.UniqueConstraint("source", "external_id", name="news_item_source_external"),
+)
+
 # Avisos enviados (hito 2.6): solo altas. `key` identifica lo enviado («alerta:<id>»,
 # «diario:<fecha>», «mensual:<mes>», «copia:<fecha>»): repetir el envío no duplica.
 notification = sa.Table(
