@@ -696,3 +696,23 @@ corregidos de tipo, retiradas del proveedor, símbolos reutilizados y el dato de
 **Siguiente:** plan de la Fase 3 (`docs/diseno.md` §12: interfaz, diario y banco de pruebas) para aprobación del
 titular antes de escribir código.
 
+
+## 7. Después del cierre: séptima y octava ejecución de la puerta (2026-12-17)
+
+Pedidas por el titular el 17-12, ya cerrada la fase. No cambian el veredicto de la sexta salvo lo que dice el
+preregistro 2.7f; no cuentan como ensayos nuevos de la política (misma política, otra medida de la ejecución).
+
+- **Séptima, de control** (`docs/calidad/2026-12-17_puerta_fase2_ejecucion7_control.md`): la sexta repetida con
+  el código final. Idéntica en criterios, rentabilidades, caídas, operaciones y violaciones de límites; solo el
+  patrimonio neto tras IRPF sube entre 4 y 7 céntimos (sobre ≈ 74.000 €) por los arreglos de signo y comisión
+  por ejecución del 16-12. **Sin regresiones.**
+- **Octava, la ejecución real** (preregistro 2.7f, `config/preregistro_2_7f.yaml`, escrito antes de medir;
+  `docs/calidad/2026-12-17_puerta_fase2_ejecucion8_limitada.md`): la limitada del día a las 11:00 con collar del
+  3 %, aproximada con el peor de apertura y cierre (E, veredicto) y su media (F, se publica). Código en
+  `backtest/config.py` (`session_price`), motor y gemelo; por defecto sigue el cierre (833 tests).
+  - **E:** fidelidad ✔, control de la regla ✔, coste ✔, límites ✘ solo por las causas ya aceptadas (2014-05-05 y
+    2015-09-04 renta variable, 2026-02-03 oro). TWR 5,17 % anual, caída máxima −12,4 %. F: 5,16 % / −12,5 %.
+  - **Según el preregistro, la ejecución de las 11:00 queda validada en el backtest con esa salvedad.**
+  - **Crítica:** sin máximo ni mínimo diarios el modelo es conservador en las ejecuciones; en SXRP la apertura
+    coincide con el cierre en el 22,7 % de las sesiones y el modelo se acerca al cierre. El deslizamiento real
+    frente al precio del envío solo lo mide el paper (Fase 4).
