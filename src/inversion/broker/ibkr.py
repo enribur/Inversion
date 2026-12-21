@@ -50,6 +50,12 @@ LIVE = frozenset({"ApiPending", "PendingSubmit", "PreSubmitted", "Submitted"})  
 WARNING_CODES = frozenset({399, 2161, 10311})
 REJECT_CODES = frozenset({103, 110, 200, 201, 202, 203, 321, 322})
 ACCEPTED = frozenset({"PreSubmitted", "Submitted", "Filled"})
+EXTRA_WAITS = 3  # esperas adicionales de `wait_s` si IBKR no ha aceptado ni rechazado la orden
+
+
+class UncertainOrder(RuntimeError):
+    """IBKR no aceptó ni rechazó la orden a tiempo: pudo llegar o no. Quien envía la deja «enviando»
+    (con alerta) y pregunta al bróker antes de reenviarla; nunca se da por enviada."""
 
 
 ROUTE = "SMART"  # preregistro 2.7e (titular, 2026-12-09): 3-3,75 € por orden frente a 4 € directa
@@ -291,8 +297,10 @@ class IbkrBroker:
         filled = float(getattr(t.orderStatus, "filled", 0) or 0)
         if t.orderStatus.status in DEAD and filled <= 0:
             return Ack("rechazada", str(t.order.permId or t.order.orderId), t.orderStatus.status)
+        # «PendingCancel» sigue viva: reenviarla mientras se anula podría duplicarla (revisión
+        # 2026-12-21).
         return Ack("enviada", str(t.order.permId or t.order.orderId), t.orderStatus.status,
-                   live=t.orderStatus.status in LIVE)  # fmt: skip
+                   live=t.orderStatus.status in LIVE | {"PendingCancel"})  # fmt: skip
 
     def cancel(self, order_ref: str) -> Ack:
         """Anula una orden viva por su referencia (simulacro de repaso). Sin orden viva, nada."""
@@ -373,6 +381,10 @@ class IbkrBroker:
         try:
             trade = self.client.placeOrder(contract, ib_order)
             self.client.sleep(self.cfg.wait_s)
+            for _ in range(EXTRA_WAITS):  # IBKR aún no ha contestado: se le da algo más de tiempo
+                if trade.orderStatus.status in ACCEPTED | DEAD or codes:
+                    break
+                self.client.sleep(self.cfg.wait_s)
         finally:
             if events is not None:
                 events -= on_error
@@ -382,6 +394,10 @@ class IbkrBroker:
                 or (c not in WARNING_CODES and st not in ACCEPTED)]  # fmt: skip
         if st in DEAD or hard:
             return Ack("rechazada", bid, f"IBKR ({st}): {_why(trade, errors)}")
+        if st not in ACCEPTED:  # revisión 2026-12-21: sin confirmar no es «enviada»
+            why = f"estado {st or 'vacío'}"
+            raise UncertainOrder(f"IBKR no confirmó la orden {ib_order.orderRef} ({why}): se "
+                                 "consultará antes de reenviarla")  # fmt: skip
         note = f"; avisos de IBKR: {'; '.join(errors)}" if errors else ""
         return Ack("enviada", bid, f"LMT del día por {contract.exchange}, límite {limit}{note}")
 

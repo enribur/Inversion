@@ -364,3 +364,59 @@ def test_a_later_rejection_row_takes_a_day_out_of_the_steps(drill: Any) -> None:
         D._record(conn, "sim-1-B", d1, "rechazada", "corrección: 321")
     with db.connect() as conn:
         assert D._sent_days(conn) == [d2]
+
+
+def test_a_step_that_goes_out_half_freezes_the_drill(drill: Any) -> None:
+    """Revisión 2026-12-21: si en un paso una orden sale y otra no, el día contaba como paso y el
+    siguiente arrancaba con posiciones incompletas. Ahora se congela para revisarlo."""
+    (market, days, _ctx, arch), _cfg = drill
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+
+    class OneRejected(FakeIB):
+        n = 0
+
+        def placeOrder(self, contract: Any, order: Any) -> Any:
+            from types import SimpleNamespace as NS
+
+            self.n += 1
+            if self.n == 2:  # la segunda orden del paso: IBKR la rechaza
+                order.permId = 1
+                return NS(order=order, orderStatus=NS(status="Inactive", filled=0),
+                          log=[NS(message="Order rejected - reason: sintético")])  # fmt: skip
+            return super().placeOrder(contract, order)
+
+    _cycle(db, ex, days[:4], arch, ib=OneRejected(ex))
+    with db.connect() as conn:
+        assert len(D._sent_days(conn)) == 1  # el paso 2 no arrancó
+        reasons = conn.execute(sa.select(guard_event.c.reason)).scalars().all()
+        assert any("a medias" in r for r in reasons), reasons
+        msgs = conn.execute(sa.select(alert.c.message)).scalars().all()
+        assert any("salió a medias" in m for m in msgs), msgs
+
+
+def test_a_failed_cancellation_in_step_3_alerts_and_freezes(
+    world: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revisión 2026-12-21: si la anulación del paso 3 lanzaba un error, no había alerta y el día
+    contaba como paso hecho, con la orden quizá viva."""
+    market, days, _ctx, arch = world
+    cfg = replace(load_ibkr_config(), virtual=True, drill=True, drill_round=2, drill_from=None,
+                  scale_eur=0.0, scale_from=None)  # fmt: skip
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
+    monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg)
+    monkeypatch.setattr(D, "build_context", IB.build_context)  # type: ignore[attr-defined]
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+
+    class NoCancel(FakeIB):
+        def cancelOrder(self, order: Any) -> Any:
+            raise TimeoutError("sin respuesta de IBKR")
+
+    _cycle(db, ex, days[:8], arch, ib=NoCancel(ex))
+    repaso = D.ACCOUNTS[2]
+    with db.connect() as conn:
+        assert len(D._sent_days(conn, repaso)) == 3  # el paso 4 no arranca
+        msgs = conn.execute(sa.select(alert.c.message).where(
+            alert.c.account == repaso)).scalars().all()  # fmt: skip
+        assert any("anulación" in m and "TimeoutError" in m for m in msgs), msgs
+        assert K.freeze_state(conn, repaso) is not None

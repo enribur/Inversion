@@ -422,3 +422,45 @@ def test_ibkr_messages_decide_with_the_status(code: int, status: str, expected: 
     ib = FakeIB(status_after_place=status, errors_after_place=[(code, "mensaje sintético")])
     ack = broker(ib).submit(ORDER)
     assert ack.status == expected and f"{code} mensaje sintético" in ack.detail
+
+
+def test_an_order_ibkr_never_confirmed_is_uncertain_not_sent() -> None:
+    """Revisión 2026-12-21: sin código de error y sin que IBKR la acepte (el 321 llegó tarde, o la
+    conexión se cortó durante la espera), la orden se daba por enviada. Ahora se espera algo más
+    y, si sigue sin confirmar, el envío queda incierto: quien envía pregunta antes de reenviar."""
+    from inversion.broker.ibkr import EXTRA_WAITS, UncertainOrder
+
+    class Slow(FakeIB):
+        naps = 0
+
+        def sleep(self, secs: float) -> None:
+            self.naps += 1
+
+    ib = Slow(status_after_place="PendingSubmit")
+    with pytest.raises(UncertainOrder, match="no confirmó"):
+        broker(ib).submit(ORDER)
+    assert ib.naps == 1 + EXTRA_WAITS and not ib.errorEvent.handlers
+
+    class Late(FakeIB):  # IBKR la acepta en la segunda espera: enviada, sin más esperas
+        naps = 0
+
+        def placeOrder(self, contract: Any, order: Any) -> Any:
+            self.trade = super().placeOrder(contract, order)
+            return self.trade
+
+        def sleep(self, secs: float) -> None:
+            self.naps += 1
+            if self.naps == 2:
+                self.trade.orderStatus.status = "Submitted"
+
+    late = Late(status_after_place="ApiPending")
+    assert broker(late).submit(ORDER).status == "enviada" and late.naps == 2
+
+
+def test_an_order_being_cancelled_is_still_live() -> None:
+    """Revisión 2026-12-21: «PendingCancel» se tomaba por muerta y la orden podía reenviarse."""
+    ib = FakeIB()
+    ib.completed = [NS(order=NS(orderRef="x@1", permId=9, orderId=9),
+                       orderStatus=NS(status="PendingCancel", filled=0))]  # fmt: skip
+    found = broker(ib).find("x@1")
+    assert found is not None and found.live

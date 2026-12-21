@@ -385,8 +385,14 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
                     rejected.append(f"{o['ref']}: {ack.detail}")
             if step == 3 and not rejected and cfg.drill_round >= 2:  # repaso: anular una orden
                 ref = orders[0]["broker_ref"]
-                gone = broker.cancel(ref)
-                if gone.status == "anulada":
+                try:
+                    gone = broker.cancel(ref)
+                except Exception as err:  # revisión 2026-12-21: sin esto, el paso contaba sin aviso
+                    gone = None
+                    rejected.append(f"la anulación de {ref} falló ({type(err).__name__}: {err})")
+                if gone is None:
+                    pass
+                elif gone.status == "anulada":
                     rec(conn, orders[0]["ref"], today, "anulada", gone.detail, gone.broker_id,
                         orders[0])  # fmt: skip
                     conn.commit()
@@ -406,6 +412,15 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
         if own:
             client.disconnect()
     if rejected:
+        with engine.connect() as conn:
+            partial_step = today in _sent_days(conn, acct)
+        if partial_step:  # parte del paso salió y parte no: el siguiente no cuadraría; lo revisa
+            with engine.begin() as conn:  # el titular (revisión 2026-12-21)
+                K.freeze(conn, acct, f"simulacro: paso {step} a medias: " + "; ".join(rejected),
+                         now)  # fmt: skip
+            why = "; ".join(rejected)
+            return say(engine, now, "urgente", f"simulacro congelado: el paso {step} salió a "
+                       f"medias ({why}); revisar en IBKR antes de seguir")  # fmt: skip
         return say(engine, now, "urgente", f"simulacro, paso {step}: " + "; ".join(rejected)
                     + (" (¿sigue activada la API de solo lectura en IB Gateway?)"
                        if step == 1 else ""))  # fmt: skip
