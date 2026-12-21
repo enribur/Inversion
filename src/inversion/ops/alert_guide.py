@@ -21,6 +21,12 @@ class Guide:
 AVISAME = "Si no está claro o se repite, avísame con el texto de la alerta."
 
 GUIDES: dict[str, Guide] = {
+    "api_solo_lectura": Guide(
+        "IB Gateway tiene la API en modo «solo lectura»: IBKR rechazará las órdenes.",
+        "En IB Gateway (en el Mac o desde el iPad con Screens): Configure → Settings → API → "
+        "Settings, desmarca «Read-Only API» y pulsa Aplicar. Si es antes de las 11:00, el envío "
+        "de hoy saldrá a su hora.",
+    ),
     "broker_caido": Guide(
         "IB Gateway no responde o no tiene la sesión iniciada.",
         "Abre IB Gateway en el Mac e inicia sesión (usuario, contraseña y la confirmación en "
@@ -90,7 +96,8 @@ GUIDES: dict[str, Guide] = {
     ),
     "simulacro_fin": Guide(
         "El simulacro de órdenes ha terminado.",
-        "Vuelve a marcar «API solo lectura» en IB Gateway (Configuración → API).",
+        "No hace falta nada. Deja «API solo lectura» DESMARCADA en IB Gateway: la subcuenta "
+        "envía sus órdenes por la API y con la casilla marcada IBKR las rechaza.",
     ),
     "verificador": Guide(
         "El verificador independiente ha rechazado el lote de órdenes.",

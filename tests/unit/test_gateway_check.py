@@ -32,6 +32,16 @@ def _alerts(eng: sa.Engine) -> list[Any]:
                                       alert.c.message)).all()  # fmt: skip
 
 
+def _ok(cfg: Any, engine: Any) -> None:
+    return None
+
+
+def _read_only(cfg: Any, engine: Any) -> str:
+    return (
+        "IB Gateway tiene la API en «solo lectura» (321 La interfaz API está en modo solo lectura)"
+    )
+
+
 def _down(cfg: Any) -> None:
     raise BrokerDown("sin conexión con IB Gateway en host:4002: ConnectionRefusedError")
 
@@ -58,7 +68,8 @@ def test_after_the_drill_the_alert_goes_to_the_paper_account() -> None:
 
 def test_a_gateway_up_or_a_day_without_session_leaves_no_alert() -> None:
     eng, seen = _db(), []
-    assert GW.check(eng, THU, probe=seen.append, cfg=CFG) == "IB Gateway con sesión iniciada"
+    assert GW.check(eng, THU, probe=seen.append, cfg=CFG,
+                    trade=_ok) == "IB Gateway con sesión iniciada; API admite órdenes"  # fmt: skip
     assert GW.check(eng, SAT, probe=seen.append, cfg=CFG).endswith("sin sesión")
     assert len(seen) == 1 and not _alerts(eng)
 
@@ -129,7 +140,7 @@ def test_on_sunday_a_gateway_without_session_warns_before_monday() -> None:
     assert (acc, level, kind) == ("ibkr_paper", "urgente", "broker_caido")
     assert "21-12-2026" in msg  # la próxima sesión, el lunes
     eng2 = _db()
-    assert "con sesión" in GW.weekly(eng2, SUN, probe=lambda c: None, cfg=CFG, env=FAR)
+    assert "con sesión" in GW.weekly(eng2, SUN, probe=lambda c: None, cfg=CFG, env=FAR, trade=_ok)
     assert not _alerts(eng2)
 
 
@@ -142,9 +153,9 @@ def test_the_flex_token_expiry_is_announced_a_month_ahead_once_a_week(
     env: dict[str, str], alerted: bool
 ) -> None:
     eng = _db()
-    GW.weekly(eng, SUN, probe=lambda c: None, cfg=replace(CFG, drill=False), env=env)
-    GW.weekly(eng, SUN.replace(hour=19), probe=lambda c: None, cfg=replace(CFG, drill=False),
-              env=env)  # fmt: skip
+    GW.weekly(eng, SUN, probe=lambda c: None, trade=_ok, cfg=replace(CFG, drill=False), env=env)
+    GW.weekly(eng, SUN.replace(hour=19), probe=lambda c: None, trade=_ok,
+              cfg=replace(CFG, drill=False), env=env)  # fmt: skip
     kinds = [k for _, _, k, _ in _alerts(eng)]
     assert kinds == (["flex_token"] if alerted else [])
 
@@ -161,3 +172,91 @@ def test_dagster_receives_the_token_expiry_date() -> None:
 
     compose = (Path(__file__).parents[2] / "docker-compose.yml").read_text("utf-8")
     assert f"{GW.TOKEN_EXPIRY_ENV}: ${{{GW.TOKEN_EXPIRY_ENV}:-}}" in compose
+
+
+def test_a_read_only_api_is_announced_before_the_11_00_send() -> None:
+    """2026-12-21: con «API solo lectura» marcada, las órdenes del repaso se rechazaron a las 11:00
+    sin aviso previo. Ahora la comprobación de las 10:05 (y la del domingo) hace una consulta
+    what-if y, si IBKR la bloquea, avisa con tiempo."""
+    eng = _db()
+    out = GW.check(eng, THU, probe=lambda c: None, cfg=replace(CFG, drill=False), trade=_read_only)
+    [(acc, level, kind, msg)] = _alerts(eng)
+    assert (acc, level, kind) == ("ibkr_paper", "urgente", "api_solo_lectura")
+    assert "Read-Only API" in msg and "11:00" in msg and msg in out
+    eng2 = _db()
+    GW.weekly(eng2, SUN, probe=lambda c: None, cfg=replace(CFG, drill=False), env=FAR,
+              trade=_read_only)  # fmt: skip
+    [(_, _, kind2, msg2)] = _alerts(eng2)
+    assert kind2 == "api_solo_lectura" and "21-12-2026" in msg2
+
+
+def test_a_failed_api_check_does_not_alert_or_break_the_session_check() -> None:
+    def boom(cfg: Any, engine: Any) -> None:
+        raise RuntimeError("contrato sin identificar")
+
+    eng = _db()
+    out = GW.check(eng, THU, probe=lambda c: None, cfg=CFG, trade=boom)
+    assert "con sesión iniciada" in out and "API sin comprobar" in out and not _alerts(eng)
+
+
+def test_the_api_check_is_skipped_when_the_gateway_is_down() -> None:
+    called: list[Any] = []
+    GW.check(_db(), THU, probe=_down, cfg=CFG, trade=lambda c, e: called.append(c))
+    assert not called
+
+
+def test_the_what_if_probe_reads_only_the_read_only_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La consulta no crea órdenes (what-if), usa su propio cliente y se desconecta siempre; solo
+    el 321 de una petición cuenta como «solo lectura»."""
+    from types import SimpleNamespace as NS
+
+    class Ev:
+        def __init__(self) -> None:
+            self.h: list[Any] = []
+
+        def __iadd__(self, f: Any) -> Any:
+            self.h.append(f)
+            return self
+
+        def __isub__(self, f: Any) -> Any:
+            self.h.remove(f)
+            return self
+
+    class IB:
+        def __init__(self, code: int | None) -> None:
+            self.errorEvent, self.code, self.closed = Ev(), code, False
+
+        def sleep(self, s: float) -> None:
+            for f in list(self.errorEvent.h):
+                f(-1, 2104, "granja de datos correcta")
+                if self.code is not None:
+                    f(7, self.code, "La interfaz API está en modo 'solo lectura'")
+
+        def disconnect(self) -> None:
+            self.closed = True
+
+    seen: dict[str, Any] = {}
+
+    def fake_connect(cfg: Any, readonly: bool = False) -> Any:
+        seen["client"], seen["readonly"] = cfg.client_id, readonly
+        return seen["ib"]
+
+    class Broker:
+        def __init__(self, ib: Any, cfg: Any, symbols: Any, isins: Any) -> None:
+            pass
+
+        def preview(self, order: Any) -> Any:
+            seen["order"] = order
+            return NS(status="consulta")
+
+    monkeypatch.setattr(GW, "connect", fake_connect)
+    monkeypatch.setattr(GW, "IbkrBroker", Broker)
+    monkeypatch.setattr(GW, "_isins", lambda e, s: {})
+    for code, blocked in [(321, True), (None, False), (399, False)]:
+        seen["ib"] = IB(code)
+        why = GW.trade_probe(CFG, None)  # type: ignore[arg-type]
+        assert (why is not None) is blocked and seen["ib"].closed and not seen["ib"].errorEvent.h
+        assert seen["client"] == CFG.client_id + GW.TRADE_OFFSET and seen["readonly"] is False
+        assert seen["order"]["qty"] == 1.0
