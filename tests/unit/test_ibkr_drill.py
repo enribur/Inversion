@@ -338,3 +338,29 @@ def test_the_review_drill_does_not_start_over_an_invested_subaccount(
             alert.c.account == D.ACCOUNTS[2])).scalars().all()  # fmt: skip
     assert msgs and all("sin empezar" in m for m in msgs)
     assert not [o for d, _c, o in ex.placed[placed:] if o.orderRef.startswith("sim-")]
+
+
+def test_a_later_rejection_row_takes_a_day_out_of_the_steps(drill: Any) -> None:
+    """El registro solo admite altas (2026-12-21): una orden apuntada como enviada que IBKR había
+    rechazado se corrige con una fila posterior «rechazada», y ese día deja de contar como paso.
+    La anulación del paso 3 (enviada y luego anulada) sigue contando."""
+    from datetime import date
+
+    db = _db()
+    d1, d2 = date(2027, 1, 4), date(2027, 1, 5)
+    with db.begin() as conn:
+        for ref in ("sim-1-A", "sim-1-B"):
+            D._record(conn, ref, d1, "enviando")
+            D._record(conn, ref, d1, "enviada", "avisos de IBKR: 321 solo lectura")
+        D._record(conn, "sim-3-A", d2, "enviada")
+        D._record(conn, "sim-3-A", d2, "anulada")
+    with db.connect() as conn:
+        assert D._sent_days(conn) == [d1, d2]
+    with db.begin() as conn:
+        D._record(conn, "sim-1-A", d1, "rechazada", "corrección: 321")
+    with db.connect() as conn:
+        assert D._sent_days(conn) == [d1, d2]  # sim-1-B sigue como enviada
+    with db.begin() as conn:
+        D._record(conn, "sim-1-B", d1, "rechazada", "corrección: 321")
+    with db.connect() as conn:
+        assert D._sent_days(conn) == [d2]

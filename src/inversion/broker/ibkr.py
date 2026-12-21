@@ -42,6 +42,14 @@ MARKET_TZ = ZoneInfo("Europe/Madrid")  # XETRA y Madrid: la fecha de la sesión
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.docker.internal")
 DEAD = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
 LIVE = frozenset({"ApiPending", "PendingSubmit", "PreSubmitted", "Submitted"})  # aún trabajando
+# Lo que IBKR dice de una orden por su canal de errores (2026-12-21). Los avisos conocidos no
+# impiden la orden (2161 límite cerca del mercado, 399 aviso de la orden, 10311 enrutado directo).
+# Los rechazos duros la impiden aunque el estado no llegue a «Cancelled»: el 21-12 las 5 órdenes
+# del repaso volvieron con 321 («API en modo solo lectura») y estado vivo, y se apuntaron como
+# enviadas. Cualquier otro código sin que IBKR haya aceptado la orden también cuenta como rechazo.
+WARNING_CODES = frozenset({399, 2161, 10311})
+REJECT_CODES = frozenset({103, 110, 200, 201, 202, 203, 321, 322})
+ACCEPTED = frozenset({"PreSubmitted", "Submitted", "Filled"})
 
 
 ROUTE = "SMART"  # preregistro 2.7e (titular, 2026-12-09): 3-3,75 € por orden frente a 4 € directa
@@ -352,10 +360,12 @@ class IbkrBroker:
             return built
         contract, ib_order, limit = built
         errors: list[str] = []  # lo que IBKR dice de ESTA orden (código y texto)
+        codes: list[int] = []
 
         def on_error(req_id: int, code: int, text: str, *_: Any) -> None:
             if req_id > 0 and req_id == getattr(ib_order, "orderId", 0):
                 errors.append(f"{code} {_readable(str(text))}")
+                codes.append(int(code))
 
         events = getattr(self.client, "errorEvent", None)
         if events is not None:
@@ -368,7 +378,9 @@ class IbkrBroker:
                 events -= on_error
         st = trade.orderStatus.status
         bid = str(trade.order.permId or trade.order.orderId)
-        if st in DEAD:
+        hard = [c for c in codes if c in REJECT_CODES
+                or (c not in WARNING_CODES and st not in ACCEPTED)]  # fmt: skip
+        if st in DEAD or hard:
             return Ack("rechazada", bid, f"IBKR ({st}): {_why(trade, errors)}")
         note = f"; avisos de IBKR: {'; '.join(errors)}" if errors else ""
         return Ack("enviada", bid, f"LMT del día por {contract.exchange}, límite {limit}{note}")

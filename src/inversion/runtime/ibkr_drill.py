@@ -101,12 +101,19 @@ def active(engine: sa.Engine, cfg: Any, now: datetime | None = None) -> bool:
         return not completed(conn, account_of(cfg))
 
 
+SENT = frozenset({"enviada", "anulada"})  # anulada: la del paso 3, enviada antes y anulada después
+
+
 def _sent_days(conn: sa.Connection, account: str = ACCOUNT) -> list[date]:
-    """Sesiones con algún paso enviado (al menos una orden aceptada por IBKR)."""
-    q = sa.select(order_submission.c.day).where(
-        order_submission.c.account == account, order_submission.c.status == "enviada"
-    ).distinct()  # fmt: skip
-    return sorted(conn.execute(q).scalars().all())
+    """Sesiones con algún paso enviado: al menos una orden cuyo ÚLTIMO estado dice que IBKR la
+    aceptó. El registro solo admite altas, así que una corrección (2026-12-21: 5 órdenes
+    rechazadas por la API de solo lectura y apuntadas como enviadas) es una fila posterior
+    «rechazada» de la misma orden y día, y ese día deja de contar como paso."""
+    rows = conn.execute(sa.select(order_submission.c.order_ref, order_submission.c.day,
+                                  order_submission.c.status).where(
+        order_submission.c.account == account).order_by(order_submission.c.id)).all()  # fmt: skip
+    last = {(ref, day): st for ref, day, st in rows}
+    return sorted({day for (_, day), st in last.items() if st in SENT})
 
 
 def _uncertain(conn: sa.Connection, account: str = ACCOUNT) -> list[str]:

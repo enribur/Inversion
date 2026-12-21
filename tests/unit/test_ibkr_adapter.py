@@ -399,3 +399,26 @@ def test_fill_money_rounds_half_up_on_the_written_decimal(price: float, money: s
     f = Fill("e", "r@1", 1, 1, 1.0, price, 0.0, "EUR", "EUR", datetime.now(UTC))
     assert fill_money(f) == Decimal(money)
     assert round(137.515, 2) == 137.51  # el fallo de antes: el binario de 137,515 es 137,51499…
+
+
+@pytest.mark.parametrize("status", ["PendingSubmit", "ApiPending", "PreSubmitted", "Submitted"])
+def test_a_read_only_api_rejection_is_a_rejection_whatever_the_status(status: str) -> None:
+    """2026-12-21: con «API solo lectura» marcada en IB Gateway, las 5 órdenes del repaso
+    volvieron con el error 321 y un estado vivo; se apuntaron como enviadas sin alerta."""
+    text = "Error al validar la solicitud: la interfaz API está en modo 'solo lectura'"
+    ib = FakeIB(status_after_place=status, errors_after_place=[(321, text)], log_messages=[""])
+    ack = broker(ib).submit(ORDER)
+    assert ack.status == "rechazada" and "321" in ack.detail and "solo lectura" in ack.detail
+
+
+@pytest.mark.parametrize(("code", "status", "expected"), [
+    (2161, "PreSubmitted", "enviada"),     # límite cerca del mercado: aviso conocido
+    (399, "Submitted", "enviada"),         # aviso de la orden
+    (12345, "PreSubmitted", "enviada"),    # código desconocido, pero IBKR aceptó la orden
+    (12345, "PendingSubmit", "rechazada"),  # código desconocido y sin aceptar: no se da por buena
+    (201, "PreSubmitted", "rechazada"),    # rechazo duro, diga lo que diga el estado
+])  # fmt: skip
+def test_ibkr_messages_decide_with_the_status(code: int, status: str, expected: str) -> None:
+    ib = FakeIB(status_after_place=status, errors_after_place=[(code, "mensaje sintético")])
+    ack = broker(ib).submit(ORDER)
+    assert ack.status == expected and f"{code} mensaje sintético" in ack.detail
