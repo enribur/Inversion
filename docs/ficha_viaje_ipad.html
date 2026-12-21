@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ficha del viaje</title>
+<meta name="claude:search" content="Ficha de bolsillo para el iPad con los pasos para iniciar sesión en IB Gateway a distancia a través de Tailscale y Screens. Lista numerada de pasos, fechas clave y qué hacer si algo falla. Parecida a una tarjeta de instrucciones o una lista de comprobación de viaje.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1513);--ink:light-dark(#0f1a17,#e9f1ee);--mute:light-dark(#4b5a55,#a9b8b3);--band:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--line:light-dark(#dfe6e3,#24302c);--card:light-dark(#f4f8f6,#151d1a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--band);color:#fff;padding:28px 20px 30px}
+header div,main{max-width:760px;margin:0 auto}
+h1{font:700 clamp(32px,7vw,46px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 12px}
+header p{margin:0;color:var(--lime);font-size:17px}
+main{padding:8px 20px 48px}
+h2{font:700 24px/1.15 "Inter Tight",Inter,sans-serif;margin:34px 0 10px}
+.dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:22px}
+.dates div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.dates b{display:block;font:700 22px/1.2 "Inter Tight",Inter,sans-serif}
+.dates span{color:var(--mute);font-size:15px}
+ol{padding-left:0;list-style:none;counter-reset:s;margin:0}
+ol li{counter-increment:s;position:relative;padding:12px 0 12px 48px;border-bottom:1px solid var(--line)}
+ol li::before{content:counter(s);position:absolute;left:0;top:10px;width:34px;height:34px;border-radius:50%;background:var(--band);color:#fff;font:700 17px/34px Inter,sans-serif;text-align:center}
+.warn{border-left:4px solid var(--coral);padding:10px 14px;background:var(--card);margin:16px 0;border-radius:0 8px 8px 0}
+dl{margin:0}dt{font-weight:600;margin-top:16px}dd{margin:4px 0 0;color:var(--mute)}
+small{color:var(--mute)}
+</style>
+</head>
+<body>
+<header><div>
+<h1>Abrir la sesión de IBKR desde el iPad</h1>
+<p>Dos veces en el viaje, unos 5 minutos cada una. El resto lo hace el sistema solo.</p>
+</div></header>
+<main>
+<div class="dates">
+<div><b>Domingo 27-12</b><span>Cuando puedas, mejor antes de las 19:00. Así salen los pasos 3, 4 y 5 del repaso (28, 29 y 30-12).</span></div>
+<div><b>Lunes 4-1</b><span>Antes de las 10:05, y como muy tarde antes de las 11:00. Ese día sale la primera compra con la escala.</span></div>
+</div>
+
+<h2>Los pasos</h2>
+<ol>
+<li>En el iPad abre <b>Tailscale</b> y comprueba que está conectado. Arriba debe verse el icono <b>VPN</b>.</li>
+<li>Abre <b>Screens</b> y toca el Mac (100.67.107.2). Si te pide usuario y contraseña, son los del Mac (usuario <b>enriqueburgos</b>).</li>
+<li>Si el Mac está bloqueado, escribe la contraseña del Mac en la pantalla de bloqueo.</li>
+<li>Busca la ventana de <b>IB Gateway</b>. Si no está abierta, ábrela desde el Dock o con Cmd + Espacio y «IB Gateway».</li>
+<li>Inicia sesión con tu usuario y contraseña de IBKR, en modo <b>Paper</b>, y confirma la notificación en <b>IBKR Mobile</b>, en el móvil.</li>
+<li>En IB Gateway, ve a Configure → Settings → API → Settings y comprueba que <b>«Read-Only API» está desmarcada</b>. Si estuviera marcada, desmárcala y pulsa Aplicar.</li>
+<li>Deja IB Gateway abierto con la sesión iniciada y sal de Screens. No cierres sesión en el Mac.</li>
+</ol>
+<div class="warn">Las contraseñas y la confirmación de IBKR Mobile las pones solo tú. Nunca las escribas en el chat.</div>
+
+<h2>Cómo sabes que ha ido bien</h2>
+<dl>
+<dt>Domingo</dt><dd>A las 19:00 el sistema comprueba la sesión. Si no te llega ningún correo urgente, está bien. Si llega «IB Gateway sin sesión» o «solo lectura», repite los pasos.</dd>
+<dt>Lunes 4-1</dt><dd>A las 10:05 se repite la comprobación. Sin correo urgente, el envío de las 11:00 saldrá. Por la noche llega el resumen diario con lo que se compró.</dd>
+</dl>
+
+<h2>Si algo falla</h2>
+<dl>
+<dt>Screens no conecta</dt><dd>Mira que Tailscale esté encendido en el iPad. Si lo está y aun así no conecta, puede que el Mac esté apagado (un corte de luz). En ese caso no se puede hacer nada desde fuera: el sistema retoma a la vuelta y solo se pierden unos días de prueba con dinero ficticio.</dd>
+<dt>IB Gateway pide algo raro o da error</dt><dd>Haz una captura y escríbeme. Si no hay forma, no pasa nada: es dinero ficticio y se recupera a la vuelta.</dd>
+<dt>Te llega un correo de alerta</dt><dd>Cada correo explica qué ha pasado y qué hacer. Si no queda claro, reenvíamelo.</dd>
+</dl>
+<p><small>Repaso de IBKR: pasos el 22, 23, 28, 29 y 30-12, y fin el 31-12. Primera compra de la subcuenta: 4-1-2027.</small></p>
+</main>
+</body>
+</html>
