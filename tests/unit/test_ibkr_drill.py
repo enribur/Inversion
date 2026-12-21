@@ -420,3 +420,41 @@ def test_a_failed_cancellation_in_step_3_alerts_and_freezes(
             alert.c.account == repaso)).scalars().all()  # fmt: skip
         assert any("anulación" in m and "TimeoutError" in m for m in msgs), msgs
         assert K.freeze_state(conn, repaso) is not None
+
+
+def test_step_4_looks_for_the_resent_order_on_a_new_connection(
+    world: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revisión 2026-12-21: el paso 4 buscaba la orden en la caché de la conexión que acababa de
+    enviarla. Ahora, con su propia conexión, se reconecta antes de buscar."""
+    market, days, _ctx, arch = world
+    cfg = replace(load_ibkr_config(), virtual=True, drill=True, drill_round=2, drill_from=None,
+                  scale_eur=0.0, scale_from=None)  # fmt: skip
+    monkeypatch.setattr(IB, "load_ibkr_config", lambda: cfg)
+    monkeypatch.setattr(D, "load_ibkr_config", lambda: cfg)
+    monkeypatch.setattr(D, "build_context", IB.build_context)  # type: ignore[attr-defined]
+    db, ex = _db(), FakeExchange(market, cash=CUSHION)
+    opened: list[Any] = []
+
+    def fake_connect(c: Any, readonly: bool = False) -> Any:
+        opened.append(FakeIB(ex))
+        return opened[-1]
+
+    monkeypatch.setattr(D, "connect", fake_connect)
+    prev, hit = None, False
+    for d in days[:6]:
+        ex.open(d)
+        if prev is not None:
+            fetch = (lambda p: lambda _d: bytes(ex.eod[p]))(prev)
+            IB.morning(db, datetime.combine(d, time(7, 30), MAD), fetch=fetch, archive=arch)
+            before = len(opened)
+            out = D.submit_window(db, datetime.combine(d, time(11, 0), MAD), archive=arch)
+            if "paso 4" in out:
+                hit = True
+                assert len(opened) - before == 2, out  # envío + búsqueda con conexión nueva
+        ex.close()
+        prev = d
+    with db.connect() as conn:
+        assert len(D._sent_days(conn, D.ACCOUNTS[2])) >= 4
+    assert hit and all(ib.disconnected for ib in opened)

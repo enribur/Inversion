@@ -380,8 +380,10 @@ def test_fills_enter_the_ledger_once_per_auction_with_the_order_reference() -> N
         _fill("", 1, 1.0, 0.1, "x"),
         _fill("abc@1", 1, 1.0, 0.1, "x", con=42),
         _fill("abc@1", 1, 1.0, 0.1, "x", ccy="USD"),
+        _fill("abc@1", 1, 1.0, None, "x"),  # type: ignore[arg-type]
+        _fill("abc@1", 1, 1.0, 0.1, "x", side="???"),
     ],
-    ids=["sin_referencia", "contrato_ajeno", "comision_en_usd"],
+    ids=["sin_referencia", "contrato_ajeno", "comision_en_usd", "sin_comision", "lado_raro"],
 )
 def test_foreign_or_unexplained_fills_are_refused(bad: Any) -> None:
     with pytest.raises(ValueError):
@@ -464,3 +466,64 @@ def test_an_order_being_cancelled_is_still_live() -> None:
                        orderStatus=NS(status="PendingCancel", filled=0))]  # fmt: skip
     found = broker(ib).find("x@1")
     assert found is not None and found.live
+
+
+def test_find_reads_a_hard_rejection_in_the_order_log() -> None:
+    """Revisión 2026-12-21: en la misma conexión, una orden con 321 sigue en `trades()` con estado
+    local «PendingSubmit»; `find` la daba por enviada."""
+    ib = FakeIB()
+    ib.completed = [NS(order=NS(orderRef="ro@1", permId=0, orderId=5),
+                       orderStatus=NS(status="PendingSubmit", filled=0),
+                       log=[NS(errorCode=321, message="solo lectura")])]  # fmt: skip
+    found = broker(ib).find("ro@1")
+    assert found is not None and found.status == "rechazada" and "321" in found.detail
+
+
+def test_cancel_cancels_every_live_copy_and_keeps_ibkr_s_reason() -> None:
+    """Revisión 2026-12-21: se anulaba solo la última viva con la referencia, sin el motivo de
+    IBKR si no se confirmaba, y una ejecución previa no se decía."""
+    ib = FakeIB()
+    b = broker(ib)
+    b.submit(ORDER)
+    b.submit(ORDER)  # dos vivas con la misma referencia
+    gone = b.cancel("abc@2027-06-08")
+    assert gone.status == "anulada" and len(ib.cancelled) == 2
+
+    class Refused(FakeIB):
+        def cancelOrder(self, order: Any) -> Any:
+            self.errorEvent.emit(order.orderId, 10147, "orden no encontrada para anular")
+            return super().cancelOrder(order)
+
+    ib2 = Refused(status_after_cancel="PendingCancel")
+    b2 = broker(ib2)
+    b2.submit(ORDER)
+    slow = b2.cancel("abc@2027-06-08")
+    assert slow.status == "enviada" and "10147" in slow.detail
+
+    class Partly(FakeIB):
+        def cancelOrder(self, order: Any) -> Any:
+            return NS(order=order, orderStatus=NS(status="Cancelled", filled=1.0))
+
+    ib3 = Partly()
+    b3 = broker(ib3)
+    b3.submit(ORDER)
+    assert "1 títulos ejecutados" in b3.cancel("abc@2027-06-08").detail
+
+
+def test_an_ambiguous_tick_table_is_not_guessed() -> None:
+    """Revisión 2026-12-21: con reglas y bolsas desparejadas se tomaba la primera regla, quizá de
+    otra bolsa. Ahora solo vale si todas las reglas son la misma."""
+    from inversion.runtime.submit import BrokerDown
+
+    class Odd(FakeIB):
+        rules = "7,8,9"
+
+        def reqContractDetails(self, contract: Any) -> list[Any]:
+            return [NS(marketRuleIds=self.rules, validExchanges="SMART,IBIS",
+                       orderTypes="LMT")]  # fmt: skip
+
+    with pytest.raises(BrokerDown, match="ambigua"):
+        broker(Odd())._tick_table("EUNL.XETRA")
+    same = Odd()
+    same.rules = "8,8,8"
+    assert broker(same)._tick_table("EUNL.XETRA")[0] == (0.0, 0.001)

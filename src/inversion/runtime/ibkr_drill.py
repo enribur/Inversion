@@ -399,7 +399,16 @@ def submit_window(engine: sa.Engine, now: datetime, client: Any = None,
                 else:
                     rejected.append(f"la anulación de {ref} no se confirmó: {gone.detail}")
             if step == 4 and not rejected:  # idempotencia: la orden de hoy se encuentra por su ref
-                found = broker.find(orders[0]["broker_ref"])
+                found = None
+                try:
+                    if own:  # con una conexión nueva: se pregunta a IBKR y no a la caché local de
+                        client.disconnect()  # la que envió (revisión 2026-12-21)
+                        client = connect(cfg)
+                        broker = IbkrBroker(client, cfg, symbols, archive=archive, isins=isins,
+                                            session=today)  # fmt: skip
+                    found = broker.find(orders[0]["broker_ref"])
+                except BrokerDown as err:
+                    rejected.append(f"no se pudo buscar la orden reenviada ({err})")
                 if (
                     found is not None and found.status == "enviada"
                 ):  # el estado no cambia (sigue enviada); el detalle deja la comprobación

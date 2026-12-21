@@ -236,7 +236,13 @@ class IbkrBroker:
             exch = self._contract(symbol).exchange
             ids = str(det[0].marketRuleIds).split(",")
             venues = str(det[0].validExchanges).split(",")
-            rule = ids[venues.index(exch)] if exch in venues and len(ids) == len(venues) else ids[0]
+            if exch in venues and len(ids) == len(venues):
+                rule = ids[venues.index(exch)]
+            elif len(set(ids)) == 1:  # una sola regla para todas las bolsas
+                rule = ids[0]
+            else:  # revisión 2026-12-21: antes se tomaba la primera, quizá de otra bolsa
+                raise BrokerDown(f"{symbol}: tabla de ticks ambigua para {exch} "
+                                 f"({len(ids)} reglas, {len(venues)} bolsas)")  # fmt: skip
             incs = self.client.reqMarketRule(int(rule)) or []
             self._ticks[symbol] = [(float(p.lowEdge), float(p.increment)) for p in incs]
             if not self._ticks[symbol]:
@@ -295,6 +301,11 @@ class IbkrBroker:
             return None
         t = mine[-1]
         filled = float(getattr(t.orderStatus, "filled", 0) or 0)
+        hard = [int(c) for e in getattr(t, "log", None) or []
+                if (c := getattr(e, "errorCode", 0)) and int(c) in REJECT_CODES]  # fmt: skip
+        if hard and filled <= 0 and t.orderStatus.status not in ACCEPTED:  # revisión 2026-12-21
+            return Ack("rechazada", str(t.order.permId or t.order.orderId),
+                       f"{t.orderStatus.status}; IBKR: {hard[-1]}")  # fmt: skip
         if t.orderStatus.status in DEAD and filled <= 0:
             return Ack("rechazada", str(t.order.permId or t.order.orderId), t.orderStatus.status)
         # «PendingCancel» sigue viva: reenviarla mientras se anula podría duplicarla (revisión
@@ -309,14 +320,32 @@ class IbkrBroker:
                 if t.order.orderRef == order_ref and t.orderStatus.status in LIVE]  # fmt: skip
         if not live:
             return Ack("rechazada", None, f"{order_ref}: no hay orden viva que anular")
-        t = live[-1]
-        t = self.client.cancelOrder(t.order) or t  # ib_async devuelve la Trade, que se actualiza
-        self.client.sleep(self.cfg.wait_s)
-        st = t.orderStatus.status
+        ids = {getattr(t.order, "orderId", 0) for t in live}
+        errors: list[str] = []  # revisión 2026-12-21: el motivo de una anulación fallida
+
+        def on_error(req_id: int, code: int, text: str, *_: Any) -> None:
+            if req_id > 0 and req_id in ids:
+                errors.append(f"{code} {_readable(str(text))}")
+
+        events = getattr(self.client, "errorEvent", None)
+        if events is not None:
+            events += on_error
+        try:  # todas las vivas con esta referencia, no solo la última
+            done = [self.client.cancelOrder(t.order) or t for t in live]
+            self.client.sleep(self.cfg.wait_s)
+        finally:
+            if events is not None:
+                events -= on_error
+        t = done[-1]
         bid = str(t.order.permId or t.order.orderId)
-        if st in DEAD:
-            return Ack("anulada", bid, f"anulada en IBKR ({st})")
-        return Ack("enviada", bid, f"anulación pedida; estado {st}", live=True)
+        states = [x.orderStatus.status for x in done]
+        filled = sum(float(getattr(x.orderStatus, "filled", 0) or 0) for x in done)
+        note = f"; IBKR: {'; '.join(errors)}" if errors else ""
+        if all(st in DEAD for st in states):
+            part = f"; {filled:g} títulos ejecutados antes" if filled > 0 else ""
+            return Ack("anulada", bid, f"anulada en IBKR ({', '.join(states)}){part}{note}")
+        return Ack("enviada", bid, f"anulación pedida; estado {', '.join(states)}{note}",
+                   live=True)  # fmt: skip
 
     def _build(self, order: Mapping[str, Any]) -> tuple[Any, Any, float] | Ack:
         """El contrato con su ruta y la orden de IBKR, o el rechazo de lo que el sistema no envía.
@@ -502,11 +531,18 @@ def aggregate_fills(fills: Iterable[Fill], account: str, iid_of: Mapping[int, in
 
 def fills_to_events(fills: Iterable[Any], account: str, iid_of: Mapping[int, int],
                     known_at: datetime, currency: str = "EUR") -> list[Event]:  # fmt: skip
-    """Ejecuciones de la API de IBKR (`ib_async` Fill) → movimientos del libro."""
+    """Ejecuciones de la API de IBKR (`ib_async` Fill) → movimientos del libro. Sin comisión
+    (aún no ha llegado) o con un lado desconocido no se apunta nada (revisión 2026-12-21)."""
+    fills = list(fills)
+    for f in fills:
+        if f.execution.side not in ("BOT", "SLD"):
+            raise ValueError(f"{f.execution.execId}: lado desconocido {f.execution.side!r}")
+        if getattr(f.commissionReport, "commission", None) is None:
+            raise ValueError(f"{f.execution.execId}: sin la comisión de IBKR todavía")
     return aggregate_fills(
         [Fill(str(f.execution.execId), str(f.execution.orderRef or ""), int(f.contract.conId),
               1 if f.execution.side == "BOT" else -1, float(f.execution.shares),
-              float(f.execution.price), abs(float(f.commissionReport.commission or 0.0)),
+              float(f.execution.price), abs(float(f.commissionReport.commission)),
               str(f.contract.currency), str(f.commissionReport.currency or ""),
               f.execution.time) for f in fills],
         account, iid_of, known_at, currency)  # fmt: skip
