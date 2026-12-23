@@ -169,8 +169,12 @@ def op_simulacro_recuperacion(context: dg.OpExecutionContext) -> None:
     if not is_session(now.date()):
         context.log.info(f"{now.date()}: sin sesión; el simulacro repite una mañana de sesión")
         return
-    rep = RD.drill(_engine(context), os.environ["INVERSION_DATABASE_URL"],
-                   F.default_archive().root, now)  # fmt: skip
+    try:
+        rep = RD.drill(_engine(context), os.environ["INVERSION_DATABASE_URL"],
+                       F.default_archive().root, now)  # fmt: skip
+    except RD.OrderDrillActive as err:  # omitido, sin alerta: vuelve el miércoles siguiente
+        context.log.info(f"simulacro de recuperación omitido: {err}")
+        return
     for line in RD.lines(rep):
         context.log.info(line)
     if not rep["superado"]:

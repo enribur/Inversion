@@ -54,6 +54,12 @@ FIELDS = ("step", "targets", "emergency", "abstain", "vetoes")
 TOL_EUR = 0.005
 
 
+class OrderDrillActive(RuntimeError):
+    """El simulacro de órdenes usa el bróker: el de recuperación se omite (no es un fallo).
+    Revisión 2026-12-23: antes saltaba como fallo y daba una alerta urgente falsa cada miércoles
+    mientras duraba el repaso."""
+
+
 def offline_fetch(root: Path) -> Callable[[date], bytes]:
     """Extracto Flex de una sesión tomado del archivo copiado: nunca descarga."""
 
@@ -142,7 +148,7 @@ def drill(
     from inversion.runtime import ibkr_drill as D
 
     if D.active(admin, cfg, now):  # programado (ronda 2 con fecha futura) o terminado: no estorba
-        raise RuntimeError("el simulacro de órdenes está activo: la mañana usaría el bróker")
+        raise OrderDrillActive("el simulacro de órdenes está activo: la mañana usaría el bróker")
     day = previous_session(today)
     report: dict[str, Any] = {"hoy": today.isoformat(), "sesion": day.isoformat()}
     t0 = time.monotonic()

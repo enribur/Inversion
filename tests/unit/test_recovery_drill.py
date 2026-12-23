@@ -56,7 +56,7 @@ def test_refuses_while_the_order_drill_uses_the_broker(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(R, "load_ibkr_config", lambda: SimpleNamespace(drill=True))
     monkeypatch.setattr(D, "active", lambda engine, cfg, now=None: True)
-    with pytest.raises(RuntimeError, match="bróker"):
+    with pytest.raises(R.OrderDrillActive, match="bróker"):
         R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 17, 12, tzinfo=UTC))
     # programado para más adelante (ronda 2 con `desde` futuro) o ya terminado: no lo impide
     monkeypatch.setattr(D, "active", lambda engine, cfg, now=None: False)
@@ -65,3 +65,31 @@ def test_refuses_while_the_order_drill_uses_the_broker(monkeypatch: pytest.Monke
     assert "bróker" not in str(other.value)
     with pytest.raises(RuntimeError, match="sesión"):
         R.drill(sa.create_engine(url), url, Path("/nada"), datetime(2026, 12, 19, 12, tzinfo=UTC))
+
+
+def test_op_skips_without_failing_while_the_order_drill_is_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revisión 2026-12-23: con el repaso de órdenes en curso, el simulacro de los miércoles se
+    omite sin fallar (antes daba una alerta urgente falsa); cualquier otro error sigue fallando."""
+    import dagster as dg
+
+    from inversion.orchestration import operacion as O
+
+    monkeypatch.setenv("INVERSION_DATABASE_URL", "postgresql://u:p@localhost:5432/inversion")
+    monkeypatch.setattr(O, "is_session", lambda day: True)
+    monkeypatch.setattr(O, "_engine", lambda context: None)
+    monkeypatch.setattr(O.F, "default_archive", lambda: SimpleNamespace(root=Path("/nada")))
+
+    def active(*args: object, **kwargs: object) -> dict:
+        raise R.OrderDrillActive("el simulacro de órdenes está activo")
+
+    monkeypatch.setattr(O.RD, "drill", active)
+    O.op_simulacro_recuperacion(dg.build_op_context())  # no lanza
+
+    def broken(*args: object, **kwargs: object) -> dict:
+        raise RuntimeError("sin copia")
+
+    monkeypatch.setattr(O.RD, "drill", broken)
+    with pytest.raises(RuntimeError, match="sin copia"):
+        O.op_simulacro_recuperacion(dg.build_op_context())
