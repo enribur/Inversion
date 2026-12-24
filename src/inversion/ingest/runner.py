@@ -48,6 +48,18 @@ def last_valid_from(conn: sa.Connection, adapter: DatasetAdapter,
     return result if isinstance(result, date) else None
 
 
+def already_complete(engine: sa.Engine, adapter: DatasetAdapter, today: date) -> bool:
+    """¿Es un dataset cerrado (`closed`, p. ej., la lista del ITF de un ejercicio terminado) que ya
+    está cargado? No hace falta volver a descargarlo a diario: un corte de la fuente (archive.org,
+    HTTP 503 el 2026-12-24) daba una alerta urgente sin que faltara ningún dato. Sin datos
+    guardados se descarga siempre."""
+    closed = getattr(adapter, "closed", None)
+    if closed is None or not closed(today):
+        return False
+    with engine.connect() as conn:
+        return last_valid_from(conn, adapter, today) is not None
+
+
 def apply_history_mode(
     conn: sa.Connection, adapter: DatasetAdapter, df: pl.DataFrame, fetched_at: datetime
 ) -> pl.DataFrame:

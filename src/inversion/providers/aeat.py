@@ -130,6 +130,10 @@ class AeatItfAdapter:
     def watermark_filter(self) -> dict[str, object]:
         return {"year": self.spec.year}
 
+    def closed(self, today: date) -> bool:
+        """Ejercicio terminado: su lista ya no cambia (`ingest.runner.already_complete`)."""
+        return self.spec.year < today.year
+
     def request(self, since: date | None) -> Request:
         del since
         return Request(url=self.spec.url, ext="pdf")

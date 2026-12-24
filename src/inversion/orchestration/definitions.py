@@ -11,14 +11,16 @@ Sin `from __future__ import annotations`: Dagster lee las anotaciones en tiempo 
 
 import os
 from collections.abc import Sequence
+from datetime import datetime
 from functools import cache
+from zoneinfo import ZoneInfo
 
 import dagster as dg
 import sqlalchemy as sa
 
 from inversion.core.config import data_dir
 from inversion.ingest.eodhd_job import run_eodhd
-from inversion.ingest.runner import ingest_dataset
+from inversion.ingest.runner import already_complete, ingest_dataset
 from inversion.orchestration import operacion as OP
 from inversion.providers.base import DatasetAdapter
 from inversion.providers.config import load_providers_config
@@ -62,6 +64,9 @@ def _asset_for(adapter: DatasetAdapter, group: str) -> dg.AssetsDefinition:
         providers = load_providers_config()
         if env := missing_key(adapter.provider, providers):
             raise dg.Failure(f"{adapter.provider}: falta la clave de API ({env}); se abstiene")
+        if already_complete(ingest.engine(), adapter, datetime.now(ZoneInfo(TZ)).date()):
+            context.log.info(f"{adapter.dataset}: cerrado y ya cargado; no se descarga")
+            return dg.MaterializeResult(metadata={"tabla": adapter.table, "omitido": True})
         cfg = providers.get(adapter.provider)
         with HttpClient(cfg, user_agent=providers.user_agent) as client:
             result = ingest_dataset(

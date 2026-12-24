@@ -5,6 +5,9 @@
 - **Ficheros**: un PDF por ejercicio (`config/series.yaml`, sección `aeat_itf`), 2021-2026. Las listas de 2021 y
   2022 ya no están en la sede: se descargan de la **Wayback Machine** (URL `id_`, el fichero original sin
   modificar). La fecha de la primera captura prueba que la lista ya estaba publicada (`archived_at`).
+- **Descarga diaria**: solo la lista del ejercicio en curso. Las de ejercicios terminados no cambian: si ya están
+  en `ftt_eligibility`, el trabajo `macro_diario` no las vuelve a pedir (el 24-12-2026 un 503 de archive.org dio una
+  alerta urgente sin que faltara nada). La orden manual de abajo sí las descarga todas.
 - **Lectura**: todos los ISIN del documento (solo contiene la lista), con el nombre de su fila. Si el nombre no se
   reconoce (las dos clases de Grifols no lo llevan en su fila), queda vacío.
 - **`known_at`**: 31-12 del año anterior a las 12:00 de Madrid (`pit_aproximado`) o, si es posterior, la primera
