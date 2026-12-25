@@ -133,6 +133,8 @@ la puerta de la Fase 4.
 | Ejecución de las 11:00 validada en backtest | Fase 2 | octava ejecución (2.7f) |
 | 4 semanas estables + cierre de mes | Fase 3 | ver `docs/puerta_fase3.md` |
 | Bloqueos de calidad en acciones | Fase 3 | entrada de la Fase 6 |
+| Tiempo sin nuevos máximos (duración y recuperación de la caída, diseno.md §7) | idea del 25-12 | tras el viaje: comprobar si el informe mensual ya lo muestra; si no, añadirlo como medida, no como regla |
+| Robustez de señales nuevas: costes ×2 (diseno.md §7) | idea del 25-12 | tras el viaje: comprobar que la validación lo aplica; ya es más exigente que el +50 % del vídeo revisado |
 
 ### 4.8 Trabajo autónomo del 26-12 al 4-1 (titular de viaje)
 Sin el titular, en esos días:
